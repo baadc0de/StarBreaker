@@ -1,3 +1,4 @@
+//! Parse IVO and CrCh tables and expose their typed chunk entries and payloads.
 use std::fmt;
 
 use crate::error::ChunkFileError;
@@ -201,9 +202,21 @@ fn parse_crch<'a>(
     }
 
     let chunk_count = *reader.read_type::<u32>()?;
-    let _chunk_table_offset = *reader.read_type::<u32>()?;
-
-    let raw_entries = reader.read_slice::<CrChChunkTableEntry>(chunk_count as usize)?;
+    let table_offset = *reader.read_type::<u32>()? as usize;
+    let mut table = SpanReader::new(data);
+    table.advance(table_offset)?;
+    let raw_entries = table.read_slice::<CrChChunkTableEntry>(chunk_count as usize)?;
+    for entry in raw_entries {
+        let start = entry.offset as usize;
+        let size = entry.size as usize;
+        if data.get(start..).is_none_or(|rest| size > rest.len()) {
+            return Err(starbreaker_common::ParseError::Truncated {
+                offset: start,
+                need: size,
+                have: data.len().saturating_sub(start),
+            }.into());
+        }
+    }
 
     let chunks: Vec<CrChChunkEntry> = raw_entries
         .iter()

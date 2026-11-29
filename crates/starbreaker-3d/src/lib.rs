@@ -15,6 +15,7 @@ pub mod ivo;
 pub mod clip;
 pub mod mesh_rig;
 pub mod parity;
+pub mod planet;
 pub mod mtl;
 pub mod material_slots;
 mod material_semantics;
