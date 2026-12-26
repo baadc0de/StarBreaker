@@ -192,7 +192,7 @@ pub(super) fn decode_png(bytes: &[u8]) -> Option<image::RgbaImage> {
         .map(|image| image.to_rgba8())
 }
 
-pub(super) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
+pub(crate) fn encode_png(image: &image::RgbaImage) -> Option<Vec<u8>> {
     let mut png_buf = Vec::new();
     image
         .write_to(

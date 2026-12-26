@@ -4692,21 +4692,10 @@ pub(crate) fn replace_extension(path: &str, new_extension: &str) -> String {
     stem.to_string() + new_extension
 }
 
+/// The image that stands in for a projector texture that cannot be exported: 2x2, white, opaque.
 fn create_white_png_fallback() -> Vec<u8> {
-    // Create a minimal 2x2 white PNG (1 byte per channel RGBA)
-    // This allows Blender to load the image without errors or magenta display.
-    // PNG signature + minimal IHDR + IDAT + IEND chunks.
-    vec![
-        // PNG signature
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, // IHDR chunk: 2x2 8-bit RGBA
-        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
-        0x02, 0x08, 0x06, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xDE,
-        // IDAT chunk: white 2x2 image (zlib compressed, then CRC)
-        0x00, 0x00, 0x00, 0x1B, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x62, 0xF8, 0xFF, 0xFF, 0x3F,
-        0x03, 0x03, 0x03, 0x00, 0x00, 0xFF, 0xFF, 0x00, 0x09, 0x00, 0x01, 0xBE, 0xCE, 0x66, 0xA9,
-        // IEND chunk
-        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
-    ]
+    let white = image::RgbaImage::from_pixel(2, 2, image::Rgba([255; 4]));
+    crate::pipeline::encode_png(&white).expect("an image of four pixels encodes")
 }
 
 fn export_gobo_as_exr(p4k: &MappedP4k, source_path: &str, texture_mip: u32) -> Option<Vec<u8>> {
@@ -6189,6 +6178,15 @@ fn hash_finish_entry(
 mod tests {
     use super::*;
     use crate::mtl;
+
+    /// Its checksums are checked by whoever decodes it: Unreal logs an error for a chunk with a wrong one.
+    #[test]
+    fn the_projector_fallback_decodes_as_a_white_image() {
+        let png = create_white_png_fallback();
+        let image = image::load_from_memory_with_format(&png, image::ImageFormat::Png).expect("a valid PNG").to_rgba8();
+        assert_eq!(image.dimensions(), (2, 2));
+        assert!(image.pixels().all(|p| p.0 == [255; 4]), "{image:?}");
+    }
 
     #[test]
     fn collect_unresolved_channel_hashes_collects_only_unnamed() {
