@@ -1109,17 +1109,6 @@ fn classify_texture_role(
     }
 }
 
-pub(crate) fn texture_path_has_file_stem_token(path: &str, tokens: &[&str]) -> bool {
-    let file_name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let stem = file_name
-        .rsplit_once('.')
-        .map(|(stem, _)| stem)
-        .unwrap_or(file_name)
-        .to_ascii_lowercase();
-    stem.split(|ch: char| !ch.is_ascii_alphanumeric())
-        .any(|token| tokens.iter().any(|expected| token == *expected))
-}
-
 fn parse_rgb(s: &str) -> [f32; 3] {
     let parts: Vec<f32> = s.split(',').filter_map(|p| p.trim().parse().ok()).collect();
     if parts.len() >= 3 {

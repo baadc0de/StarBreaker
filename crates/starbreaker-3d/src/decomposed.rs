@@ -2989,7 +2989,7 @@ fn extract_material_entry(
 ) -> ExtractedMaterialEntry {
     let mut derived_texture_exports = Vec::new();
     let mut ddna_derivations = Vec::new();
-    for path in normal_gloss_ddna_source_paths(material) {
+    for path in normal_gloss_ddna_source_paths(p4k, material) {
         let (roughness_texture, derivation_status) = export_ddna_roughness_asset_with_status(
             files,
             p4k,
@@ -3046,7 +3046,7 @@ fn extract_material_entry(
                 source_path: normalize_source_path(p4k, path),
                 export_path,
                 export_kind: "source".to_string(),
-                texture_identity: ddna_texture_identity(path).map(str::to_string),
+                texture_identity: None,
                 alpha_semantic: None,
                 alpha_channel: None,
                 derived_from_texture_identity: None,
@@ -3078,7 +3078,8 @@ fn extract_material_entry(
                 source_path: normalize_source_path(p4k, path),
                 export_path,
                 export_kind: "source".to_string(),
-                texture_identity: ddna_texture_identity(path).map(str::to_string),
+                texture_identity: ddna_texture_identity(p4k, path, TextureSemanticRole::NormalGloss)
+                    .map(str::to_string),
                 alpha_semantic: ddna_alpha_semantic_for_exported_source(
                     p4k,
                     path,
@@ -3119,7 +3120,7 @@ fn extract_material_entry(
             let mut layer_ddna_derivations = Vec::new();
             let mut roughness_texture = None;
             if let Some(layer_sub) = layer_sub {
-                for path in normal_gloss_ddna_source_paths(layer_sub) {
+                for path in normal_gloss_ddna_source_paths(p4k, layer_sub) {
                     let (candidate, derivation_status) = export_ddna_roughness_asset_with_status(
                         files,
                         p4k,
@@ -3495,7 +3496,7 @@ fn build_slot_export_value(
             authored_blocks_json(&binding.authored_child_blocks),
         ),
     ]);
-    if let Some(texture_identity) = ddna_texture_identity(&binding.path) {
+    if let Some(texture_identity) = ddna_texture_identity(p4k, &binding.path, binding.role) {
         value.insert(
             "texture_identity".to_string(),
             serde_json::json!(texture_identity),
@@ -5257,28 +5258,9 @@ fn texture_derivation_status_json(status: &TextureDerivationStatus) -> serde_jso
     serde_json::Value::Object(value)
 }
 
-fn ddna_texture_identity(path: &str) -> Option<&'static str> {
-    if crate::mtl::texture_path_has_file_stem_token(path, &["ddna"]) {
-        Some("ddna_normal")
-    } else {
-        None
-    }
-}
-
-fn ddna_alpha_semantic(path: &str, role: TextureSemanticRole) -> Option<&'static str> {
-    if ddna_texture_identity(path).is_some() && role.is_normal_gloss() {
-        Some("smoothness")
-    } else {
-        None
-    }
-}
-
-fn ddna_alpha_channel(path: &str, role: TextureSemanticRole) -> Option<&'static str> {
-    if ddna_alpha_semantic(path, role).is_some() {
-        Some("a")
-    } else {
-        None
-    }
+/// A texture that a material reads as normal and gloss is a `ddna_normal` when it stores the gloss.
+fn ddna_texture_identity(p4k: &MappedP4k, path: &str, role: TextureSemanticRole) -> Option<&'static str> {
+    (role.is_normal_gloss() && crate::pipeline::texture_stores_smoothness(p4k, path)).then_some("ddna_normal")
 }
 
 fn exported_ddna_smoothness_sources(derivations: &[TextureDerivationStatus]) -> HashSet<String> {
@@ -5301,9 +5283,9 @@ fn ddna_alpha_semantic_for_exported_source(
     role: TextureSemanticRole,
     exported_sources: &HashSet<String>,
 ) -> Option<&'static str> {
-    let semantic = ddna_alpha_semantic(path, role)?;
+    ddna_texture_identity(p4k, path, role)?;
     let source_path = normalize_source_path(p4k, path).to_ascii_lowercase();
-    exported_sources.contains(&source_path).then_some(semantic)
+    exported_sources.contains(&source_path).then_some("smoothness")
 }
 
 fn ddna_alpha_channel_for_exported_source(
@@ -5319,14 +5301,18 @@ fn ddna_alpha_channel_for_exported_source(
     }
 }
 
-fn normal_gloss_ddna_source_paths(material: &SubMaterial) -> Vec<String> {
+/// The textures of `material` whose smoothness is exported.
+fn normal_gloss_ddna_source_paths(p4k: &MappedP4k, material: &SubMaterial) -> Vec<String> {
+    let mut paths = normal_gloss_source_paths(material);
+    paths.retain(|path| crate::pipeline::texture_stores_smoothness(p4k, path));
+    paths
+}
+
+fn normal_gloss_source_paths(material: &SubMaterial) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
     for binding in material.semantic_texture_slots() {
         if !binding.role.is_normal_gloss() {
-            continue;
-        }
-        if ddna_texture_identity(&binding.path).is_none() {
             continue;
         }
         if seen.insert(normalize_requested_source_path(&binding.path).to_ascii_lowercase()) {
@@ -5334,7 +5320,6 @@ fn normal_gloss_ddna_source_paths(material: &SubMaterial) -> Vec<String> {
         }
     }
     if let Some(path) = material.normal_tex.as_deref()
-        && ddna_texture_identity(path).is_some()
         && seen.insert(normalize_requested_source_path(path).to_ascii_lowercase())
     {
         paths.push(path.to_string());
@@ -5521,7 +5506,7 @@ pub(crate) fn prewarm_decomposed_roughness(
     let mut sources: HashSet<String> = HashSet::new();
     for (materials, _material_path, _geometry_path) in assets {
         for material in &materials.materials {
-            for src in normal_gloss_ddna_source_paths(material) {
+            for src in normal_gloss_ddna_source_paths(p4k, material) {
                 sources.insert(src);
             }
         }
@@ -5564,11 +5549,9 @@ fn ddna_roughness_texture_ref(
         texture_identity: None,
         alpha_semantic: None,
         alpha_channel: None,
-        derived_from_texture_identity: ddna_texture_identity(source_path).map(str::to_string),
-        derived_from_semantic: ddna_alpha_semantic(source_path, TextureSemanticRole::NormalGloss)
-            .map(str::to_string),
-        derived_from_channel: ddna_alpha_channel(source_path, TextureSemanticRole::NormalGloss)
-            .map(str::to_string),
+        derived_from_texture_identity: Some("ddna_normal".to_string()),
+        derived_from_semantic: Some("smoothness".to_string()),
+        derived_from_channel: Some("a".to_string()),
         value_channel: Some("r".to_string()),
         value_transform: Some(
             if container == TextureContainer::Dds {
@@ -5623,33 +5606,6 @@ fn export_ddna_roughness_asset_with_status(
     existing_asset_paths: Option<&HashSet<String>>,
     texture_container: TextureContainer,
 ) -> (Option<TextureExportRef>, TextureDerivationStatus) {
-    let Some(_) = ddna_texture_identity(source_path) else {
-        return (
-            None,
-            ddna_roughness_derivation_status(
-                p4k,
-                source_path,
-                "missing",
-                Some("not_ddna_normal"),
-                None,
-                Some(texture_mip),
-                None,
-                Some("unavailable"),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ),
-        );
-    };
-
     // The derivation result — the exported ref AND the rich status metadata —
     // is a pure function of the source path (the mip is constant across one
     // export). Without this memo every sidecar referencing the same DDNA paid a
@@ -5811,11 +5767,9 @@ fn ddna_roughness_derivation_status(
         source_path: normalize_source_path(p4k, source_path),
         export_kind: texture_export_kind(TextureFlavor::Roughness).to_string(),
         texture_identity: None,
-        derived_from_texture_identity: ddna_texture_identity(source_path).map(str::to_string),
-        derived_from_semantic: ddna_alpha_semantic(source_path, TextureSemanticRole::NormalGloss)
-            .map(str::to_string),
-        derived_from_channel: ddna_alpha_channel(source_path, TextureSemanticRole::NormalGloss)
-            .map(str::to_string),
+        derived_from_texture_identity: Some("ddna_normal".to_string()),
+        derived_from_semantic: Some("smoothness".to_string()),
+        derived_from_channel: Some("a".to_string()),
         value_channel: Some("r".to_string()),
         value_transform: Some(
             if container == TextureContainer::Dds {
@@ -6642,18 +6596,6 @@ mod tests {
     }
 
     #[test]
-    fn ddna_texture_identity_uses_filename_tokens() {
-        assert_eq!(
-            ddna_texture_identity("Data/Objects/Test/panel-ddna.tif"),
-            Some("ddna_normal")
-        );
-        assert_eq!(
-            ddna_texture_identity("Data/Objects/Test_ddna_cache/panel_diff.tif"),
-            None
-        );
-    }
-
-    #[test]
     fn normal_gloss_ddna_sources_include_semantic_slots_outside_texslot2() {
         let mut material = sample_submaterial();
         material.shader = "LayerBlend_V2".into();
@@ -6666,7 +6608,7 @@ mod tests {
         }];
 
         assert_eq!(
-            normal_gloss_ddna_source_paths(&material),
+            normal_gloss_source_paths(&material),
             vec!["Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".to_string()]
         );
     }
@@ -6685,7 +6627,7 @@ mod tests {
         }];
 
         assert_eq!(
-            normal_gloss_ddna_source_paths(&material),
+            normal_gloss_source_paths(&material),
             vec!["Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".to_string()]
         );
     }

@@ -342,6 +342,48 @@ fn the_png_of_a_normal_map_does_not_depend_on_the_slot() {
     assert_eq!(files.get(&picture.unwrap()).unwrap(), &expected);
 }
 
+/// Smoothness is exported when the normal map stores it, whatever the file is called.
+#[test]
+fn smoothness_is_known_by_the_alpha_mips() {
+    let normal = || synthetic_dds(84, &[0x40, 0x10, 0, 0, 0, 0, 0, 0, 0x40, 0x10, 0, 0, 0, 0, 0, 0]);
+    let fixture = archive_with_extra(vec![
+        ("Data\\Test\\armour_ddn.dds", normal()),
+        ("Data\\Test\\armour_ddn.dds.a", synthetic_dds(80, &[200, 100, 0, 0, 0, 0, 0, 0])),
+        ("Data\\Test\\flat_ddna.dds", normal()),
+    ]);
+    for (source, smooth) in [("Data/Test/armour_ddn.tif", true), ("Data/Test/flat_ddna.tif", false)] {
+        for container in [TextureContainer::Dds, TextureContainer::Png] {
+            let mut sub = super::tests::sample_submaterial();
+            sub.shader = "Illum".into();
+            sub.layers.clear();
+            sub.diffuse_tex = None;
+            sub.normal_tex = Some(source.into());
+            sub.texture_slots =
+                vec![crate::mtl::TextureSlotBinding { slot: "TexSlot2".into(), path: source.into(), is_virtual: false }];
+            let extracted = extract_material_entry(
+                &mut OutputFiles::new(),
+                &fixture.p4k,
+                &mut PngCache::new(),
+                &mut HashMap::new(),
+                &mut HashMap::new(),
+                &RoughnessCache::new(),
+                &sub,
+                0,
+                None,
+                &mut HashMap::new(),
+                "Data/Test/synthetic.mtl",
+                container,
+            );
+            let slot = &extracted.slot_exports[0];
+            assert!(!slot["export_path"].is_null(), "{source}");
+            assert_eq!(slot["texture_identity"] == "ddna_normal", smooth, "{source}");
+            assert_eq!(slot["alpha_channel"] == "a", smooth && container == TextureContainer::Png, "{source}");
+            assert_eq!(extracted.derived_texture_exports.len(), usize::from(smooth), "{source}");
+            assert_eq!(extracted.ddna_derivations.len(), usize::from(smooth), "{source}");
+        }
+    }
+}
+
 #[test]
 fn dds_normal_source_does_not_claim_an_alpha_channel() {
     let fixture = archive();
