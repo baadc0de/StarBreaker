@@ -149,15 +149,9 @@ impl From<&ExportOpts> for starbreaker_3d::ExportOptions {
 }
 
 /// Filter entries by glob or regex.
-///
-/// For glob patterns, both the pattern and name are normalized to forward
-/// slashes before matching — P4k entries use backslashes internally but
-/// users shouldn't have to care.
-pub fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Regex>) -> bool {
-    if let Some(pattern) = filter {
-        let norm_name = name.replace('\\', "/");
-        let norm_pattern = pattern.replace('\\', "/");
-        return glob_match::glob_match(&norm_pattern, &norm_name);
+pub fn matches_filter(name: &str, filter: Option<&Glob>, regex: Option<&regex::Regex>) -> bool {
+    if let Some(glob) = filter {
+        return glob.matches(name);
     }
     if let Some(re) = regex {
         return re.is_match(name);
@@ -165,9 +159,102 @@ pub fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Re
     true
 }
 
+/// A glob pattern for paths of the archive.
+///
+/// Both the pattern and the names are normalized to forward slashes before matching: P4k entries use backslashes
+/// internally but users shouldn't have to care. A `!` in front turns the pattern round.
+pub struct Glob {
+    wanted: bool,
+    /// The pattern without braces, once for each choice in them, folder by folder.
+    choices: Vec<Vec<String>>,
+}
+
+impl Glob {
+    pub fn new(pattern: &str) -> Self {
+        let pattern = pattern.replace('\\', "/");
+        let plain = pattern.trim_start_matches('!');
+        Self {
+            wanted: (pattern.len() - plain.len()) % 2 == 0,
+            choices: expand_braces(plain)
+                .iter()
+                // Only a `!` in front of the whole pattern means "not".
+                .map(|choice| choice.split('/').map(|part| part.replacen('!', r"\!", usize::from(part.starts_with('!')))).collect())
+                .collect(),
+        }
+    }
+
+    /// The path is matched folder by folder: on a whole path `glob_match` gives up when a folder on the way fits the
+    /// beginning of the last part (`**/*_ddna.dds` below `male_v7`).
+    pub fn matches(&self, name: &str) -> bool {
+        let name = name.replace('\\', "/");
+        let folders: Vec<&str> = name.split('/').collect();
+        self.wanted == self.choices.iter().any(|choice| glob_path(choice, &folders))
+    }
+}
+
+/// `a/{b,c/d}` is `a/b` and `a/c/d`.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let (mut depth, mut open, mut start) = (0, 0, 0);
+    let mut parts = Vec::new();
+    for (at, c) in pattern.char_indices() {
+        match c {
+            '{' => {
+                if depth == 0 {
+                    (open, start) = (at, at + 1);
+                }
+                depth += 1;
+            }
+            ',' if depth == 1 => {
+                parts.push(&pattern[start..at]);
+                start = at + 1;
+            }
+            '}' if depth == 1 => {
+                parts.push(&pattern[start..at]);
+                let (before, after) = (&pattern[..open], &pattern[at + 1..]);
+                return parts.iter().flat_map(|part| expand_braces(&format!("{before}{part}{after}"))).collect();
+            }
+            '}' if depth > 1 => depth -= 1,
+            _ => {}
+        }
+    }
+    vec![pattern.to_owned()]
+}
+
+/// Match a path folder by folder. `**` stands for any number of folders, at the end for whatever lies below. Every other
+/// part of the pattern takes exactly one part of the path, so only the last `**` has to be tried again.
+fn glob_path(pattern: &[String], name: &[&str]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut last = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(part) if part == "**" => {
+                p += 1;
+                if p == pattern.len() {
+                    return true;
+                }
+                last = Some((p, n));
+            }
+            Some(part) if glob_match::glob_match(part, name[n]) => {
+                p += 1;
+                n += 1;
+            }
+            _ => {
+                let Some((after, tried)) = last else { return false };
+                (p, n) = (after, tried + 1);
+                last = Some((p, n));
+            }
+        }
+    }
+    p == pattern.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn matches_filter(name: &str, filter: Option<&str>, regex: Option<&regex::Regex>) -> bool {
+        super::matches_filter(name, filter.map(Glob::new).as_ref(), regex)
+    }
 
     #[test]
     fn decomposed_format_is_explicit_and_defaults_to_blend() {
@@ -220,6 +307,72 @@ mod tests {
     #[test]
     fn glob_doublestar_dds_matches_all_depths() {
         assert!(matches_filter(DDS_DEEP, Some("**/*.dds"), None));
+    }
+
+    /// A `*` that also fits a part of a folder's name on the way is not the end of the search.
+    #[test]
+    fn glob_finds_a_file_below_folders_that_fit_its_beginning() {
+        let name = r"Data\Objects\Characters\Human\male_v7\armor\cds\textures\m_cds_medium_armor_01_01_ddna.dds";
+        for pattern in ["**/*_ddna.dds", "Data/**/*_ddna.dds", "**/male_*/**/*_ddna.dds", "**/*_{ddn,ddna}.dds", "Data/**", "Data/{Scripts,Objects/Characters}/**"] {
+            assert!(matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+        for pattern in ["**/*_ddn.dds", "Data/*_ddna.dds", "**/cds/*_ddna.dds", "!**/*_ddna.dds", "Data/Objects", "Data/!Scripts/**"] {
+            assert!(!matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+    }
+
+    /// `x/**` is what lies below `x`, not a file that is called `x`.
+    #[test]
+    fn glob_trailing_doublestar_needs_something_below() {
+        for pattern in ["Data/game.xml/**", "Data/game.xml/**/**", "**/*game*/**"] {
+            assert!(!matches_filter(XML_SHALLOW, Some(pattern), None), "{pattern}");
+        }
+        for pattern in ["**", "**/**", "Data/**", "Data/**/**", "**/*at*/**", "!**/*game*/**"] {
+            assert!(matches_filter(XML_SHALLOW, Some(pattern), None), "{pattern}");
+        }
+    }
+
+    /// Braces may hold whole paths, and each stands for a pattern of its own.
+    #[test]
+    fn glob_braces_with_folders_reach_files_below_folders_that_fit_their_beginning() {
+        let name = r"Data\Objects\Characters\Human\male_v7\armor\cds\textures\m_cds_medium_armor_01_01_ddna.dds";
+        for pattern in [
+            "Data/{Scripts,Objects/Characters}/**/*_ddna.dds",
+            "Data/{Scripts,Objects/{Ships,Characters/Human}}/**/*_{ddn,ddna}.dds",
+            "{Data/**/*_ddna.dds,Engine/**}",
+        ] {
+            assert!(matches_filter(name, Some(pattern), None), "{pattern}");
+            assert!(!matches_filter(name, Some(&format!("!{pattern}")), None), "!{pattern}");
+        }
+        for pattern in ["Data/{Scripts,Objects/Ships}/**/*_ddna.dds", "Data/{Scripts,Objects/Characters}/*_ddna.dds"] {
+            assert!(!matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+    }
+
+    /// What `glob_match` takes by mistake on a whole path: a choice around other braces that fits only as far as those go,
+    /// and a `**` beside other characters, which is a `*` and stays in its folder.
+    #[test]
+    fn glob_takes_nothing_beside_the_pattern() {
+        let name = r"Data\Objects\Characters\Human\male_v7\armor\cds\textures\m_cds_medium_armor_01_01_ddna.dds";
+        for pattern in [
+            "Data/{Scripts,Objects/Characters/Human/{male_v7,female_v7}/clothes}/**",
+            "**/{helmet,{m,f}_cds}_armor*.dds",
+            "Data/Objects**",
+            "Data[^_]Objects/**",
+        ] {
+            assert!(!matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+        for pattern in ["Data/{Scripts,Objects/Characters/Human/{male_v7,female_v7}/armor}/**", "Data/Objects**/**"] {
+            assert!(matches_filter(name, Some(pattern), None), "{pattern}");
+        }
+    }
+
+    /// Every `**` more may not multiply the ways that are tried: this one took longer than anybody waits.
+    #[test]
+    fn glob_with_many_doublestars_ends() {
+        let name = "Data\\".to_owned() + &r"a_b\".repeat(60) + "file.dds";
+        assert!(!matches_filter(&name, Some(&("**/*_*/".repeat(20) + "**/*_ddna.dds")), None));
+        assert!(matches_filter(&name, Some(&("**/*_*/".repeat(20) + "**/*.dds")), None));
     }
 
     #[test]

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use clap::{Subcommand, ValueEnum};
 use starbreaker_p4k::{MappedP4k, P4kArchive, P4kEntry};
 
-use crate::common::{load_p4k, matches_filter};
+use crate::common::{load_p4k, matches_filter, Glob};
 use crate::error::Result;
 
 const FILTER_HELP: &str = "\
@@ -176,13 +176,14 @@ fn extract(
         .as_deref()
         .map(regex::Regex::new)
         .transpose()?;
+    let glob = filter.as_deref().map(Glob::new);
 
     let has_filter = filter.is_some() || re.is_some();
 
     let mut entries: Vec<P4kEntry> = p4k
         .entries()
         .iter()
-        .filter(|e| matches_filter(&e.name, filter.as_deref(), re.as_ref()))
+        .filter(|e| matches_filter(&e.name, glob.as_ref(), re.as_ref()))
         .filter(|e| e.uncompressed_size > 0)
         .cloned()
         .collect();
@@ -474,12 +475,13 @@ fn list(
         .as_deref()
         .map(regex::Regex::new)
         .transpose()?;
+    let glob = filter.as_deref().map(Glob::new);
 
     let has_filter = filter.is_some() || re.is_some();
     let mut count = 0u64;
 
     for entry in p4k.entries() {
-        if matches_filter(&entry.name, filter.as_deref(), re.as_ref()) {
+        if matches_filter(&entry.name, glob.as_ref(), re.as_ref()) {
             println!("{}\t{}", entry.name, entry.uncompressed_size);
             count += 1;
         }

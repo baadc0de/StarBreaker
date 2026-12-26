@@ -7,7 +7,7 @@ use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::record_json::value_to_json;
 use starbreaker_datacore::query::value::Value;
 
-use crate::common::{load_dcb, load_dcb_bytes, matches_filter};
+use crate::common::{load_dcb, load_dcb_bytes, matches_filter, Glob};
 use crate::error::{CliError, Result};
 
 #[derive(Clone, ValueEnum)]
@@ -113,6 +113,7 @@ fn extract(
     }
     let (_p4k, dcb_bytes, dcb_stem) = load_dcb(p4k_path.as_deref(), dcb_path.as_deref())?;
     let db = Database::from_bytes(&dcb_bytes)?;
+    let glob = filter.as_deref().map(Glob::new);
 
     eprintln!("DataCore loaded.");
 
@@ -133,7 +134,7 @@ fn extract(
                 return false;
             }
             let file_name = db.resolve_string(r.file_name_offset);
-            matches_filter(file_name, filter.as_deref(), None)
+            matches_filter(file_name, glob.as_ref(), None)
         })
         .collect();
 
@@ -198,7 +199,7 @@ fn extract(
         let all_records: Vec<_> = db
             .records()
             .iter()
-            .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), filter.as_deref(), None))
+            .filter(|r| matches_filter(db.resolve_string(r.file_name_offset), glob.as_ref(), None))
             .collect();
         let path = output.join(format!("{dcb_stem}.xml"));
         eprintln!("Writing {} records to {}...", all_records.len(), path.display());
@@ -221,6 +222,7 @@ fn query(
 ) -> Result<()> {
     let (_p4k, dcb_bytes) = load_dcb_bytes(p4k_path.as_deref(), dcb_path.as_deref())?;
     let db = Database::from_bytes(&dcb_bytes)?;
+    let glob = filter.as_deref().map(Glob::new);
 
     // Split off the type name (first segment before any dot).
     let type_name = path.split('.').next().unwrap();
@@ -239,7 +241,7 @@ fn query(
                 return false;
             }
             let name = db.resolve_string2(r.name_offset);
-            matches_filter(name, filter.as_deref(), None)
+            matches_filter(name, glob.as_ref(), None)
         })
         .collect();
 
