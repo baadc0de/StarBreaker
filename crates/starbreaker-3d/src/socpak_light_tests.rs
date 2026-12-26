@@ -194,6 +194,71 @@ fn specular_multiplier_is_exported_with_explicit_zero() {
 }
 
 #[test]
+fn a_temperature_light_has_the_colour_of_its_temperature_in_every_state() {
+    let light = parse(
+        r#"<EntityComponentLight useTemperature="1">
+        <defaultState intensity="1" temperature="3000"><color r="1" g="0" b="0.0012"/></defaultState>
+        <auxiliaryState intensity="1" temperature="15000"><color r="0.5" g="0.5" b="0.5"/></auxiliaryState>
+        <emergencyState intensity="1"><color r="1" g="0" b="0"/></emergencyState>
+    </EntityComponentLight>"#,
+    );
+    let near = |value: &serde_json::Value, expected: [f64; 3]| {
+        for (channel, expected) in expected.iter().enumerate() {
+            let value = value[channel].as_f64().unwrap();
+            assert!((value - expected).abs() < 2e-3, "channel {channel}: {value}, expected {expected}");
+        }
+    };
+    // The authored RGB of a real light of the C2 (red); the game shows it warm white.
+    near(&light["states"]["defaultState"]["color"], [1.0, 0.467, 0.152]);
+    near(&light["color"], [1.0, 0.467, 0.152]);
+    near(&light["states"]["defaultState"]["authored_color"], [1.0, 0.0, 0.0012]);
+    near(&light["states"]["auxiliaryState"]["color"], [0.462, 0.638, 1.0]);
+    // A state without a temperature keeps what is authored.
+    near(&light["states"]["emergencyState"]["color"], [1.0, 0.0, 0.0]);
+    let authored = parse(
+        r#"<EntityComponentLight useTemperature="0"><defaultState intensity="1" temperature="3000"><color r="1" g="0" b="0"/></defaultState></EntityComponentLight>"#,
+    );
+    near(&authored["states"]["defaultState"]["color"], [1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn colour_temperatures_match_the_games_table() {
+    // Linear RGB computed from the client's constants, apart from this code (WP-R5 light audit, 2026-12-26).
+    for (kelvin, expected) in [
+        (500.0, [1.0, 0.0392, 0.0]), // clamped to 1000 K
+        (1000.0, [1.0, 0.0392, 0.0]),
+        (2100.0, [1.0, 0.2842, 0.0102]),
+        (4500.0, [1.0, 0.7125, 0.4964]),
+        (6500.0, [1.0, 0.9538, 0.9940]),
+        (7000.0, [0.9131, 0.9299, 1.0]),
+        (10000.0, [0.6113, 0.7472, 1.0]),
+        (15000.0, [0.4620, 0.6379, 1.0]),
+        (40000.0, [0.4620, 0.6379, 1.0]), // clamped to 15000 K
+    ] {
+        for (value, expected) in light_fields::temperature_rgb(kelvin).into_iter().zip(expected) {
+            assert!((value - expected as f32).abs() < 2e-4, "{kelvin} K: {value}, expected {expected}");
+        }
+    }
+}
+
+#[test]
+fn what_a_light_lights_and_its_projector_are_exported_as_authored() {
+    let light = parse(
+        r#"<EntityComponentLight lightType="Planar" affectsObjects="0" affectsFog="1">
+        <projectorParams FOV="120" focusedBeam="1"/></EntityComponentLight>"#,
+    );
+    assert_eq!(light["affects_objects"], false);
+    assert_eq!(light["affects_fog"], true);
+    assert_eq!(light["focused_beam"], true);
+    assert_eq!(light["fov_deg"], 120.0);
+    assert!(light["outer_angle"].is_null(), "only a projector has cone angles");
+    let sparse = parse("<EntityComponentLight/>");
+    for field in ["affects_objects", "affects_fog", "focused_beam", "fov_deg"] {
+        assert!(sparse[field].is_null(), "{field}");
+    }
+}
+
+#[test]
 fn default_state_wins_even_when_off() {
     let light = parse(
         r#"<EntityComponentLight><defaultState intensity="0"><color r="0.25" g="0.5" b="0.75"/></defaultState><auxiliaryState intensity="3"/></EntityComponentLight>"#,

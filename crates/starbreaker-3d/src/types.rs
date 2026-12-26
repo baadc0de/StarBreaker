@@ -1107,7 +1107,7 @@ pub struct LightInfo {
     pub rotation: [f64; 4],
     /// Normalized forward direction in source SC space.
     pub direction_sc: [f64; 3],
-    /// Color [r, g, b] normalized 0..1.
+    /// Linear colour [r, g, b] of the active state: of its temperature with `useTemperature`, else as authored.
     pub color: Option<[f32; 3]>,
     /// Source light type (for example: Omni, Projector).
     pub light_type: Option<String>,
@@ -1137,6 +1137,12 @@ pub struct LightInfo {
     pub max_shadow_cast_distance_m: Option<f32>,
     #[serde(default)]
     pub affects_this_area_only: Option<bool>,
+    /// `affectsObjects`: false = the light lights no surface (it is a fog light, or only the source of a glow or flare).
+    #[serde(default)]
+    pub affects_objects: Option<bool>,
+    /// `affectsFog`: the light is seen in volumetric fog.
+    #[serde(default)]
+    pub affects_fog: Option<bool>,
     #[serde(default)]
     pub affect_gi: Option<bool>,
     /// Original boolean/enum spelling; affect_gi resolves InheritAffectsObjects.
@@ -1161,6 +1167,12 @@ pub struct LightInfo {
     pub inner_angle: Option<f32>,
     /// For spot lights: outer cone angle in degrees.
     pub outer_angle: Option<f32>,
+    /// `projectorParams.FOV`, degrees across: a projector's square frustum, a planar light's cone.
+    #[serde(default)]
+    pub fov_deg: Option<f32>,
+    /// `projectorParams.focusedBeam`: the projector's bulb fills its lens, so the light point lies behind it.
+    #[serde(default)]
+    pub focused_beam: Option<bool>,
     /// For projector / spot lights: P4k-relative DDS path of the gobo
     /// projector texture (authored under `<projectorParams texture="...">`).
     pub projector_texture: Option<String>,
@@ -1202,12 +1214,14 @@ pub struct LightStateInfo {
     /// Resolved colour temperature in Kelvin; None when neither source supplies it.
     pub temperature: Option<f32>,
     /// Mirrors the `useTemperature` flag on the parent component.
-    /// When true, consumers should derive RGB from `temperature` instead
-    /// of reading `color` directly.
     pub use_temperature: Option<bool>,
-    /// Authored linear RGB triple (0..1) from the `<color>` child. When
-    /// `use_temperature` is true this is usually `[1,1,1]`.
+    /// Linear RGB (0..1) the light has in this state: of `temperature` when
+    /// `use_temperature` is true, else `authored_color`.
     pub color: Option<[f32; 3]>,
+    /// Authored linear RGB triple (0..1) from the `<color>` child; the game
+    /// does not read it when `use_temperature` is true.
+    #[serde(default)]
+    pub authored_color: Option<[f32; 3]>,
     /// CryEngine authored light style id (e.g. strobe patterns).
     pub light_style: Option<i32>,
     /// Optional authored preset tag (e.g. ``fast`` / ``slow``).

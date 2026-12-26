@@ -1763,33 +1763,28 @@ def _iter_starbreaker_lights() -> list[bpy.types.Light]:
 def _kelvin_to_linear_rgb(kelvin: float) -> tuple[float, float, float]:
     """Convert a colour temperature in Kelvin to a linear sRGB triple.
 
-    Mirrors the Tanner Helland approximation used by the Rust exporter
-    (``starbreaker_3d::socpak::kelvin_to_rgb``) so per-state colours in the
-    addon match the exporter's top-level ``LightInfo.color`` and the
-    in-game blackbody appearance when ``useTemperature`` is set. Values
-    outside 1000-40000 K are clamped.
+    The same conversion as the Rust exporter's
+    (``starbreaker_3d::socpak::light_fields::temperature_rgb``, which says
+    where it comes from), so per-state colours in the addon match the
+    exporter's and the game's when ``useTemperature`` is set. Values outside
+    1000-15000 K are clamped.
     """
     import math as _math
 
-    kelvin = max(1000.0, min(40000.0, float(kelvin)))
-    temp = kelvin / 100.0
-    if temp <= 66.0:
-        r = 1.0
+    x = max(1000.0, min(15000.0, float(kelvin))) / 100.0
+    if x <= 66.0:
+        r = 255.0
+        g = -155.254855627 - 0.445969504696 * (x - 2.0) + 104.492161994 * _math.log(x - 2.0)
     else:
-        x = temp - 60.0
-        r = max(0.0, min(1.0, 329.698727446 * (x ** -0.1332047592) / 255.0))
-    if temp <= 66.0:
-        g = max(0.0, min(255.0, 99.4708025861 * _math.log(temp) - 161.1195681661)) / 255.0
-    else:
-        x = temp - 60.0
-        g = max(0.0, min(1.0, 288.1221695283 * (x ** -0.0755148492) / 255.0))
-    if temp >= 66.0:
-        b = 1.0
-    elif temp <= 19.0:
+        r = 351.976905668 + 0.114206453784 * (x - 55.0) - 40.253663093 * _math.log(x - 55.0)
+        g = 325.449412571 + 0.0794345653666 * (x - 2.0) - 28.0852963508 * _math.log(x - 50.0)
+    if x >= 66.0:
+        b = 255.0
+    elif x <= 20.0:
         b = 0.0
     else:
-        x = temp - 10.0
-        b = max(0.0, min(255.0, 138.5177312231 * _math.log(x) - 305.0447927307)) / 255.0
+        b = -254.769351841 + 0.827409606401 * (x - 10.0) + 115.679944011 * _math.log(x - 10.0)
+    r, g, b = ((max(0.0, min(255.0, channel)) / 255.0) ** 2.2 for channel in (r, g, b))
     return (r, g, b)
 
 
@@ -1868,7 +1863,7 @@ def _apply_state_to_light(
     if use_temperature and temperature is not None:
         # CryEngine's ``useTemperature`` flag tells the engine to discard the
         # authored RGB and render the blackbody colour at ``temperature``
-        # (same as the exporter's kelvin_to_rgb). Compute the blackbody RGB
+        # (same as the exporter's temperature_rgb). Compute the blackbody RGB
         # here so state switching matches the in-game appearance — without
         # this, Blender was keeping the authored fallback colour (often
         # warm-orange or saturated blue) while the engine renders the

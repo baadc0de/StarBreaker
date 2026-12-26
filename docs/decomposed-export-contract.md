@@ -714,8 +714,12 @@ Each light record (built in `decomposed.rs` from the `LightInfo` parsed in
   spotlight axis from the quaternion), all in the basis named by
   `transform_basis` (`"cryengine_z_up"`). The Blender addon applies the axis
   conversion and the spot-axis basis correction.
-- `color` (linear RGB; derived from the active state's temperature when the
+- `color` (linear RGB of the active state; of its temperature when the
   component sets `useTemperature`)
+- `affects_objects`, `affects_fog` (`affectsObjects`, `affectsFog`): a light
+  with `affects_objects = false` lights no surface in the game (it is seen in
+  fog only, or is the source of a glow or a lens flare); `null` when neither the
+  entity nor its class says
 - `intensity_raw` (the authored CryEngine intensity of the active state),
   `intensity_unit` (`"cryengine_authored_intensity"`), and
   `intensity_candela_proxy` (the exporter's candela-style scaled value);
@@ -726,7 +730,12 @@ Each light record (built in `decomposed.rs` from the `LightInfo` parsed in
 - `radius` and its explicit metric duplicate `radius_m` (attenuation radius in
   metres)
 - `inner_angle` / `outer_angle` for projectors: **half-angles** in degrees
-  (`outer = FOV / 2`, `inner = 0.8 × outer`); `null` for other types
+  (`outer = FOV / 2`, `inner = 0.8 × outer`; the game has no inner angle, its
+  projector is the texture over the square frustum); `null` for other types
+- `fov_deg` (`projectorParams.FOV`, the full angle, for projectors and planar
+  lights alike) and `focused_beam` (`projectorParams.focusedBeam`: the bulb
+  fills the projector's lens, so the light point lies
+  `bulb_radius_m / tan(fov_deg / 2)` behind the authored position)
 - `projector_texture` for projector gobos: the export-root-relative path of
   the exported texture, `.exr` when the source is HDR (BC6H), otherwise `.png`
   (a white PNG fallback if both fail); `null` for non-projector lights
@@ -751,7 +760,10 @@ with the D3D11 cache as a fallback.
 
 Each `states` entry carries `intensity_raw`, `intensity_unit`, `intensity_cd`,
 `intensity_candela_proxy`, `intensity_candela_proxy_model` (`"raw_x1500"`),
-`temperature` (Kelvin), `use_temperature`, `color`,
+`temperature` (Kelvin), `use_temperature`, `color` (linear RGB; of the
+temperature when `use_temperature` is true, by the game's conversion for
+1000–15000 K), `authored_color` (the `<color>` child, which the game does not
+read for such a light),
 `light_style` (the authored CryEngine light-style id, e.g. strobe patterns),
 and `preset_tag` (an optional authored preset tag such as `fast` / `slow`).
 `temperature` and `use_temperature` exist only per state, not on the flat

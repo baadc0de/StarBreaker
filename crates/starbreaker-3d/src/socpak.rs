@@ -2057,11 +2057,15 @@ fn build_light_info_from_fields(
         }
         let intensity_raw = source.float(&format!("{tag}.intensity"));
         let temperature = source.float(&format!("{tag}.temperature"));
-        let color =
+        let authored_color =
             match ["r", "g", "b"].map(|channel| source.float(&format!("{tag}.color.{channel}"))) {
                 [Some(r), Some(g), Some(b)] => Some([r, g, b]),
                 _ => None,
             };
+        let color = match (use_temperature, temperature) {
+            (Some(true), Some(temperature)) => Some(light_fields::temperature_rgb(temperature)),
+            _ => authored_color,
+        };
         states.insert(
             tag.to_owned(),
             LightStateInfo {
@@ -2073,6 +2077,7 @@ fn build_light_info_from_fields(
                 temperature,
                 use_temperature,
                 color,
+                authored_color,
                 light_style: source
                     .attr(&format!("{tag}.lightStyle"))
                     .and_then(|v| v.parse().ok()),
@@ -2095,17 +2100,14 @@ fn build_light_info_from_fields(
     };
     let active = states.get(active_state_name);
     let intensity_raw = active.and_then(|s| s.intensity_raw);
-    let temperature = active.and_then(|s| s.temperature);
-    let color = match (use_temperature, temperature) {
-        (Some(true), Some(temperature)) => Some(kelvin_to_rgb(temperature.clamp(1000.0, 40000.0))),
-        _ => active.and_then(|s| s.color),
-    };
+    let color = active.and_then(|s| s.color);
     let radius = source.float("sizeParams.lightRadius");
     let projector_texture = source
         .attr("projectorParams.texture")
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
-    let (inner_angle, outer_angle) = match source.float("projectorParams.FOV") {
+    let fov_deg = source.float("projectorParams.FOV");
+    let (inner_angle, outer_angle) = match fov_deg {
         Some(fov) if light_type.as_deref() == Some("Projector") && fov > 0.0 => {
             (Some(fov * 0.5 * 0.8), Some(fov * 0.5))
         }
@@ -2123,6 +2125,8 @@ fn build_light_info_from_fields(
         shadow_casting: source.boolean("shadowParams.shadowCasting"),
         max_shadow_cast_distance_m: source.float("shadowParams.maxShadowCastDist"),
         affects_this_area_only: source.boolean("affectsThisAreaOnly"),
+        affects_objects: source.boolean("affectsObjects"),
+        affects_fog: source.boolean("affectsFog"),
         affect_gi: light_fields::affect_gi(
             source.attr("affectGI"),
             source.boolean("affectsObjects"),
@@ -2170,6 +2174,8 @@ fn build_light_info_from_fields(
         radius_m: radius,
         inner_angle,
         outer_angle,
+        fov_deg,
+        focused_beam: source.boolean("projectorParams.focusedBeam"),
         projector_texture,
         active_state: active_state_name.to_owned(),
         states,
@@ -2190,34 +2196,6 @@ fn semantic_light_kind_for_light(
         _ if inner_angle.unwrap_or(0.0) > 0.0 || outer_angle.unwrap_or(0.0) > 0.0 => "spot",
         _ => "point",
     }
-}
-
-/// Convert color temperature in Kelvin to linear sRGB [r, g, b] (0-1).
-/// Uses Tanner Helland's algorithm (fast approximation).
-fn kelvin_to_rgb(kelvin: f32) -> [f32; 3] {
-    let temp = kelvin / 100.0;
-    let r = if temp <= 66.0 {
-        1.0
-    } else {
-        let x = temp - 60.0;
-        (329.698727446 * x.powf(-0.1332047592) / 255.0).clamp(0.0, 1.0)
-    };
-    let g = if temp <= 66.0 {
-        let x = temp;
-        (99.4708025861 * x.ln() - 161.1195681661).clamp(0.0, 255.0) / 255.0
-    } else {
-        let x = temp - 60.0;
-        (288.1221695283 * x.powf(-0.0755148492) / 255.0).clamp(0.0, 1.0)
-    };
-    let b = if temp >= 66.0 {
-        1.0
-    } else if temp <= 19.0 {
-        0.0
-    } else {
-        let x = temp - 10.0;
-        (138.5177312231 * x.ln() - 305.0447927307).clamp(0.0, 255.0) / 255.0
-    };
-    [r, g, b]
 }
 
 /// Extract translation and rotation from a baked-in Light node's RelativeXForm child.
