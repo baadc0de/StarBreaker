@@ -4220,6 +4220,18 @@ fn slot_source_path(p4k: Option<&MappedP4k>, binding: &SemanticTextureBinding) -
     }
 }
 
+/// How the PNG of a texture is written: as what the texture is, not as what the slot reads it for. All slots share one
+/// file, and so do later exports to the same folder. `None`: the slot wants a normal map and the texture is a picture.
+fn png_flavor(p4k: &MappedP4k, source_path: &str, wanted: TextureFlavor) -> Option<TextureFlavor> {
+    if wanted == TextureFlavor::Roughness {
+        Some(wanted)
+    } else if crate::pipeline::is_normal_map_source(p4k, source_path) {
+        Some(TextureFlavor::Normal)
+    } else {
+        (wanted == TextureFlavor::Generic).then_some(wanted)
+    }
+}
+
 fn export_texture_asset(
     files: &mut OutputFiles,
     p4k: &MappedP4k,
@@ -4253,6 +4265,7 @@ fn export_texture_asset(
         }
     }
 
+    let flavor = png_flavor(p4k, source_path, flavor)?;
     let requested_path =
         texture_relative_path(p4k, source_path, flavor, texture_mip, TextureContainer::Png);
     if existing_asset_paths
@@ -5464,19 +5477,21 @@ pub(crate) fn prewarm_decomposed_textures(
             texture_container != TextureContainer::Dds
                 || load_texture_dds(p4k, path, *flavor, texture_mip).is_none()
         })
-        .map(|(path, flavor)| match flavor {
-            TextureFlavor::Generic => (
-                crate::pipeline::png_cache_key(path, texture_mip, ""),
-                crate::pipeline::load_diffuse_texture(p4k, path, texture_mip),
-            ),
-            TextureFlavor::Normal => (
-                crate::pipeline::png_cache_key(path, texture_mip, "@n"),
-                crate::pipeline::load_normal_texture(p4k, path, texture_mip),
-            ),
-            TextureFlavor::Roughness => (
-                crate::pipeline::png_cache_key(path, texture_mip, "@r"),
-                crate::pipeline::load_roughness_texture(p4k, path, texture_mip),
-            ),
+        .filter_map(|(path, flavor)| {
+            Some(match png_flavor(p4k, path, *flavor)? {
+                TextureFlavor::Generic => (
+                    crate::pipeline::png_cache_key(path, texture_mip, ""),
+                    crate::pipeline::load_diffuse_texture(p4k, path, texture_mip),
+                ),
+                TextureFlavor::Normal => (
+                    crate::pipeline::png_cache_key(path, texture_mip, "@n"),
+                    crate::pipeline::load_normal_texture(p4k, path, texture_mip),
+                ),
+                TextureFlavor::Roughness => (
+                    crate::pipeline::png_cache_key(path, texture_mip, "@r"),
+                    crate::pipeline::load_roughness_texture(p4k, path, texture_mip),
+                ),
+            })
         })
         .collect();
     // Return the source-material memo too: the serial writer seeds its own

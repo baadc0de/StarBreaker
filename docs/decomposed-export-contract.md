@@ -1063,7 +1063,11 @@ existing PNG conversion. Block-compressed sources also fall back to PNG when the
 selected top mip width or height is not a multiple of 4 (including 1×1, 2×2 and
 odd sizes). Smaller tail mips are allowed. Empty chains and chains exceeding
 `floor(log2(max(width, height))) + 1` mips cannot pass through. DDS normal maps
-pass through BC5 colour mips behind the same normal/gloss filename gate as PNG; their smoothness siblings are separate.
+pass through their BC5 colour mips; their smoothness siblings are separate, and a normal map in another format goes out as
+a PNG. In either container a texture in a normal map's slot is exported only when it is a normal map, which is told as the
+game's client tells it: it has two channels (BC5), or `_ddn` in its name. A texture has one PNG, written as what the
+texture is, whatever slots read it: the PNG of a normal map has its smoothness in alpha also where a slot reads it as
+something else.
 Decomposed DDS assembly defers bundled texture loading for root entities and
 children, including standalone FPS weapons. DDS files are reusable texture assets.
 DDS normal source refs retain DDNA identity but omit PNG-only alpha-channel claims.

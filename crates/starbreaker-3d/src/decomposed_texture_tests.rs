@@ -54,7 +54,7 @@ fn dds_paths_cover_generic_normal_and_smoothness() {
 
 #[path = "decomposed_texture_fixture.rs"]
 mod fixture;
-use fixture::archive;
+use fixture::{archive, archive_with_extra, synthetic_dds};
 
 #[test]
 fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
@@ -98,7 +98,7 @@ fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
             Some(path)
         );
         assert_eq!(files.len(), 0);
-        // A format without an sRGB variant must use precisely the existing PNG loader.
+        // A format without an sRGB variant must use precisely the existing PNG loader of what the texture is.
         let source = "Data/Test/fallback_ddna.tif";
         cache.clear();
         let path = export_texture_asset(
@@ -113,12 +113,7 @@ fn generic_and_normal_emit_dds_reuse_dds_and_preserve_png_fallback() {
             TextureContainer::Dds,
         )
         .unwrap();
-        let expected = if flavor == TextureFlavor::Normal {
-            crate::pipeline::load_normal_texture(p4k, source, 0)
-        } else {
-            crate::pipeline::load_diffuse_texture(p4k, source, 0)
-        }
-        .unwrap();
+        let expected = crate::pipeline::load_normal_texture(p4k, source, 0).unwrap();
         assert!(path.ends_with(".png"));
         assert_eq!(files.get(&path).unwrap(), &expected);
         let existing = HashSet::from([path.to_ascii_lowercase()]);
@@ -272,6 +267,81 @@ fn png_gobo_and_dds_material_caches_do_not_alias() {
     }
 }
 
+/// What is a normal map follows from the texture as it does in the game: two channels, or `_ddn` in the name.
+#[test]
+fn a_normal_map_is_what_the_game_takes_for_one() {
+    let picture = || synthetic_dds(71, &[0xff, 0xff, 0, 0, 0, 0, 0, 0]);
+    let fixture = archive_with_extra(vec![
+        ("Data\\Test\\waves.dds", synthetic_dds(84, &[0x40, 0x10, 0, 0, 0, 0, 0, 0, 0x40, 0x10, 0, 0, 0, 0, 0, 0])),
+        ("Data\\Test\\old_ddna.dds", picture()),
+        ("Data\\Test\\wood_spec.dds", picture()),
+    ]);
+    let export = |source: &str, container: TextureContainer, existing: Option<&HashSet<String>>| {
+        export_texture_asset(
+            &mut OutputFiles::new(),
+            &fixture.p4k,
+            &mut PngCache::new(),
+            &mut HashMap::new(),
+            source,
+            TextureFlavor::Normal,
+            0,
+            existing,
+            container,
+        )
+    };
+    for (container, waves) in [(TextureContainer::Dds, "Data/Test/waves_TEX0.dds"), (TextureContainer::Png, "Data/Test/waves_TEX0.png")] {
+        assert_eq!(export("Data/Test/waves.tif", container, None).as_deref(), Some(waves));
+        // Not stored in two channels: always a PNG.
+        assert_eq!(export("Data/Test/old_ddna.tif", container, None).as_deref(), Some("Data/Test/old_ddna_TEX0.png"));
+        assert_eq!(export("Data/Test/wood_spec.tif", container, None), None);
+        // An earlier export of it as a picture has the path that a normal map would have.
+        let existing = HashSet::from(["data/test/wood_spec_tex0.png".to_string()]);
+        assert_eq!(export("Data/Test/wood_spec.tif", container, Some(&existing)), None);
+    }
+}
+
+/// One texture has one PNG: a slot that reads a normal map as something else must not leave one without smoothness.
+#[test]
+fn the_png_of_a_normal_map_does_not_depend_on_the_slot() {
+    let picture = synthetic_dds(71, &[0xff, 0xff, 0, 0, 0, 0, 0, 0]);
+    let fixture = archive_with_extra(vec![("Data\\Test\\wood_spec.dds", picture)]);
+    let mut files = OutputFiles::new();
+    let mut paths = Vec::new();
+    for flavor in [TextureFlavor::Generic, TextureFlavor::Normal] {
+        paths.push(
+            export_texture_asset(
+                &mut files,
+                &fixture.p4k,
+                &mut PngCache::new(),
+                &mut HashMap::new(),
+                "Data/Test/synthetic_ddna.tif",
+                flavor,
+                0,
+                None,
+                TextureContainer::Png,
+            )
+            .unwrap(),
+        );
+    }
+    assert_eq!(paths, ["Data/Test/synthetic_ddna_TEX0.png"; 2]);
+    assert_eq!(files.len(), 1);
+    let normal = crate::pipeline::load_normal_texture(&fixture.p4k, "Data/Test/synthetic_ddna.tif", 0).unwrap();
+    assert_eq!(files.get(&paths[0]).unwrap(), &normal);
+    let picture = export_texture_asset(
+        &mut files,
+        &fixture.p4k,
+        &mut PngCache::new(),
+        &mut HashMap::new(),
+        "Data/Test/wood_spec.tif",
+        TextureFlavor::Generic,
+        0,
+        None,
+        TextureContainer::Png,
+    );
+    let expected = crate::pipeline::load_diffuse_texture(&fixture.p4k, "Data/Test/wood_spec.tif", 0).unwrap();
+    assert_eq!(files.get(&picture.unwrap()).unwrap(), &expected);
+}
+
 #[test]
 fn dds_normal_source_does_not_claim_an_alpha_channel() {
     let fixture = archive();
@@ -415,12 +485,7 @@ fn unaligned_compressed_tops_use_identical_png_fallback() {
                 TextureContainer::Dds,
             )
             .unwrap();
-            let expected = if flavor == TextureFlavor::Normal {
-                crate::pipeline::load_normal_texture(&fixture.p4k, source, 0)
-            } else {
-                crate::pipeline::load_diffuse_texture(&fixture.p4k, source, 0)
-            }
-            .unwrap();
+            let expected = crate::pipeline::load_normal_texture(&fixture.p4k, source, 0).unwrap();
             assert!(path.ends_with(".png"), "{source}");
             assert_eq!(files.get(&path), Some(&expected));
         }

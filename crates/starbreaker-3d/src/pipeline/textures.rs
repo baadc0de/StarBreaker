@@ -1180,13 +1180,6 @@ pub(crate) fn load_normal_texture(
         return None;
     }
 
-    // Only load actual normal maps (_ddna/_ddn), not specular/other textures
-    // that happen to be in TexSlot2.
-    if !texture_path_looks_normal_gloss(tif_path) {
-        log::debug!("  skipping non-normal in TexSlot2: {tif_path}");
-        return None;
-    }
-
     let dds_path = tif_path
         .strip_suffix(".tif")
         .map(|base| format!("{base}.dds"))
@@ -1206,6 +1199,10 @@ pub(crate) fn load_normal_texture(
         starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref());
     let (dw, dh) = ({ dds.header.width }, { dds.header.height });
     log::debug!("  normal: {tif_path} → {format:?}, {dw}x{dh}");
+    // Some materials have a picture in the slot of the normal map.
+    if !is_normal_map(tif_path, &dds) {
+        return None;
+    }
 
     let mip = select_normal_texture_mip(
         mip_level as usize,
@@ -1458,6 +1455,29 @@ fn smoothness_to_perceptual_roughness_byte(smoothness: u8) -> u8 {
     ((1.0 - smoothness).sqrt() * 255.0).round() as u8
 }
 
+/// Whether a texture is a normal map, as the game's client tells it (`StarCitizen.exe` 4.10.201.48085, `sub_140ac0860`):
+/// it has two channels, or `_ddn` in its name. (A mark in the file's header counts too; no file of 4.10.2 has it.)
+fn is_normal_map(path: &str, dds: &DdsFile) -> bool {
+    has_two_channels(dds) || path.to_ascii_lowercase().contains("_ddn")
+}
+
+fn has_two_channels(dds: &DdsFile) -> bool {
+    use starbreaker_dds::DxgiFormat::{BC5Snorm, BC5Unorm};
+    matches!(
+        starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()),
+        Ok(BC5Unorm | BC5Snorm)
+    )
+}
+
+/// [`is_normal_map`] of a texture in the archive; only its header is read.
+pub(crate) fn is_normal_map_source(p4k: &MappedP4k, source: &str) -> bool {
+    let path = source.strip_suffix(".tif").map_or_else(|| source.to_owned(), |stem| format!("{stem}.dds"));
+    p4k.entry_case_insensitive(&datacore_path_to_p4k(&path))
+        .and_then(|entry| p4k.read(entry).ok())
+        .and_then(|bytes| DdsFile::headers_only(&bytes).ok())
+        .is_some_and(|dds| is_normal_map(source, &dds))
+}
+
 fn texture_path_looks_normal_gloss(path: &str) -> bool {
     mtl::texture_path_looks_normal_gloss(path)
 }
@@ -1630,7 +1650,7 @@ pub(crate) fn load_package_texture_dds(
     normal: bool,
     alpha: bool,
 ) -> Option<Vec<u8>> {
-    if source.starts_with('$') || (normal && !crate::mtl::texture_path_looks_normal_gloss(source)) {
+    if source.starts_with('$') {
         return None;
     }
     let path = source
@@ -1645,12 +1665,8 @@ pub(crate) fn load_package_texture_dds(
         base_path: path,
     };
     let dds = starbreaker_dds::DdsFile::from_split(&bytes, &siblings).ok()?;
-    if normal
-        && !matches!(
-            starbreaker_dds::resolve_format(&dds.header.pixel_format, dds.dxt10_header.as_ref()),
-            Ok(starbreaker_dds::DxgiFormat::BC5Unorm | starbreaker_dds::DxgiFormat::BC5Snorm)
-        )
-    {
+    // A normal map in another format goes out as a PNG.
+    if normal && !has_two_channels(&dds) {
         return None;
     }
     starbreaker_dds::package::write_package_dds(&dds, mip, alpha)
