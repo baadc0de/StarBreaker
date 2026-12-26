@@ -13,16 +13,19 @@ class TextureInputRule:
     semantic: str
 
 
+# The suffix is part of the socket's name in resources/material_templates.blend and stays as it was first written, also
+# where it says something else than the shader does. The semantic is what the shader reads the slot for, as in the
+# exporter's table (crates/starbreaker-3d/src/texture_roles.rs).
 TEXTURE_INPUT_RULES: dict[str, dict[str, TextureInputRule]] = {
     "DisplayScreen": {
         "TexSlot2": TextureInputRule("NormalGloss", "normal_gloss"),
         "TexSlot3": TextureInputRule("CrackNormalGloss", "crack_normal_gloss"),
-        "TexSlot6": TextureInputRule("ScreenSurfaceMask", "screen_surface_mask"),
+        "TexSlot6": TextureInputRule("ScreenSurfaceMask", "wear_gloss"),
         "TexSlot9": TextureInputRule("ScreenSource", "screen_source"),
         "TexSlot10": TextureInputRule("CrackMask", "crack_mask"),
         "TexSlot11": TextureInputRule("Dirt", "dirt"),
         "TexSlot15": TextureInputRule("CondensationNormal", "condensation_normal"),
-        "TexSlot16": TextureInputRule("DisplayMask", "display_mask"),
+        "TexSlot16": TextureInputRule("DisplayMask", "wear_mask"),
         "TexSlot17": TextureInputRule("PixelLayout", "pixel_layout"),
     },
     "GlassPBR": {
@@ -31,10 +34,10 @@ TEXTURE_INPUT_RULES: dict[str, dict[str, TextureInputRule]] = {
         "TexSlot6": TextureInputRule("WearGloss", "wear_gloss"),
         "TexSlot11": TextureInputRule("Dirt", "dirt"),
         "TexSlot15": TextureInputRule("CondensationNormal", "condensation_normal"),
-        "TexSlot16": TextureInputRule("PatternMask", "pattern_mask"),
+        "TexSlot16": TextureInputRule("PatternMask", "wear_mask"),
     },
     "HardSurface": {
-        "TexSlot1": TextureInputRule("BaseColor", "base_color"),
+        "TexSlot1": TextureInputRule("BaseColor", "macro_occlusion"),
         "TexSlot3": TextureInputRule("NormalGloss", "normal_gloss"),
         "TexSlot6": TextureInputRule("Displacement", "displacement"),
         "TexSlot10": TextureInputRule("IridescenceColor", "iridescence_color"),
@@ -92,7 +95,7 @@ TEXTURE_INPUT_RULES: dict[str, dict[str, TextureInputRule]] = {
         "TexSlot2": TextureInputRule("Specular", "specular"),
         "TexSlot3": TextureInputRule("NormalGloss", "normal_gloss"),
         "TexSlot4": TextureInputRule("Height", "height"),
-        "TexSlot5": TextureInputRule("BreakupMask", "breakup_mask"),
+        "TexSlot5": TextureInputRule("BreakupMask", "wear_mask"),
         "TexSlot6": TextureInputRule("TintMask", "tint_mask"),
         "TexSlot7": TextureInputRule("StencilSource", "stencil_source"),
         "TexSlot8": TextureInputRule("GrimeBreakup", "grime_breakup"),

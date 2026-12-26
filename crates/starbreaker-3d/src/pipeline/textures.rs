@@ -156,10 +156,7 @@ pub(super) fn simple_texture_transform(
                 .or_else(|| material.primary_uv_tiling().map(|value| [value, value]))
                 .unwrap_or([1.0, 1.0])
         }
-        Some(TextureSemanticRole::ScreenMask)
-        | Some(TextureSemanticRole::WearGloss)
-        | Some(TextureSemanticRole::Dirt)
-        | Some(TextureSemanticRole::PatternMask) => {
+        Some(TextureSemanticRole::WearGloss) | Some(TextureSemanticRole::Dirt) => {
             uniform_scale_transform(material, &["GlassTiling", "Tiling", "LayerTiling"])
                 .or_else(|| material.primary_uv_tiling().map(|value| [value, value]))
                 .unwrap_or([1.0, 1.0])
@@ -406,13 +403,8 @@ pub(super) fn build_illum_blend_texture(
     png_cache: &mut PngCache,
 ) -> Option<Vec<u8>> {
     let base_image = base_color_png.and_then(|png| decode_png(png))?;
-    let alternate_path = first_role_path(
-        material,
-        &[
-            mtl::TextureSemanticRole::AlternateBaseColor,
-            mtl::TextureSemanticRole::DecalSheet,
-        ],
-    )?;
+    let alternate_path =
+        first_role_path(material, &[mtl::TextureSemanticRole::AlternateBaseColor])?;
     let alternate_png = load_texture_png(p4k, &alternate_path, mip, png_cache)?;
     let alternate_image = decode_png(&alternate_png)?;
     let blend_mask = load_semantic_texture_png(
@@ -476,10 +468,7 @@ pub(super) fn build_stencil_fallback_texture(
     let stencil_image = load_semantic_texture_png(
         p4k,
         material,
-        &[
-            mtl::TextureSemanticRole::Stencil,
-            mtl::TextureSemanticRole::PatternMask,
-        ],
+        &[mtl::TextureSemanticRole::Stencil],
         mip,
         png_cache,
     )
@@ -487,10 +476,7 @@ pub(super) fn build_stencil_fallback_texture(
     let breakup_image = load_semantic_texture_png(
         p4k,
         material,
-        &[
-            mtl::TextureSemanticRole::Breakup,
-            mtl::TextureSemanticRole::Dirt,
-        ],
+        &[mtl::TextureSemanticRole::Breakup],
         mip,
         png_cache,
     )
@@ -573,7 +559,6 @@ pub(super) fn build_stencil_fallback_texture(
 
 pub(super) fn build_screen_placeholder_textures(
     material: &mtl::SubMaterial,
-    support_mask_png: Option<Vec<u8>>,
     pixel_layout_png: Option<Vec<u8>>,
 ) -> Option<(Vec<u8>, Vec<u8>)> {
     let family = material.shader_family();
@@ -585,16 +570,10 @@ pub(super) fn build_screen_placeholder_textures(
         return None;
     }
 
-    let support_mask = support_mask_png.as_deref().and_then(decode_png);
     let pixel_layout = pixel_layout_png.as_deref().and_then(decode_png);
-    let (width, height) = support_mask
+    let (width, height) = pixel_layout
         .as_ref()
         .map(|image| (image.width(), image.height()))
-        .or_else(|| {
-            pixel_layout
-                .as_ref()
-                .map(|image| (image.width(), image.height()))
-        })
         .unwrap_or((96, 64));
 
     let back_color = material
@@ -649,19 +628,14 @@ pub(super) fn build_screen_placeholder_textures(
             } else {
                 0.74
             };
-            let support = support_mask
-                .as_ref()
-                .map(|image| sample_luma(image, x, y, width, height))
-                .unwrap_or(1.0)
-                .clamp(0.0, 1.0);
             let pixel_grid = pixel_layout
                 .as_ref()
                 .map(|image| sample_luma(image, x, y, width, height))
                 .unwrap_or(stripe)
                 .clamp(0.0, 1.0);
 
-            let base_mix = (0.12 + 0.24 * support + 0.10 * pixel_grid).clamp(0.0, 1.0);
-            let emissive_mix = (0.35 + 0.65 * pixel_grid.max(stripe)) * support * scanline;
+            let base_mix = (0.36 + 0.10 * pixel_grid).clamp(0.0, 1.0);
+            let emissive_mix = (0.35 + 0.65 * pixel_grid.max(stripe)) * scanline;
             diffuse.put_pixel(
                 x,
                 y,
@@ -761,12 +735,11 @@ pub(super) fn build_occlusion_texture(
     let mask_path = first_role_path(
         material,
         &[
+            mtl::TextureSemanticRole::MacroOcclusion,
             mtl::TextureSemanticRole::Dirt,
             mtl::TextureSemanticRole::WearMask,
             mtl::TextureSemanticRole::BlendMask,
             mtl::TextureSemanticRole::Breakup,
-            mtl::TextureSemanticRole::PatternMask,
-            mtl::TextureSemanticRole::ScreenMask,
             mtl::TextureSemanticRole::WearGloss,
         ],
     );
@@ -791,16 +764,6 @@ pub(super) fn load_material_textures(
     for material in &mtl.materials {
         let mut fallback_tags = Vec::new();
 
-        let screen_mask = load_semantic_texture_png(
-            p4k,
-            material,
-            &[
-                mtl::TextureSemanticRole::ScreenMask,
-                mtl::TextureSemanticRole::PatternMask,
-            ],
-            mip,
-            png_cache,
-        );
         let pixel_layout = load_semantic_texture_png(
             p4k,
             material,
@@ -808,8 +771,7 @@ pub(super) fn load_material_textures(
             mip,
             png_cache,
         );
-        let screen_placeholder =
-            build_screen_placeholder_textures(material, screen_mask, pixel_layout);
+        let screen_placeholder = build_screen_placeholder_textures(material, pixel_layout);
 
         let direct_diffuse = material
             .diffuse_tex
@@ -981,7 +943,7 @@ pub(super) fn load_material_textures(
                     .or_else(|| {
                         simple_texture_transform(
                             material,
-                            Some(mtl::TextureSemanticRole::ScreenMask),
+                            Some(mtl::TextureSemanticRole::WearGloss),
                         )
                     })
                 } else {
@@ -1010,22 +972,7 @@ pub(super) fn load_material_textures(
 }
 
 fn material_normal_gloss_path(material: &mtl::SubMaterial) -> Option<String> {
-    if let Some(path) = material
-        .normal_tex
-        .as_deref()
-        .filter(|path| texture_path_looks_normal_gloss(path))
-    {
-        return Some(path.to_string());
-    }
-
-    material
-        .semantic_texture_slots()
-        .into_iter()
-        .find(|binding| {
-            matches!(binding.role, mtl::TextureSemanticRole::NormalGloss)
-                && texture_path_looks_normal_gloss(&binding.path)
-        })
-        .map(|binding| binding.path)
+    material.normal_tex.clone().or_else(|| material.texture_with_role(mtl::TextureSemanticRole::NormalGloss))
 }
 
 fn texture_path_is_ddna_normal_gloss(path: &str) -> bool {
@@ -1478,10 +1425,6 @@ pub(crate) fn is_normal_map_source(p4k: &MappedP4k, source: &str) -> bool {
         .is_some_and(|dds| is_normal_map(source, &dds))
 }
 
-fn texture_path_looks_normal_gloss(path: &str) -> bool {
-    mtl::texture_path_looks_normal_gloss(path)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1553,8 +1496,10 @@ mod tests {
     #[test]
     fn material_normal_gloss_path_uses_semantic_ddna_slots_when_normal_tex_is_empty() {
         let mut material = test_material();
+        material.shader = "LayerBlend_V2".to_string();
+        material.string_gen_mask = "%NORMAL_MAP".to_string();
         material.texture_slots = vec![mtl::TextureSlotBinding {
-            slot: "TexSlot1".to_string(),
+            slot: "TexSlot3".to_string(),
             path: "objects/fps_weapons/weapons_v7/behr/p6lr/panel_ddna.tif".to_string(),
             is_virtual: false,
         }];
@@ -1614,19 +1559,6 @@ mod tests {
     fn normal_texture_mip_uses_color_mips_when_smoothness_is_missing() {
         assert_eq!(select_normal_texture_mip(8, 10, 0), 8);
         assert_eq!(select_normal_texture_mip(12, 10, 0), 9);
-    }
-
-    #[test]
-    fn normal_gloss_filename_detection_uses_file_tokens() {
-        assert!(texture_path_looks_normal_gloss(
-            "Data/Objects/Test/panel-ddna.tif"
-        ));
-        assert!(texture_path_looks_normal_gloss(
-            "Data/Objects/Test/panel_ddn.tif"
-        ));
-        assert!(!texture_path_looks_normal_gloss(
-            "Data/Objects/Test_ddna_cache/panel_diff.tif"
-        ));
     }
 
     #[test]

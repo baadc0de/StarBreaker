@@ -15,6 +15,7 @@ sys.path.insert(0, str(ADDON_ROOT))
 from starbreaker_addon.manifest import FeatureFlags, MaterialSidecar, PaletteRouting, SubmaterialRecord, TextureReference
 from starbreaker_addon.templates import (
     active_submaterials,
+    coverage_roles,
     has_virtual_input,
     material_palette_channels,
     representative_textures,
@@ -127,6 +128,20 @@ class TemplateTests(unittest.TestCase):
         self.assertEqual(plan.template_key, "decal_stencil")
         self.assertTrue(plan.uses_alpha)
 
+    def test_a_decal_sheet_on_a_pane_leaves_it_glass(self) -> None:
+        glass = synthetic_submaterial("GlassPBR", tokens=["NORMAL_MAP", "DECAL"])
+        self.assertEqual(template_plan_for_submaterial(glass).template_key, "physical_surface")
+        screen = synthetic_submaterial("DisplayScreen", tokens=["DECAL"])
+        self.assertEqual(template_plan_for_submaterial(screen).template_key, "screen_hud")
+
+    def test_a_decal_sheet_is_no_colour_and_no_coverage_of_a_pane(self) -> None:
+        sheet = TextureReference(role="decal_sheet", source_path="Data/s.dds", export_path="Data/s.png", export_kind="source")
+        for family, is_pane in (("GlassPBR", True), ("DisplayScreen", True), ("MeshDecal", False), ("Hologram", False)):
+            material = synthetic_submaterial(family, tokens=["DECAL"])
+            material = SubmaterialRecord(**{**material.__dict__, "texture_slots": [sheet]})
+            self.assertEqual(representative_textures(material)["base_color"], None if is_pane else "Data/s.png", family)
+            self.assertEqual("decal_sheet" in coverage_roles(material), not is_pane, family)
+
     def test_illum_decal_opacity_material_stays_on_decal_path(self) -> None:
         illum_decal = synthetic_submaterial("Illum", tokens=["NORMAL_MAP", "DECAL", "DECAL_OPACITY_MAP"])
         plan = template_plan_for_submaterial(illum_decal)
@@ -234,6 +249,13 @@ class TemplateTests(unittest.TestCase):
         )
         textures = representative_textures(decal)
         self.assertEqual(textures["opacity"], "Data/Textures/test/decal_diff.png")
+
+    def test_representative_textures_know_the_mask_role_of_older_exports(self) -> None:
+        for role in ("wear_mask", "pattern_mask"):
+            glass = synthetic_submaterial("GlassPBR")
+            mask = TextureReference(role=role, source_path="Data/m.dds", export_path="Data/m.png", export_kind="source")
+            glass = SubmaterialRecord(**{**glass.__dict__, "direct_textures": [mask]})
+            self.assertEqual(representative_textures(glass)["mask"], "Data/m.png")
 
     def test_smoothness_texture_reference_falls_back_to_layer_texture_slots(self) -> None:
         component = MaterialSidecar.from_file(COMPONENT_MASTER)

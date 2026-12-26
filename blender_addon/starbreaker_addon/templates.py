@@ -22,9 +22,13 @@ class MaterialTemplatePlan:
 BASE_COLOR_ROLES = ("base_color", "alternate_base_color", "diffuse", "decal_sheet")
 NORMAL_ROLES = ("normal_gloss",)
 ROUGHNESS_ROLES = ("roughness",)
+# "pattern_mask": what exports before the table of texture roles called the wear mask of glass.
 MASK_ROLES = ("wear_mask", "pattern_mask", "stencil", "tint_palette_decal", "hal_control")
 HEIGHT_ROLES = ("height",)
 OPACITY_ROLES = ("opacity",)
+# On glass and screens %DECAL is a sheet of stickers on the pane: the pane stays glass, and the sheet is neither its colour
+# nor its shape.
+PANE_FAMILIES = frozenset({"GlassPBR", "DisplayScreen"})
 
 
 def active_submaterials(submaterials: list[SubmaterialRecord]) -> list[SubmaterialRecord]:
@@ -50,7 +54,8 @@ def _is_empty_livery_decal(submaterial: SubmaterialRecord) -> bool:
 def _uses_decal_or_stencil_template(submaterial: SubmaterialRecord) -> bool:
     family = submaterial.shader_family
     flags = submaterial.decoded_feature_flags
-    return family == "MeshDecal" or flags.has_decal or (flags.has_stencil_map and family != "HardSurface")
+    has_decal = flags.has_decal and family not in PANE_FAMILIES
+    return family == "MeshDecal" or has_decal or (flags.has_stencil_map and family != "HardSurface")
 
 
 def template_plan_for_submaterial(submaterial: SubmaterialRecord) -> MaterialTemplatePlan:
@@ -95,6 +100,15 @@ def first_texture_export(submaterial: SubmaterialRecord, roles: tuple[str, ...])
     return None
 
 
+def _without_stickers(submaterial: SubmaterialRecord, roles: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(role for role in roles if role != "decal_sheet" or submaterial.shader_family not in PANE_FAMILIES)
+
+
+def coverage_roles(submaterial: SubmaterialRecord) -> tuple[str, ...]:
+    """Roles whose alpha is the shape of a surface that has no opacity and no colour map."""
+    return _without_stickers(submaterial, ("decal_sheet", "diffuse", "alternate_base_color"))
+
+
 def representative_textures(submaterial: SubmaterialRecord) -> dict[str, str | None]:
     layer_base = next((layer.diffuse_export_path for layer in submaterial.layer_manifest if layer.diffuse_export_path), None)
     layer_normal = next((layer.normal_export_path for layer in submaterial.layer_manifest if layer.normal_export_path), None)
@@ -106,7 +120,7 @@ def representative_textures(submaterial: SubmaterialRecord) -> dict[str, str | N
         ),
         None,
     )
-    base_color = first_texture_export(submaterial, BASE_COLOR_ROLES)
+    base_color = first_texture_export(submaterial, _without_stickers(submaterial, BASE_COLOR_ROLES))
     if submaterial.shader_family in {"Layer", "LayerBlend_V2"}:
         flags = submaterial.decoded_feature_flags
         has_decals = flags.has_decal or "DECALS" in flags.tokens

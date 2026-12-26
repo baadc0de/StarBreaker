@@ -23,6 +23,7 @@ pub mod nmc;
 pub(crate) mod pipeline;
 pub mod skeleton;
 pub(crate) mod socpak;
+mod texture_roles;
 pub mod types;
 pub mod animation;
 pub mod character;

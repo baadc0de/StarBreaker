@@ -921,7 +921,7 @@ Each `*.materials.json` sidecar preserves:
 - source material path and geometry path
 - per-submaterial name, raw shader string, shader family classification if known, and activation state
 - decoded feature flags from `StringGenMask`
-- direct texture-slot inventory with semantic roles, virtual-input flags, source paths, and exported texture paths
+- direct texture-slot inventory with semantic roles (see [Texture roles](#texture-roles)), virtual-input flags, source paths, and exported texture paths
 - screen-family `screen_effects` metadata; `apply_crt = true` is emitted when
   authored DisplayScreen/UIPlane data exposes a `screen_pixel_layout` slot, with
   the source slot/path and authored `PixelGridTilingX/Y` values when present
@@ -940,6 +940,27 @@ Each `*.materials.json` sidecar preserves:
 - material-set identity and palette-routing metadata
 - resolved paint-override selectors when equipped paints choose a palette or material through `SubGeometry` tag matching
 - variant-membership hints for palette-routed and layered materials
+
+### Texture roles
+
+A slot's `role` says what the shader reads the texture for. It follows from the
+shader, the `TexSlotN` and the `StringGenMask` tokens, never from the file's name.
+The table, with the shader source of each block, is
+`crates/starbreaker-3d/src/texture_roles.rs`.
+
+- A slot that the shader does not read with the material's tokens, or reads for
+  something that no importer draws, has the role `unknown`.
+- A shader outside the table has `base_color`, `normal_gloss` and
+  `specular_support` in slots 1, 2 and 4, the client's own names for them.
+- Maps of a second blend layer, of cracks and of a decal laid over the surface
+  have roles of their own (`secondary_normal_gloss`, `crack_normal_gloss`,
+  `decal_normal_gloss`, `alternate_base_color`, `decal_base_color` …), so
+  `normal_gloss` and `base_color` are always the surface's own.
+- `decal_sheet` on `GlassPBR` or `DisplayScreen` is a sheet of stickers on the
+  pane. The material stays glass; `%DECAL` does not make it a decal there.
+- `color_lookup` is a table of colours read through `color_index` (Vegetation
+  with seasons), not a picture of the surface.
+- Virtual inputs keep `tint_palette_decal`, `render_to_texture`.
 
 ### Curated emission and decal semantics (material schema v2)
 
@@ -1012,7 +1033,8 @@ This metadata does not change the legacy bundled glTF `alpha_config()` or
 - `slots`: only present inputs, referenced by their original `TexSlotN` names:
   `coverage`, `base_color` (colour sheets), `normal_gloss`, `height`, `breakup`,
   `tint_mask`, `stencil`, and `grime`. Resolve them through `texture_slots` to
-  obtain paths, virtual-input metadata and UV transforms. Relief-only TexSlot1
+  obtain paths, virtual-input metadata and UV transforms. (`breakup` is TexSlot5, whose role is
+  `wear_mask`; `grime` is TexSlot8, the stencil's `breakup`.) Relief-only TexSlot1
   supplies coverage alpha, not owned base colour.
 - `public_params`: authored `DecalAlphaMultiplier`, `DecalDiffuseOpacity`,
   `DecalFalloff`, `PomDisplacement`, `PomHeightBias` and every `Stencil*` parameter.
@@ -1105,10 +1127,10 @@ DDS and PNG, including PNG fallback when the preferred container is DDS.
 The following alpha-in-PNG and grayscale-roughness rules describe PNG export:
 
 - DDNA normal-gloss exports preserve smoothness in the source PNG alpha channel and mark that slot with `texture_identity = ddna_normal`, `alpha_semantic = smoothness`, and `alpha_channel = a` only when the same source has an exported `ddna_derivations[]` smoothness payload. DDNA sources with `status = missing` keep `texture_identity = ddna_normal` but must not claim `alpha_semantic = smoothness`. The DDNA identity is detected from the source filename stem token `ddna`, not from directory names or arbitrary path substrings.
-- Rust also emits derived DDNA roughness PNGs when alpha mips are available. Any texture slot classified as `normal_gloss` with `texture_identity = ddna_normal` is eligible, even when the authored DDNA sampler is not the conventional TexSlot2 field. Derived roughness refs are written to `derived_textures[]` for direct material normal-gloss slots and to per-layer `roughness_texture` for layer-material normal-gloss slots.
+- Rust also emits derived DDNA roughness PNGs when alpha mips are available. Any texture slot whose role ends in `normal_gloss` with `texture_identity = ddna_normal` is eligible, even when the authored DDNA sampler is not the conventional TexSlot2 field. Derived roughness refs are written to `derived_textures[]` for direct material normal-gloss slots and to per-layer `roughness_texture` for layer-material normal-gloss slots.
 - Newer sidecars also emit `ddna_derivations[]` beside direct submaterial textures and inside each layer manifest. These records are diagnostic coverage entries for every eligible DDNA normal-gloss source. Each record carries the DDNA transform contract (`derived_from_texture_identity = ddna_normal`, `derived_from_semantic = smoothness`, `derived_from_channel = a`, `value_transform = sqrt_one_minus`, `value_channel = r`, `packed_texture_format = roughness_grayscale`, packed channel semantics, and alpha channel constants) so even `status = missing` entries describe how the source would have been converted. `status = exported` also includes the derived `export_path` plus mip selection and parse metadata (`requested_mip`, `selected_mip`, `mip_selection`, `alpha_mip_format`, `alpha_mip_layout`, `width`, `height`, `alpha_mip_count`), decoded source smoothness statistics (`smoothness_min`, `smoothness_max`, `smoothness_mean`, byte range 0-255), and derived roughness statistics (`roughness_min`, `roughness_max`, `roughness_mean`, byte range 0-255). `mip_selection = requested` means the requested texture mip had a matching alpha mip; `mip_selection = clamped_to_available_alpha_mip` means the requested mip exceeded available DDNA alpha mips and the exporter used the last available alpha mip. `alpha_mip_format` is one of `bc4_unorm`, `bc4_snorm`, or `r8_unorm`. `alpha_mip_layout` is one of `numbered_sibling`, `headered_tail`, `raw_tail_split`, or `raw_single_payload` and describes how the selected alpha mip was sourced from split CryEngine DDS siblings. `status = missing` includes a structural `reason` such as `missing_alpha_mips` when the source DDNA has no alpha/smoothness payload.
 - Split DDNA alpha/smoothness mips are decoded according to their alpha tail DDS header when present. Raw `.a` tail payloads without headers are split across the remaining mip levels when their total byte size exactly matches raw `R8_UNORM` or BC4 mip sizes; otherwise they keep the legacy single-payload fallback. Raw alpha sibling payloads are inferred from the current mip dimensions when the byte size unambiguously identifies raw `R8_UNORM`; otherwise BC4 remains the default. DX10 `R8_UNORM` alpha tails and inferred raw R8 siblings are treated as one-byte-per-pixel smoothness.
-- Every texture ref with `role = normal_gloss` and `texture_identity = ddna_normal` must have a matching `ddna_derivations[]` record by normalized `source_path`, including identity-only refs whose smoothness payload is missing.
+- Every texture ref whose role ends in `normal_gloss` with `texture_identity = ddna_normal` must have a matching `ddna_derivations[]` record by normalized `source_path`, including identity-only refs whose smoothness payload is missing.
 - Derived DDNA roughness references use `export_kind = derived_ddna_alpha`, `derived_from_texture_identity = ddna_normal`, `derived_from_semantic = smoothness`, `derived_from_channel = a`, `value_transform = sqrt_one_minus`, `value_channel = r`, and `packed_texture_format = roughness_grayscale`.
 - A derived DDNA roughness reference must match an exported `ddna_derivations[]` record with the same normalized `source_path`; its `export_path` is the derivation `export_path`. Direct submaterial refs live in `derived_textures[]`; layer refs live in the layer's `roughness_texture` object.
 - Derived DDNA roughness PNGs are decomposed-friendly grayscale roughness images: RGB all store perceptual roughness (`sqrt(1 - smoothness)`) and alpha is unused (`1.0`). The same data is described by `packed_channel_semantics` and `constant_channel_values` on the texture reference. GLB export may still use glTF metallic-roughness packing internally, but decomposed `*_roughness_TEX*.png` assets are grayscale parameter maps.

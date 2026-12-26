@@ -1149,7 +1149,10 @@ fn collect_ddna_normal_gloss_sources(
             .get("texture_identity")
             .and_then(|value| value.as_str())
             == Some("ddna_normal")
-            && texture_ref.get("role").and_then(|value| value.as_str()) == Some("normal_gloss")
+            && texture_ref
+                .get("role")
+                .and_then(|value| value.as_str())
+                .is_some_and(|role| role.ends_with("normal_gloss"))
             && let Some(source_path) = texture_ref
                 .get("source_path")
                 .and_then(|value| value.as_str())

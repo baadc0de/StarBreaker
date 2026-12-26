@@ -1256,13 +1256,13 @@ class BuildersMixin:
             else:
                 if (
                     group_contract.name == "SB_HardSurface_v1"
-                    and semantic == "base_color"
+                    and semantic == "macro_occlusion"
                     and hasattr(target_socket, "default_value")
                 ):
                     target_socket.default_value = (1.0, 1.0, 1.0, 1.0)
                 elif (
                     group_contract.name == "SB_HardSurface_v1"
-                    and semantic == "base_color_alpha"
+                    and semantic == "macro_occlusion_alpha"
                     and hasattr(target_socket, "default_value")
                 ):
                     target_socket.default_value = 1.0
@@ -1560,7 +1560,7 @@ class BuildersMixin:
         output = nodes.new("ShaderNodeOutputMaterial")
         output.location = (700, 0)
 
-        top_base = _submaterial_texture_reference(submaterial, slots=("TexSlot1",), roles=("base_color", "diffuse"))
+        top_base = _submaterial_texture_reference(submaterial, slots=("TexSlot1",), roles=("macro_occlusion", "base_color", "diffuse"))
         top_base_node = self._image_node(nodes, top_base.export_path if top_base is not None else None, x=-720, y=520, is_color=True)
         top_base_color = top_base_node.outputs[0] if top_base_node is not None else None
         # Diffuse-texture alpha channels in CryEngine are frequently
@@ -1755,9 +1755,8 @@ class BuildersMixin:
             )
         # Phase 12 (POM follow-up): some HardSurface materials have no
         # top-level TexSlot6 displacement but DO carry a height map inside
-        # their ``layer_manifest[0].texture_slots`` (TexSlot3 tagged with
-        # the misleading ``alternate_base_color`` role, filename ending
-        # in ``_displ``). This is the pattern used by tileable surfaces
+        # their ``layer_manifest[0].texture_slots`` (TexSlot3, role
+        # ``height``). This is the pattern used by tileable surfaces
         # like ``rsi_aurora_mk2:Tile_Grill_A``. Load the Primary-layer
         # height on demand and route parallax into the Primary layer's
         # base-colour + normal_gloss samplers. Without this 27 Aurora
@@ -1768,12 +1767,11 @@ class BuildersMixin:
             and displacement_node is None
             and primary_layer is not None
         ):
-            layer_height_ref = _layer_texture_reference(primary_layer, slots=("TexSlot3",))
-            if (
-                layer_height_ref is not None
-                and layer_height_ref.export_path
-                and "_displ" in (layer_height_ref.source_path or "").lower()
-            ):
+            # "alternate_base_color": its role in exports before the table of texture roles.
+            layer_height_ref = _layer_texture_reference(
+                primary_layer, slots=("TexSlot3",), roles=("height", "alternate_base_color")
+            )
+            if layer_height_ref is not None and layer_height_ref.export_path:
                 layer_height_node = self._image_node(
                     nodes,
                     layer_height_ref.export_path,
@@ -2025,7 +2023,7 @@ class BuildersMixin:
                 y=20,
                 is_color=True,
             )
-            secondary_normal_ref = _submaterial_texture_reference(submaterial, slots=("TexSlot3",), roles=("normal_gloss",))
+            secondary_normal_ref = _submaterial_texture_reference(submaterial, slots=("TexSlot3",), roles=("secondary_normal_gloss", "normal_gloss"))
             secondary_normal_node = self._image_node(
                 nodes,
                 secondary_normal_ref.export_path if secondary_normal_ref is not None else None,
@@ -2117,8 +2115,8 @@ class BuildersMixin:
 
         # Phase 12 (POM follow-up): Illum-family POM materials (typically
         # ``DECAL`` + ``PARALLAX_OCCLUSION_MAPPING``) carry a dedicated
-        # ``TexSlot8`` height sampler (role=``height``, filename
-        # ``*_displ*``). Route the bundled ``POM_Vector`` group so the
+        # ``TexSlot8`` height sampler (role=``height``). Route
+        # the bundled ``POM_Vector`` group so the
         # Primary TexSlot1 diffuse + TexSlot2 ddna samplers read from
         # offset UVs. Without this ``POM Strength`` alone can only drive
         # the cheap single-sample offset inside the illum shader group —

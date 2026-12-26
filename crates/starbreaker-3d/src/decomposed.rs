@@ -5007,7 +5007,6 @@ fn has_base_color_source(
                         | TextureSemanticRole::AlternateBaseColor
                         | TextureSemanticRole::DecalSheet
                         | TextureSemanticRole::Stencil
-                        | TextureSemanticRole::PatternMask
                 )
         })
 }
@@ -5267,7 +5266,7 @@ fn ddna_texture_identity(path: &str) -> Option<&'static str> {
 }
 
 fn ddna_alpha_semantic(path: &str, role: TextureSemanticRole) -> Option<&'static str> {
-    if ddna_texture_identity(path).is_some() && matches!(role, TextureSemanticRole::NormalGloss) {
+    if ddna_texture_identity(path).is_some() && role.is_normal_gloss() {
         Some("smoothness")
     } else {
         None
@@ -5324,7 +5323,7 @@ fn normal_gloss_ddna_source_paths(material: &SubMaterial) -> Vec<String> {
     let mut seen = BTreeSet::new();
     let mut paths = Vec::new();
     for binding in material.semantic_texture_slots() {
-        if !matches!(binding.role, TextureSemanticRole::NormalGloss) {
+        if !binding.role.is_normal_gloss() {
             continue;
         }
         if ddna_texture_identity(&binding.path).is_none() {
@@ -5393,9 +5392,10 @@ fn texmod_float(attributes: &[crate::mtl::AuthoredAttribute], name: &str) -> Opt
 }
 
 fn slot_texture_flavor(role: TextureSemanticRole) -> TextureFlavor {
-    match role {
-        TextureSemanticRole::NormalGloss => TextureFlavor::Normal,
-        _ => TextureFlavor::Generic,
+    if role.is_normal() {
+        TextureFlavor::Normal
+    } else {
+        TextureFlavor::Generic
     }
 }
 
@@ -6656,10 +6656,11 @@ mod tests {
     #[test]
     fn normal_gloss_ddna_sources_include_semantic_slots_outside_texslot2() {
         let mut material = sample_submaterial();
-        material.shader = "HardSurface".into();
+        material.shader = "LayerBlend_V2".into();
+        material.string_gen_mask = "%NORMAL_MAP".into();
         material.normal_tex = None;
         material.texture_slots = vec![mtl::TextureSlotBinding {
-            slot: "TexSlot1".into(),
+            slot: "TexSlot3".into(),
             path: "Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".into(),
             is_virtual: false,
         }];
@@ -6673,11 +6674,12 @@ mod tests {
     #[test]
     fn normal_gloss_ddna_sources_deduplicate_normalized_paths() {
         let mut material = sample_submaterial();
-        material.shader = "HardSurface".into();
+        material.shader = "LayerBlend_V2".into();
+        material.string_gen_mask = "%NORMAL_MAP".into();
         material.normal_tex =
             Some("Data\\Objects\\FPS_Weapons\\Test\\brfl_fps_behr_p6lr_ddna.tif".into());
         material.texture_slots = vec![mtl::TextureSlotBinding {
-            slot: "TexSlot1".into(),
+            slot: "TexSlot3".into(),
             path: "Objects/FPS_Weapons/Test/brfl_fps_behr_p6lr_ddna.tif".into(),
             is_virtual: false,
         }];

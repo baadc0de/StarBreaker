@@ -47,7 +47,7 @@ class ContractSeedTests(unittest.TestCase):
         self.assertIsNotNone(hard_surface)
         self.assertEqual(hard_surface.name, "SB_HardSurface_v1")
         self.assertEqual(hard_surface.inputs[0].name, "TexSlot1_BaseColor")
-        self.assertEqual(hard_surface.inputs[0].semantic, "base_color")
+        self.assertEqual(hard_surface.inputs[0].semantic, "macro_occlusion")
         self.assertEqual(hard_surface.metadata.get("status"), "seed")
         self.assertIn("TexSlot1", hard_surface.metadata.get("texture_slots", []))
         self.assertIn("primary", hard_surface.metadata.get("palette_channels", []))

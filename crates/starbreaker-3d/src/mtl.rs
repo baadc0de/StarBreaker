@@ -130,9 +130,10 @@ pub struct SubMaterial {
     /// CryEngine glow factor (0-1). Multiplied with emissive for intensity.
     pub glow: f32,
     pub surface_type: String,
+    /// The surface's colour map: the first texture with the role `BaseColor` (`texture_roles.rs`).
     pub diffuse_tex: Option<String>,
-    /// Normal map texture path (TexSlot2, typically `_ddna.dds`).
-    /// The alpha channel contains per-pixel smoothness (EFTT_SMOOTHNESS).
+    /// The surface's normal map: the first texture with the role `NormalGloss`.
+    /// Its alpha mips hold per-pixel smoothness (EFTT_SMOOTHNESS).
     pub normal_tex: Option<String>,
     /// Parsed MatLayers (LayerBlend/HardSurface shaders). Each layer references
     /// an external .mtl with its own textures, tint color, and palette channel.
@@ -284,23 +285,49 @@ pub struct DecodedStringGenMask {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextureSemanticRole {
     BaseColor,
+    /// The second blend layer's base colour.
     AlternateBaseColor,
     NormalGloss,
+    SecondaryNormalGloss,
+    CrackNormalGloss,
+    CondensationNormal,
     SpecularSupport,
+    SecondarySpecular,
+    Detail,
+    SecondaryDetail,
     Stencil,
+    /// The breakup of a stencil.
     Breakup,
+    /// Where a stencil's edges wear.
+    StencilWear,
     Height,
+    SecondaryHeight,
+    /// Large-scale ambient occlusion.
+    MacroOcclusion,
     Iridescence,
     BlendMask,
+    /// Where wear and dirt (on glass also cracks) begin.
     WearMask,
     HalControl,
-    ScreenMask,
     ScreenPixelLayout,
+    CrackMask,
     Dirt,
     WearGloss,
+    TintMap,
+    TintMask,
     Opacity,
     Subsurface,
-    PatternMask,
+    Emissive,
+    HairId,
+    HairDirection,
+    /// A table of colours, read through `ColorIndex`; not a picture.
+    ColorLookup,
+    ColorIndex,
+    /// The maps of a relief decal laid over a layered surface; not the surface's own.
+    DecalBaseColor,
+    DecalNormalGloss,
+    DecalSpecular,
+    DecalHeight,
     DecalSheet,
     TintPaletteDecal,
     RenderToTexture,
@@ -313,26 +340,58 @@ impl TextureSemanticRole {
             TextureSemanticRole::BaseColor => "base_color",
             TextureSemanticRole::AlternateBaseColor => "alternate_base_color",
             TextureSemanticRole::NormalGloss => "normal_gloss",
+            TextureSemanticRole::SecondaryNormalGloss => "secondary_normal_gloss",
+            TextureSemanticRole::CrackNormalGloss => "crack_normal_gloss",
+            TextureSemanticRole::CondensationNormal => "condensation_normal",
             TextureSemanticRole::SpecularSupport => "specular_support",
+            TextureSemanticRole::SecondarySpecular => "secondary_specular",
+            TextureSemanticRole::Detail => "detail",
+            TextureSemanticRole::SecondaryDetail => "secondary_detail",
             TextureSemanticRole::Stencil => "stencil",
             TextureSemanticRole::Breakup => "breakup",
+            TextureSemanticRole::StencilWear => "stencil_wear",
             TextureSemanticRole::Height => "height",
+            TextureSemanticRole::SecondaryHeight => "secondary_height",
+            TextureSemanticRole::MacroOcclusion => "macro_occlusion",
             TextureSemanticRole::Iridescence => "iridescence",
             TextureSemanticRole::BlendMask => "blend_mask",
             TextureSemanticRole::WearMask => "wear_mask",
             TextureSemanticRole::HalControl => "hal_control",
-            TextureSemanticRole::ScreenMask => "screen_mask",
             TextureSemanticRole::ScreenPixelLayout => "screen_pixel_layout",
+            TextureSemanticRole::CrackMask => "crack_mask",
             TextureSemanticRole::Dirt => "dirt",
             TextureSemanticRole::WearGloss => "wear_gloss",
+            TextureSemanticRole::TintMap => "tint_map",
+            TextureSemanticRole::TintMask => "tint_mask",
             TextureSemanticRole::Opacity => "opacity",
             TextureSemanticRole::Subsurface => "subsurface",
-            TextureSemanticRole::PatternMask => "pattern_mask",
+            TextureSemanticRole::Emissive => "emissive",
+            TextureSemanticRole::HairId => "hair_id",
+            TextureSemanticRole::HairDirection => "hair_direction",
+            TextureSemanticRole::ColorLookup => "color_lookup",
+            TextureSemanticRole::ColorIndex => "color_index",
+            TextureSemanticRole::DecalBaseColor => "decal_base_color",
+            TextureSemanticRole::DecalNormalGloss => "decal_normal_gloss",
+            TextureSemanticRole::DecalSpecular => "decal_specular",
+            TextureSemanticRole::DecalHeight => "decal_height",
             TextureSemanticRole::DecalSheet => "decal_sheet",
             TextureSemanticRole::TintPaletteDecal => "tint_palette_decal",
             TextureSemanticRole::RenderToTexture => "render_to_texture",
             TextureSemanticRole::Unknown => "unknown",
         }
+    }
+
+    /// Whether the texture is a normal map whose file may carry smoothness (the shader's `TexSlot<n>Attached`).
+    pub fn is_normal_gloss(&self) -> bool {
+        matches!(
+            self,
+            Self::NormalGloss | Self::SecondaryNormalGloss | Self::CrackNormalGloss | Self::DecalNormalGloss
+        )
+    }
+
+    /// Whether the texture is a normal map.
+    pub fn is_normal(&self) -> bool {
+        self.is_normal_gloss() || *self == Self::CondensationNormal
     }
 }
 
@@ -508,6 +567,11 @@ impl SubMaterial {
             .collect()
     }
 
+    /// The path of the first texture with this role.
+    pub(crate) fn texture_with_role(&self, role: TextureSemanticRole) -> Option<String> {
+        self.semantic_texture_slots().into_iter().find(|binding| binding.role == role).map(|binding| binding.path)
+    }
+
     fn authored_texture(&self, binding: &TextureSlotBinding) -> Option<&AuthoredTexture> {
         self.authored_textures.iter().find(|texture| {
             texture.slot == binding.slot
@@ -545,7 +609,11 @@ impl SubMaterial {
     /// Whether this material is a decal overlay (needs alpha texture to look
     /// correct): the `%DECAL` gen-mask token (whole token — LayerBlend_V2's
     /// `%DECALS` decal-sheet feature is not it) or the MeshDecal shader.
+    /// On glass and screens (GlassShared) `%DECAL` is a sheet on the pane.
     pub fn is_decal(&self) -> bool {
+        if matches!(self.shader_family(), ShaderFamily::GlassPbr | ShaderFamily::DisplayScreen) {
+            return false;
+        }
         // The whole `%DECAL` token: LayerBlend_V2's `%DECALS` (a decal sheet,
         // see `DecodedStringGenMask::has_decal`) is not a decal surface.
         self.string_gen_mask.split('%').any(|t| t.eq_ignore_ascii_case("DECAL")) || self.shader == "MeshDecal"
@@ -884,8 +952,6 @@ fn parse_sub_material(
         }
     }
 
-    let mut diffuse_tex = None;
-    let mut normal_tex = None;
     let mut layers = Vec::new();
     let mut palette_tint: u8 = 0;
     let mut texture_slots = Vec::new();
@@ -927,17 +993,9 @@ fn parse_sub_material(
                     if !file_path.is_empty() {
                         texture_slots.push(TextureSlotBinding {
                             slot: slot.clone(),
-                            path: file_path.clone(),
+                            path: file_path,
                             is_virtual,
                         });
-                        if is_virtual {
-                            continue;
-                        }
-                        match slot.as_str() {
-                            "TexSlot1" => diffuse_tex = Some(file_path),
-                            "TexSlot2" => normal_tex = Some(file_path),
-                            _ => {}
-                        }
                     }
                 }
             }
@@ -1007,7 +1065,7 @@ fn parse_sub_material(
         }
     }
 
-    SubMaterial {
+    let mut material = SubMaterial {
         name,
         shader,
         diffuse,
@@ -1020,8 +1078,8 @@ fn parse_sub_material(
         alpha_test,
         string_gen_mask,
         is_nodraw,
-        diffuse_tex,
-        normal_tex,
+        diffuse_tex: None,
+        normal_tex: None,
         layers,
         palette_tint,
         texture_slots,
@@ -1029,7 +1087,10 @@ fn parse_sub_material(
         authored_attributes,
         authored_textures,
         authored_child_blocks,
-    }
+    };
+    material.diffuse_tex = material.texture_with_role(TextureSemanticRole::BaseColor);
+    material.normal_tex = material.texture_with_role(TextureSemanticRole::NormalGloss);
+    material
 }
 
 fn classify_texture_role(
@@ -1037,171 +1098,15 @@ fn classify_texture_role(
     flags: &DecodedStringGenMask,
     binding: &TextureSlotBinding,
 ) -> TextureSemanticRole {
-    let family = material.shader_family();
-    if binding.is_virtual {
-        if binding.path.eq_ignore_ascii_case("$TintPaletteDecal") {
-            return TextureSemanticRole::TintPaletteDecal;
-        }
-        if binding.path.eq_ignore_ascii_case("$RenderToTexture") {
-            return TextureSemanticRole::RenderToTexture;
-        }
-        return TextureSemanticRole::Unknown;
+    if !binding.is_virtual {
+        crate::texture_roles::texture_role(&material.shader, &flags.tokens, &binding.slot)
+    } else if binding.path.eq_ignore_ascii_case("$TintPaletteDecal") {
+        TextureSemanticRole::TintPaletteDecal
+    } else if binding.path.eq_ignore_ascii_case("$RenderToTexture") {
+        TextureSemanticRole::RenderToTexture
+    } else {
+        TextureSemanticRole::Unknown
     }
-
-    let path_lower = binding.path.to_lowercase();
-    let has_name = |needles: &[&str]| needles.iter().any(|needle| path_lower.contains(needle));
-    let has_public_param = |needles: &[&str]| {
-        material.public_params.iter().any(|param| {
-            let name = param.name.to_lowercase();
-            needles.iter().any(|needle| name.contains(needle))
-        })
-    };
-    let has_slot = |slot: &str| {
-        material
-            .texture_slots
-            .iter()
-            .any(|other| !other.is_virtual && other.slot.eq_ignore_ascii_case(slot))
-    };
-    let has_stencil_semantics = flags.has_stencil_map || has_public_param(&["stencil"]);
-    let has_height_semantics = flags.has_parallax_occlusion_mapping
-        || has_public_param(&["pom", "height", "displacement"]);
-    // TODO(upstream): replace name-derived texture roles with shader/slot semantics;
-    // the MeshDecal classifier indirectly consumes these roles.
-    let is_normal_like = texture_path_looks_normal_gloss(&binding.path);
-    let is_breakup_like = has_name(&["breakup", "grime", "rust", "bleed", "dirt"]);
-    let is_height_like = has_name(&["disp", "height", "pom"]);
-    let is_iridescence_like = has_name(&["irid", "irides"]);
-    let is_mask_like = has_name(&["mask", "opacity", "alpha"]);
-    let is_decal_like = has_name(&["decal", "sticker", "emblem", "atlas"]);
-    let is_pixel_layout_like = has_name(&["pixel", "crt", "grid"]);
-
-    if is_normal_like && matches!(binding.slot.as_str(), "TexSlot1" | "TexSlot2" | "TexSlot3") {
-        return TextureSemanticRole::NormalGloss;
-    }
-
-    match family {
-        ShaderFamily::Layer | ShaderFamily::LayerBlendV2 => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            "TexSlot2" if !has_slot("TexSlot3") || is_normal_like => {
-                TextureSemanticRole::NormalGloss
-            }
-            "TexSlot3" if is_normal_like => TextureSemanticRole::NormalGloss,
-            "TexSlot3" | "TexSlot9" if flags.has_decal || is_decal_like => {
-                TextureSemanticRole::DecalSheet
-            }
-            "TexSlot3" | "TexSlot9" => TextureSemanticRole::AlternateBaseColor,
-            "TexSlot4" => TextureSemanticRole::SpecularSupport,
-            "TexSlot5" if flags.has_iridescence || is_iridescence_like => {
-                TextureSemanticRole::Iridescence
-            }
-            "TexSlot8" if has_height_semantics || is_height_like => TextureSemanticRole::Height,
-            "TexSlot11" => TextureSemanticRole::WearMask,
-            "TexSlot12" => TextureSemanticRole::BlendMask,
-            "TexSlot13" => TextureSemanticRole::HalControl,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::MeshDecal => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            "TexSlot3" if is_normal_like => TextureSemanticRole::NormalGloss,
-            "TexSlot4" if has_height_semantics || is_height_like => TextureSemanticRole::Height,
-            "TexSlot4" => TextureSemanticRole::SpecularSupport,
-            "TexSlot5" if is_breakup_like => TextureSemanticRole::Breakup,
-            "TexSlot7" if has_stencil_semantics || has_name(&["stencil"]) => {
-                TextureSemanticRole::Stencil
-            }
-            "TexSlot8" | "TexSlot9" if is_breakup_like => TextureSemanticRole::Breakup,
-            "TexSlot8" if has_height_semantics || is_height_like => TextureSemanticRole::Height,
-            "TexSlot9" if flags.has_decal || is_decal_like => TextureSemanticRole::DecalSheet,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::DisplayScreen | ShaderFamily::UiPlane => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            "TexSlot2" | "TexSlot3" if is_normal_like => TextureSemanticRole::NormalGloss,
-            "TexSlot6"
-                if is_mask_like || has_public_param(&["screen", "monitor", "wipe", "mask"]) =>
-            {
-                TextureSemanticRole::ScreenMask
-            }
-            "TexSlot10" | "TexSlot16"
-                if is_mask_like || has_name(&["crack", "wipe", "pattern"]) =>
-            {
-                TextureSemanticRole::PatternMask
-            }
-            "TexSlot11" if is_breakup_like => TextureSemanticRole::Dirt,
-            "TexSlot17" if is_pixel_layout_like => TextureSemanticRole::ScreenPixelLayout,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::Monitor => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::Organic => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BlendMask,
-            "TexSlot2" if is_normal_like || !has_slot("TexSlot3") => {
-                TextureSemanticRole::NormalGloss
-            }
-            "TexSlot3" => TextureSemanticRole::BaseColor,
-            "TexSlot8" if has_height_semantics || is_height_like => TextureSemanticRole::Height,
-            "TexSlot17" if is_mask_like => TextureSemanticRole::Opacity,
-            "TexSlot17" => TextureSemanticRole::Subsurface,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::GlassPbr => match binding.slot.as_str() {
-            "TexSlot2" if is_normal_like || !is_mask_like => TextureSemanticRole::NormalGloss,
-            "TexSlot6" => TextureSemanticRole::WearGloss,
-            "TexSlot10" | "TexSlot13" | "TexSlot16"
-                if is_mask_like || has_name(&["crack", "pattern"]) =>
-            {
-                TextureSemanticRole::PatternMask
-            }
-            "TexSlot11" if is_breakup_like => TextureSemanticRole::Dirt,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::HumanSkinV2 => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            "TexSlot2" if is_normal_like || !is_mask_like => TextureSemanticRole::NormalGloss,
-            "TexSlot4" => TextureSemanticRole::SpecularSupport,
-            "TexSlot12" => TextureSemanticRole::Opacity,
-            "TexSlot17" => TextureSemanticRole::Subsurface,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::HairPbr => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::Opacity,
-            "TexSlot4" => TextureSemanticRole::PatternMask,
-            _ => TextureSemanticRole::Unknown,
-        },
-        ShaderFamily::Eye => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            "TexSlot2" if is_normal_like || !is_mask_like => TextureSemanticRole::NormalGloss,
-            _ => TextureSemanticRole::Unknown,
-        },
-        _ => match binding.slot.as_str() {
-            "TexSlot1" => TextureSemanticRole::BaseColor,
-            "TexSlot2" if is_normal_like || !is_mask_like => TextureSemanticRole::NormalGloss,
-            "TexSlot3" if is_normal_like => TextureSemanticRole::NormalGloss,
-            "TexSlot3" | "TexSlot9" if flags.has_decal || is_decal_like => {
-                TextureSemanticRole::DecalSheet
-            }
-            "TexSlot3" | "TexSlot9" => TextureSemanticRole::AlternateBaseColor,
-            "TexSlot4" => TextureSemanticRole::SpecularSupport,
-            "TexSlot7" if has_stencil_semantics || has_name(&["stencil"]) => {
-                TextureSemanticRole::Stencil
-            }
-            "TexSlot8" if has_stencil_semantics && is_breakup_like => TextureSemanticRole::Breakup,
-            "TexSlot8" if has_height_semantics || is_height_like => TextureSemanticRole::Height,
-            "TexSlot10" if flags.has_iridescence || is_iridescence_like => {
-                TextureSemanticRole::Iridescence
-            }
-            "TexSlot11" if is_breakup_like => TextureSemanticRole::Dirt,
-            "TexSlot12" if is_mask_like => TextureSemanticRole::BlendMask,
-            "TexSlot17" if is_mask_like => TextureSemanticRole::Opacity,
-            _ => TextureSemanticRole::Unknown,
-        },
-    }
-}
-
-pub(crate) fn texture_path_looks_normal_gloss(path: &str) -> bool {
-    texture_path_has_file_stem_token(path, &["ddn", "ddna", "normal", "norm", "bump"])
 }
 
 pub(crate) fn texture_path_has_file_stem_token(path: &str, tokens: &[&str]) -> bool {
@@ -1610,50 +1515,58 @@ mod tests {
     }
 
     #[test]
-    fn semantic_texture_slots_assign_roles() {
-        let mut material = dummy_submaterial(
-            "HardSurface",
-            "%PARALLAX_OCCLUSION_MAPPING%IRIDESCENCE%STENCIL_MAP",
-        );
+    fn a_texture_role_does_not_depend_on_the_file_name() {
+        let mut material = dummy_submaterial("MeshDecal", "%STENCIL_MAP%DIFFUSE_MAP");
+        let bind = |slot: &str, path: &str| TextureSlotBinding {
+            slot: slot.into(),
+            path: path.into(),
+            is_virtual: path.starts_with('$'),
+        };
         material.texture_slots = vec![
-            TextureSlotBinding {
-                slot: "TexSlot1".into(),
-                path: "textures/base.tif".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot7".into(),
-                path: "textures/stencil_mask.tif".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot8".into(),
-                path: "textures/stencil_breakup.tif".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot10".into(),
-                path: "textures/iridescence_ramp.tif".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot9".into(),
-                path: "$RenderToTexture".into(),
-                is_virtual: true,
-            },
+            bind("TexSlot1", "textures/surface_ddna.tif"),
+            bind("TexSlot5", "textures/anything.tif"),
+            bind("TexSlot7", "$TintPaletteDecal"),
+            bind("TexSlot8", "textures/decal_height.tif"),
         ];
+        let roles: Vec<_> = material.semantic_texture_slots().into_iter().map(|binding| binding.role).collect();
+        assert_eq!(
+            roles,
+            [
+                TextureSemanticRole::BaseColor,
+                TextureSemanticRole::WearMask,
+                TextureSemanticRole::TintPaletteDecal,
+                TextureSemanticRole::Breakup,
+            ]
+        );
+    }
 
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
+    /// The material's colour and normal map are the ones its shader reads as such, in whatever slot.
+    #[test]
+    fn the_colour_and_the_normal_map_follow_from_the_roles() {
+        for (shader, tokens, diffuse, normal) in [
+            ("Illum", "", Some("one.tif"), Some("two.tif")),
+            ("Layer", "", Some("one.tif"), Some("two.tif")),
+            ("MeshDecal", "%DIFFUSE_MAP", Some("one.tif"), Some("three.tif")),
+            ("HardSurface", "%MACRO_AO_MAP%MACRO_NORMAL_MAP", None, Some("three.tif")),
+            ("HardSurface", "", None, None),
+            ("LayerBlend_V2", "%DECALS%NORMAL_MAP", None, Some("three.tif")),
+            ("Organic", "%LAYERS_AS_DETAIL", Some("three.tif"), Some("two.tif")),
+        ] {
+            let xml = format!(
+                r#"<Material Shader="{shader}" StringGenMask="{tokens}"><Textures><Texture Map="TexSlot1" File="one.tif"/><Texture Map="TexSlot2" File="two.tif"/><Texture Map="TexSlot3" File="three.tif"/></Textures></Material>"#
+            );
+            let material = parse_mtl(&crate::test_xml::encode(&xml)).unwrap().materials.remove(0);
+            assert_eq!(material.diffuse_tex.as_deref(), diffuse, "{shader} {tokens}");
+            assert_eq!(material.normal_tex.as_deref(), normal, "{shader} {tokens}");
+        }
+    }
 
-        assert_eq!(roles[0], TextureSemanticRole::BaseColor);
-        assert_eq!(roles[1], TextureSemanticRole::Stencil);
-        assert_eq!(roles[2], TextureSemanticRole::Breakup);
-        assert_eq!(roles[3], TextureSemanticRole::Iridescence);
-        assert_eq!(roles[4], TextureSemanticRole::RenderToTexture);
+    /// `%DECAL` on glass is a sheet on the pane: the pane is drawn, with or without one.
+    #[test]
+    fn a_decal_sheet_does_not_make_glass_a_decal() {
+        for shader in ["GlassPBR", "DisplayScreen"] {
+            assert!(!dummy_submaterial(shader, "%DECAL%NORMAL_MAP").is_decal());
+        }
     }
 
     #[test]
@@ -1699,243 +1612,6 @@ mod tests {
         let mut material = dummy_submaterial("ScopePBR", "");
         material.shininess = 255.0;
         assert_eq!(material.roughness(), 0.5);
-    }
-
-    #[test]
-    fn normal_named_texslot1_is_not_classified_as_base_color() {
-        let mut material = dummy_submaterial("HardSurface", "");
-        material.texture_slots = vec![TextureSlotBinding {
-            slot: "TexSlot1".into(),
-            path: "objects/fps_weapons/weapons_v7/test/test_surface_ddna.tif".into(),
-            is_virtual: false,
-        }];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles, vec![TextureSemanticRole::NormalGloss]);
-    }
-
-    #[test]
-    fn base_color_names_containing_bump_substring_stay_base_color() {
-        let mut material = dummy_submaterial("HardSurface", "");
-        material.texture_slots = vec![TextureSlotBinding {
-            slot: "TexSlot1".into(),
-            path: "objects/vehicles/test/bumper_diff.tif".into(),
-            is_virtual: false,
-        }];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles, vec![TextureSemanticRole::BaseColor]);
-    }
-
-    #[test]
-    fn layer_blend_plural_decals_classifies_slot_nine_without_filename_hints() {
-        let mut material = dummy_submaterial("LayerBlend_V2", "%NORMAL_MAP%BLEND_MAP%DECALS");
-        material.texture_slots = vec![TextureSlotBinding {
-            slot: "TexSlot9".into(),
-            path: "textures/helmet_diff.tif".into(),
-            is_virtual: false,
-        }];
-        assert!(material.decoded_string_gen_mask().has_decal);
-        assert_eq!(material.semantic_texture_slots()[0].role, TextureSemanticRole::DecalSheet);
-    }
-
-    #[test]
-    fn layer_blend_semantic_slots_follow_family_patterns() {
-        let mut material = dummy_submaterial("LayerBlend_V2", "%DECAL%IRIDESCENCE");
-        material.texture_slots = vec![
-            TextureSlotBinding {
-                slot: "TexSlot3".into(),
-                path: "textures/fabric_ddna.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot5".into(),
-                path: "textures/fabric_iridescence_ramp.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot9".into(),
-                path: "textures/helmet_decal_sheet.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot11".into(),
-                path: "textures/fabric_wear_mask.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot12".into(),
-                path: "textures/fabric_blend_mask.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot13".into(),
-                path: "textures/fabric_hal_control.dds".into(),
-                is_virtual: false,
-            },
-        ];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles[0], TextureSemanticRole::NormalGloss);
-        assert_eq!(roles[1], TextureSemanticRole::Iridescence);
-        assert_eq!(roles[2], TextureSemanticRole::DecalSheet);
-        assert_eq!(roles[3], TextureSemanticRole::WearMask);
-        assert_eq!(roles[4], TextureSemanticRole::BlendMask);
-        assert_eq!(roles[5], TextureSemanticRole::HalControl);
-    }
-
-    #[test]
-    fn mesh_decal_semantic_slots_capture_stencil_and_height_contracts() {
-        let mut material = dummy_submaterial(
-            "MeshDecal",
-            "%STENCIL_MAP%STENCIL_AS_STICKER%PARALLAX_OCCLUSION_MAPPING",
-        );
-        material.texture_slots = vec![
-            TextureSlotBinding {
-                slot: "TexSlot4".into(),
-                path: "textures/decal_height.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot7".into(),
-                path: "$TintPaletteDecal".into(),
-                is_virtual: true,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot8".into(),
-                path: "textures/decal_grime_breakup.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot9".into(),
-                path: "textures/decal_rust_bleed.dds".into(),
-                is_virtual: false,
-            },
-        ];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles[0], TextureSemanticRole::Height);
-        assert_eq!(roles[1], TextureSemanticRole::TintPaletteDecal);
-        assert_eq!(roles[2], TextureSemanticRole::Breakup);
-        assert_eq!(roles[3], TextureSemanticRole::Breakup);
-    }
-
-    #[test]
-    fn display_screen_semantic_slots_capture_rtt_support_maps() {
-        let mut material = dummy_submaterial("DisplayScreen", "");
-        material.public_params = vec![PublicParam {
-            name: "MonitorMaskStrength".into(),
-            value: "1.0".into(),
-        }];
-        material.texture_slots = vec![
-            TextureSlotBinding {
-                slot: "TexSlot2".into(),
-                path: "textures/glass_scratched_a_ddna.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot6".into(),
-                path: "textures/glass_screen_mask.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot9".into(),
-                path: "$RenderToTexture".into(),
-                is_virtual: true,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot17".into(),
-                path: "textures/pixel_layout_crt.dds".into(),
-                is_virtual: false,
-            },
-        ];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles[0], TextureSemanticRole::NormalGloss);
-        assert_eq!(roles[1], TextureSemanticRole::ScreenMask);
-        assert_eq!(roles[2], TextureSemanticRole::RenderToTexture);
-        assert_eq!(roles[3], TextureSemanticRole::ScreenPixelLayout);
-    }
-
-    #[test]
-    fn monitor_semantic_slots_preserve_base_color_contract() {
-        let mut material = dummy_submaterial("Monitor", "");
-        material.texture_slots = vec![TextureSlotBinding {
-            slot: "TexSlot1".into(),
-            path: "textures/temp_displays_diff.tif".into(),
-            is_virtual: false,
-        }];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles, vec![TextureSemanticRole::BaseColor]);
-    }
-
-    #[test]
-    fn organic_semantic_slots_do_not_assume_texslot1_is_base_color() {
-        let mut material = dummy_submaterial("Organic", "%HEIGHT_BLEND");
-        material.texture_slots = vec![
-            TextureSlotBinding {
-                slot: "TexSlot1".into(),
-                path: "textures/ast_blend_mask.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot2".into(),
-                path: "textures/ast_surface_ddna.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot3".into(),
-                path: "textures/ast_visible_diffuse.dds".into(),
-                is_virtual: false,
-            },
-            TextureSlotBinding {
-                slot: "TexSlot17".into(),
-                path: "textures/meat_subsurface_helper.dds".into(),
-                is_virtual: false,
-            },
-        ];
-
-        let roles: Vec<TextureSemanticRole> = material
-            .semantic_texture_slots()
-            .into_iter()
-            .map(|binding| binding.role)
-            .collect();
-
-        assert_eq!(roles[0], TextureSemanticRole::BlendMask);
-        assert_eq!(roles[1], TextureSemanticRole::NormalGloss);
-        assert_eq!(roles[2], TextureSemanticRole::BaseColor);
-        assert_eq!(roles[3], TextureSemanticRole::Subsurface);
     }
 
     #[test]

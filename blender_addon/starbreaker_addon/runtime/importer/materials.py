@@ -43,6 +43,7 @@ from ...manifest import (
 )
 from ...material_contract import ContractInput, ShaderGroupContract
 from ...templates import (
+    coverage_roles,
     material_palette_channels,
     representative_textures,
     smoothness_texture_reference,
@@ -1243,7 +1244,7 @@ class MaterialsMixin:
 
         alpha_image_path = (
             textures.get("base_color")
-            or self._texture_export_path(submaterial, "decal_sheet", "diffuse", "alternate_base_color")
+            or self._texture_export_path(submaterial, *coverage_roles(submaterial))
         )
         alpha_node = self._image_node(nodes, alpha_image_path, x=x, y=y, is_color=True)
         if alpha_node is None:

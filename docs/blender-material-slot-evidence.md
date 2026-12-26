@@ -23,6 +23,9 @@ Representative `.mtl` audit set:
 - `Data/Materials/UI/ui_general_solid_engineering.mtl`
 - `Data/Objects/Spaceships/Ships/AEGS/Idris_Frigate/interior/ui/ui_screen_16x9-Large-Generic01.mtl`
 
+The exporter's role of a slot comes from the game's shader sources since then: `crates/starbreaker-3d/src/texture_roles.rs`.
+Where this note and that table differ, the table counts.
+
 The slot meanings below are treated as verified where sidecar role labels, `.mtl` filenames, and cross-ship examples line up. The remaining open questions are product-shape decisions, not raw slot discovery gaps.
 
 ## Family Evidence
@@ -41,22 +44,22 @@ Observed slot map:
 
 - `TexSlot2`: `normal_gloss`
   Verified by `*_ddna` textures such as `glass_scratched_a_ddna.tif` and `ui_screen_16x9_ships_ddna.tif`.
-- `TexSlot3`: `normal_gloss`
+- `TexSlot3`: `crack_normal_gloss`
   Present in wider screen variants such as RAFT `Screen_flash`, where it carries crack/laminate `ddna` data.
-- `TexSlot6`: `screen_surface_mask`
+- `TexSlot6`: `wear_gloss`
   Seen in RSI and building-set screen sidecars.
-  The audited files use wear-like glass textures such as `glass_canopy_wear.tif`, so this is a screen-surface mask or wear input rather than a pure binary mask.
+  The audited files use wear-like glass textures such as `glass_canopy_wear.tif`; the shader reads the gloss of the worn pane from it.
 - `TexSlot9`: `screen_source`
   Verified by `$RenderToTexture` in MOLE, SRV, UI, and Idris screen materials.
   One RSI `Decal_Glow_Linked` variant instead uses a static diffuse/glow texture here, so the slot is overloaded between live RTT input and a fallback static screen plate.
-- `TexSlot10`: `pattern_mask`
+- `TexSlot10`: `crack_mask`
   Seen in wider screen variants such as `Screen_flash` and `screen`.
 - `TexSlot11`: `dirt`
   Verified by dirt-like filenames such as `glass_screen_1_a_dirt_diff.tif`.
 - `TexSlot15`: `condensation_normal`
   Cross-ship variants use `glass_screen_1_a_condensation_ddna.tif`, confirming it as a condensation normal/detail input.
-- `TexSlot16`: `pattern_mask`
-  Verified by filenames such as `displayscreen_mask_1_a_mask.tif`.
+- `TexSlot16`: `wear_mask`
+  Where wear, dirt and cracks begin; files such as `displayscreen_mask_1_a_mask.tif`.
 - `TexSlot17`: `screen_pixel_layout`
   Verified by RSI interior `RTT_Screen` and `RTT_Hud` sidecars.
 
@@ -86,8 +89,8 @@ Observed slot map:
   Verified by filenames such as `glass_canopy_dirt.tif`, `glass_int_dirt_diff.tif`, and similar dirt overlays.
 - `TexSlot15`: `condensation_normal`
   Verified by 890 Jump `glass_condensation`, which uses `glass_screen_1_b_condensation_ddna.tif`.
-- `TexSlot16`: `pattern_mask`
-  Verified by SRV cockpit/frosted variants that introduce an extra mask texture.
+- `TexSlot16`: `wear_mask`
+  Where wear, dirt and cracks begin; in SRV cockpit/frosted variants.
 
 Contract note:
 
@@ -104,8 +107,8 @@ Verified examples:
 
 Observed slot map:
 
-- `TexSlot1`: `base_color`
-  Verified by repeated `paint_largescale_diff.tif` and similar diffuse/base-color patterns.
+- `TexSlot1`: `macro_occlusion`
+  The shader reads one channel as large-scale ambient occlusion, under `%MACRO_AO_MAP`. The colour comes from the layers.
 - `TexSlot3`: `normal_gloss`
   Verified by filenames such as `paint_largescale_ddn.tif`, `trims_2_piping_ddna.tif`, and leather normal maps.
 - `TexSlot6`: `displacement`
@@ -140,8 +143,8 @@ Observed slot map:
   Verified throughout the family by diffuse and color textures.
 - `TexSlot2`: `normal_gloss`
   Verified by `*_ddna` filenames.
-- `TexSlot3`: `normal_gloss`
-  Common in blend-heavy or layered variants where a second normal-style texture is present.
+- `TexSlot3`: `secondary_normal_gloss`
+  The second blend layer's normal map.
 - `TexSlot4`: `specular_support`
   Verified by repeated `*_spec.tif` usage.
 - `TexSlot6`: `detail_aux`
@@ -149,8 +152,8 @@ Observed slot map:
   Cross-ship filenames such as `metal_b_detail.tif`, `fabric_detail.tif`, `paintedmetal01_udm.tif`, and `rsi_int_glass_patterned_detail_square.tif` resolve this as a detail or pattern-support channel.
 - `TexSlot8`: `height`
   Verified by repeated displacement files in POM materials.
-- `TexSlot9`: `alternate_base_color` or `decal_sheet`
-  Verified in blend-heavy materials where a second diffuse-like sheet is used.
+- `TexSlot9`: `alternate_base_color`
+  The second blend layer's colour.
 - `TexSlot10`: `specular_secondary`
   Often paired with `TexSlot9` and `TexSlot12` in blend materials.
   Cross-ship files such as `tars_trim_1_a_spec.tif` and `metal_panels_spec.tif` resolve this as a secondary specular-support slot for blend variants.
@@ -226,9 +229,9 @@ Observed slot map:
   Verified by `*_ddna` decal textures.
 - `TexSlot4`: `height`
   Verified by displacement files in POM decals.
-- `TexSlot5`: `breakup_mask`
-  Used in diffuse decal variants such as `Decal_DIFF`.
-  Cross-ship files such as `component_decal_wear.tif` and grime masks like `ship_mf_genericGrime_a.dds` resolve this as breakup or wear support.
+- `TexSlot5`: `wear_mask`
+  Used in diffuse decal variants such as `Decal_DIFF`: where wear and dirt begin.
+  Cross-ship files: `component_decal_wear.tif`, grime masks like `ship_mf_genericGrime_a.dds`.
 - `TexSlot6`: `tint_mask`
   Seen in POM decal variants such as `Decal_POM` and `Decal_Stitching`.
   Cross-ship files such as `Components_master_pom_tint.tif` and `argo_atls_pattern_blendmode_mask.dds` resolve this as an auxiliary tint or blend-mode mask slot.
@@ -236,7 +239,7 @@ Observed slot map:
   Verified directly by `$TintPaletteDecal` and stencil decal cases.
   Vulture `Ext_livery_01` confirms that exterior livery stencils also use `TexSlot7=$TintPaletteDecal`, so stencil decals need to feed the tint node group as well as the decal node group.
 - `TexSlot8`: `breakup`
-  Verified by MOLE `emblems`, where grime/breakup support is paired with stencil tinting.
+  The breakup of the stencil (MOLE `emblems`), read only with `%STENCIL_MAP`.
 
 Contract note:
 

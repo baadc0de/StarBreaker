@@ -745,7 +745,7 @@ def _author_hard_surface(node_tree: bpy.types.NodeTree) -> None:
     base_alpha_name = _ensure_paired_alpha_input(
         node_tree,
         "TexSlot1_BaseColor",
-        semantic="base_color",
+        semantic="macro_occlusion",
         source_slot="TexSlot1",
     )
     _ensure_input_socket(
@@ -954,7 +954,7 @@ def _author_display_screen(node_tree: bpy.types.NodeTree) -> None:
     if color_socket is not None:
         node_tree.links.new(color_socket, emission.inputs["Color"])
 
-    factor_socket = _group_input_socket_by_semantic(group_input, node_tree, "screen_surface_mask", "display_mask", "pixel_layout")
+    factor_socket = _group_input_socket_by_semantic(group_input, node_tree, "wear_gloss", "wear_mask", "pixel_layout")
     if factor_socket is not None:
         factor_socket = _rgb_to_bw(node_tree, factor_socket, (-220.0, -180.0))
     factor_socket = _combine_value_sockets(

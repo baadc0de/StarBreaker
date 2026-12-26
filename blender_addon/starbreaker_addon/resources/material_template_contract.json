@@ -47,7 +47,7 @@
           "default_value": null,
           "name": "TexSlot16_DisplayMask",
           "required": false,
-          "semantic": "display_mask",
+          "semantic": "wear_mask",
           "socket_type": "NodeSocketColor",
           "source_slot": "TexSlot16"
         },
@@ -79,7 +79,7 @@
           "default_value": null,
           "name": "TexSlot6_ScreenSurfaceMask",
           "required": false,
-          "semantic": "screen_surface_mask",
+          "semantic": "wear_gloss",
           "socket_type": "NodeSocketColor",
           "source_slot": "TexSlot6"
         }
@@ -242,7 +242,7 @@
           "default_value": null,
           "name": "TexSlot16_PatternMask",
           "required": false,
-          "semantic": "pattern_mask",
+          "semantic": "wear_mask",
           "socket_type": "NodeSocketColor",
           "source_slot": "TexSlot16"
         },
@@ -435,7 +435,7 @@
           "default_value": null,
           "name": "TexSlot1_BaseColor",
           "required": false,
-          "semantic": "base_color",
+          "semantic": "macro_occlusion",
           "socket_type": "NodeSocketColor",
           "source_slot": "TexSlot1"
         },
@@ -443,7 +443,7 @@
           "default_value": 0.0,
           "name": "TexSlot1_BaseColor_alpha",
           "required": false,
-          "semantic": "base_color_alpha",
+          "semantic": "macro_occlusion_alpha",
           "socket_type": "NodeSocketFloat",
           "source_slot": "TexSlot1"
         },
@@ -1395,7 +1395,7 @@
           "default_value": null,
           "name": "TexSlot5_BreakupMask",
           "required": false,
-          "semantic": "breakup_mask",
+          "semantic": "wear_mask",
           "socket_type": "NodeSocketColor",
           "source_slot": "TexSlot5"
         },
