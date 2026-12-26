@@ -42,6 +42,7 @@ mod loadout;
 mod loadout_attachments;
 pub(crate) mod inventory_containers;
 pub(crate) mod item_occupancy;
+mod entrances;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
 mod default_pose;

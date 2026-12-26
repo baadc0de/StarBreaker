@@ -106,8 +106,15 @@ assets (`decomposed_physics.rs`):
   (only the root entity carries animations) and, in character packages,
   `character` (the resolved CHF material customization and HumanSkin_V2
   wrinkle-slot layout; written by `character/package.rs`), and with
-  `include_physics` `physics_grid` (vehicles; see Game physics), and the item
-  footprint fields of an item root (`inventory_occupancy` …, see
+  `include_physics` `physics_grid` (vehicles; see Game physics), a vehicle's
+  `entrances[]` (`pipeline/entrances.rs`): the ways in that the game marks for a
+  player outside, from the `SEntrancesDef` record that the class's
+  `EntranceDisplayComponentParams` names, in the authored order, each with
+  `name_key` and its English `name` (`null` without a translation), the `joint`
+  of the vehicle's geometry it is at, the `offset` from that joint
+  (`positionOffset`, metres, CryEngine axes) and the `ship_state` it is offered
+  in (`Both`, `Grounded` or `Flying`); absent for a class without the component;
+  and the item footprint fields of an item root (`inventory_occupancy` …, see
   [Inventory containers](#inventory-containers)). `mesh_asset` is
   `null` when the root has no geometry (no vertices, no NMC nodes — e.g. a
   socpak scene root, or a character whose head a full helmet hides); the

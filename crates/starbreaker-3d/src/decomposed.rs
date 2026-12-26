@@ -50,7 +50,8 @@ pub(crate) struct DecomposedInput {
     /// Loadout items that are inventory containers (`inventory_containers[]`),
     /// geometry-less items included.
     pub inventory_containers: Vec<crate::pipeline::inventory_containers::VehicleInventoryContainer>,
-    /// Item footprint fields merged into `root_entity` (`pipeline/item_occupancy.rs`).
+    /// Fields merged into `root_entity`: the item footprint (`pipeline/item_occupancy.rs`) and a vehicle's `entrances[]`
+    /// (`pipeline/entrances.rs`).
     pub root_item: serde_json::Map<String, serde_json::Value>,
 }
 

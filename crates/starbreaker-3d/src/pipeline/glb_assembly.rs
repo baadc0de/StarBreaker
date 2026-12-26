@@ -493,7 +493,10 @@ pub fn assemble_glb_with_loadout_with_progress(
         } else {
             Vec::new()
         };
-        let root_item = super::item_occupancy::root_item_fields(db, record, &localization);
+        let mut root_item = super::item_occupancy::root_item_fields(db, record, &localization);
+        if let Some(entrances) = super::entrances::entrances(db, record, &localization) {
+            root_item.insert("entrances".into(), entrances);
+        }
         let decomposed_input = crate::decomposed::DecomposedInput {
             entity_name: resolved.entity_name.clone(),
             geometry_path: geometry_path.clone(),

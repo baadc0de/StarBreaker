@@ -19,12 +19,12 @@ use starbreaker_datacore::types::Record;
 use super::interior_entities::{field, vec3};
 use super::inventory_containers::{ContainerResolver, value_json};
 
-fn query<'a>(db: &'a Database, record: &Record, path: &str) -> Option<Value<'a>> {
+pub(super) fn query<'a>(db: &'a Database, record: &Record, path: &str) -> Option<Value<'a>> {
     let compiled = db.compile_path::<Value>(record.struct_id(), path).ok()?;
     db.query_single::<Value>(&compiled, record).ok().flatten()
 }
 
-fn text<'v>(value: Option<&'v Value>) -> Option<&'v str> {
+pub(super) fn text<'v>(value: Option<&'v Value>) -> Option<&'v str> {
     match value? {
         Value::String(s) | Value::Enum(s) | Value::Locale(s) => Some(s),
         _ => None,
