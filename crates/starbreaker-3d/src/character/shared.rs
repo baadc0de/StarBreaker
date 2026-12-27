@@ -159,7 +159,7 @@ impl CharacterRig {
     /// parent by name, at its bind pose, and follows that parent's pose.
     pub(crate) fn bones(&self) -> Vec<Bone> {
         let head = skeleton_bones(&self.rest, &self.posed);
-        let mut bones = if self.actor.is_empty() { head } else { overlay_bones(self.actor.clone(), &head) };
+        let mut bones = if self.actor.is_empty() { head } else { overlay_bones(self.actor.clone(), &head, &self.rest) };
         for part in &self.parts {
             append_missing_bones(&mut bones, &part.skeleton);
         }
@@ -386,19 +386,27 @@ pub(crate) fn stem(path: &str) -> String {
 
 /// `base` (the actor skeleton) with the head rig's `overlay` bones merged by
 /// name: an overlay-only bone hangs under its parent by name (a root when
-/// that is missing) with its local pose and bind; a shared bone takes the
-/// overlay's local pose only where both skeletons hang it under the
-/// same-named parent (the head rig roots `Spine3` at `World`, the body under
-/// `Spine2`), and keeps the base's otherwise. Worlds are chained afresh.
-fn overlay_bones(mut base: Vec<Bone>, overlay: &[Bone]) -> Vec<Bone> {
+/// that is missing) with its local pose and bind; a shared bone moves with
+/// the overlay's, from its `rest` to its pose, only where both skeletons hang
+/// it under the same-named parent (the head rig roots `Spine3` at `World`,
+/// the body under `Spine2`). The base's own rest stays: the two differ in
+/// some files (the female shoulders by 5.5 degrees), and the garments are
+/// bound to the base's. Worlds are chained afresh.
+fn overlay_bones(mut base: Vec<Bone>, overlay: &[Bone], rest: &BindPoseSkeleton) -> Vec<Bone> {
     let parent_name = |bones: &[Bone], b: &Bone| b.parent_index.map(|p| bones[p as usize].name.clone());
-    for bone in overlay {
+    for (bone, rest) in overlay.iter().zip(&rest.bones) {
         let overlay_parent = parent_name(overlay, bone);
         match base.iter().position(|b| b.name == bone.name) {
             Some(i) => {
                 if parent_name(&base, &base[i]) == overlay_parent {
-                    base[i].local_position = bone.local_position;
-                    base[i].local_rotation = bone.local_rotation;
+                    for axis in 0..3 {
+                        base[i].local_position[axis] += bone.local_position[axis] - rest.bind_translation[axis];
+                    }
+                    if bone.local_rotation != wxyz(rest.bind_rotation) {
+                        let quat = |wxyz| glam::Quat::from_array(xyzw(wxyz));
+                        let turn = glam::Quat::from_array(rest.bind_rotation).inverse() * quat(bone.local_rotation);
+                        base[i].local_rotation = wxyz((quat(base[i].local_rotation) * turn).normalize().to_array());
+                    }
                 }
             }
             None => {

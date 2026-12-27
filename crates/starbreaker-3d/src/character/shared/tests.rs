@@ -196,6 +196,28 @@ fn actor_skeleton_is_the_rig_base() {
     assert_eq!(bones[3].bind_world_position, [1.0, 1.0, 0.0]);
 }
 
+/// The head file's rest of a shared bone can differ from the body's (the female shoulders do): a head at rest leaves the
+/// body at its bind, and a head's pose moves the bone from there.
+#[test]
+fn a_head_at_rest_leaves_the_actor_at_its_bind() {
+    let turned = |degrees: f32| glam::Quat::from_rotation_z(degrees.to_radians()).to_array();
+    let mut rig = rig(None);
+    for bones in [&mut rig.rest.bones, &mut rig.posed.bones] {
+        bones[1].bind_rotation = turned(5.0);
+        bones[1].bind_translation = [1.0, 0.1, 0.0];
+    }
+    rig.actor = vec![actor_bone("root", None, [0.0; 3], [0.0; 3]), actor_bone("jaw", Some(0), [1.0, 0.0, 0.0], [1.0, 0.0, 0.0])];
+    let jaw = rig.bones().remove(1);
+    assert_eq!((jaw.world_position, jaw.world_rotation), (jaw.bind_world_position, jaw.bind_world_rotation));
+
+    rig.posed.bones[1].bind_rotation = turned(35.0);
+    rig.posed.bones[1].bind_translation = [1.0, 0.1, 0.5];
+    let jaw = rig.bones().remove(1);
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+    assert!(near(&jaw.local_position, &[1.0, 0.0, 0.5]), "moved by half a metre: {:?}", jaw.local_position);
+    assert!(near(&xyzw(jaw.local_rotation), &turned(30.0)), "turned by 30 degrees: {:?}", jaw.local_rotation);
+}
+
 fn body_clip(bones: &[&str]) -> crate::animation::AnimationClip {
     use crate::animation::{BoneChannel, Keyframe, bone_name_hash};
     crate::animation::AnimationClip {
