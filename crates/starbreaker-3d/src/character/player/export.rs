@@ -119,6 +119,7 @@ pub fn export_player(p4k: &MappedP4k, db: &Database, request: &PlayerRequest) ->
         &bones,
     )?;
     motion["rig"]["aim_poses"]["layer"] = ports::query(db, player, "Components[SActorComponentParams].aimIKLayer")?;
+    motion["breathing"] = super::breathing::of(db, player)?;
     let package = export.files[scene_index]
         .relative_path
         .rsplit_once('/')

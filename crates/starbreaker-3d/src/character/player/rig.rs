@@ -14,7 +14,7 @@ const GRIPS: [Grip; 2] = [
 
 /// The joint that carries the held weapon and the hands' targets before the eye; the weapon's procedural clips move it,
 /// in the axes of its parent (StarCitizen.exe 4.10.201.48085 sub_1440866d0).
-const WEAPON_JOINT: &str = "CustomAim";
+pub(super) const WEAPON_JOINT: &str = "CustomAim";
 
 /// The kind of an aim clip, from the token in its path that the parameters name: `aim`, `look`, or `None`.
 pub(super) fn directional_kind(params: &Node, path: &str) -> Option<&'static str> {

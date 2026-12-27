@@ -14,6 +14,7 @@ mod tests;
 
 mod export;
 mod action_clips;
+mod breathing;
 mod fire;
 mod flashlight;
 mod handling;

@@ -1669,7 +1669,9 @@ The additive top-level `player` object is:
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
-          grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint}},
+          grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint},
+    breathing: {style: AudioBreathStyle, shoulder_joint,
+                exertions: [{name, max_stamina, max_fullness, weapon: ProcBreathingGraphEntry}]}|null},
   blend_spaces: [{id, source, dimensions: [{name, min, max, authored_min,
     authored_max, cells}], examples: [{clip, alias, params, authored_params,
     playback_scale, direct_delta_motion, component?, missing?: true}], faces: [[example_index, ...]],
@@ -1753,6 +1755,14 @@ space of the actor, replaces the place of each joint of `targets`. That binding 
 names are in StarCitizen.exe, not in the data; `rig.rs` keeps them in one constant.
 `weapon_motion_joint`, also from there, is the joint that `weapons[].motion` moves, in its
 parent's axes: it carries the weapon and the hands' targets.
+
+`motion.breathing` is how the player's breath moves that joint, the same for every weapon (null: the player has no
+breathing). `style` is the first style of the player's breathing suite, the one a healthy player breathes in, as authored:
+its curves give the oxygen use for a stamina, and for that the seconds of half a breath and the depth. `exertions` are the
+set-up's in their order, by falling `max_stamina`, each with its entry for the joint; the entry's curves (over a breath,
+0 to 1, in and then out; X, Y, Z in the weapon's axes; metres and radians once multiplied by `magnitude` or, aiming,
+`magnitudeADS`) stand in the place of their references. An entry that is `relativeToShoulder` turns the weapon about
+`shoulder_joint`, whose name is in StarCitizen.exe. Curves are Bezier: `points` hold handle, key, handle for every key.
 
 A directional clip (`.aim`) is exported as a loose clip whose frames are poses, not
 moments: its sidecar has `directional: "aim"` or `"look"` (from the path tokens of the
