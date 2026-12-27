@@ -59,6 +59,7 @@ pub use pipeline::{
     SocpakHierarchyNode,
     EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
 };
+pub use pipeline::enumerate_paint_variants_for_entity;
 pub use types::Mesh;
 pub use validation::{ValidationReport, validate_decomposed_export};
 

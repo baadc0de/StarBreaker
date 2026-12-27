@@ -201,6 +201,7 @@ pub(crate) fn extract_animated_interior_children(
         .par_iter()
         .map(|(geometry_path, material_path)| {
             let node = ResolvedNode {
+                paint_tag: None,
                 entity_name: cga_entity_name(geometry_path),
                 attachment_name: String::new(),
                 item_port_name: None,

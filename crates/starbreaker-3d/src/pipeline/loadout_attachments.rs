@@ -125,6 +125,7 @@ mod tests {
 
     fn node(name: &str, port: Option<&str>, attach: &str, geometry: bool, children: Vec<ResolvedNode>) -> ResolvedNode {
         ResolvedNode {
+            paint_tag: None,
             entity_name: name.into(),
             attachment_name: attach.into(),
             item_port_name: port.map(str::to_string),

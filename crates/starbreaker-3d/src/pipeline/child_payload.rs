@@ -121,7 +121,10 @@ pub(crate) fn load_child_mesh(
                 bones,
                 skeleton_source_path,
             )| {
-                let resolved_palette = palette.or_else(|| query_tint_palette(db, &child.record));
+                let resolved_palette = child.paint_tag.as_deref()
+                    .and_then(|tag| query_geometry_variant_palette(db, &child.record, tag))
+                    .or(palette)
+                    .or_else(|| query_tint_palette(db, &child.record));
                 (
                     mesh,
                     mtl,
@@ -147,6 +150,7 @@ pub(crate) struct ChildPayloadSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct ChildPayloadCacheKey {
+    paint_tag: Option<String>,
     pub(crate) record_id: starbreaker_datacore::types::CigGuid,
     pub(crate) geometry_path: Option<String>,
     pub(crate) material_path: Option<String>,
@@ -232,6 +236,7 @@ pub(crate) fn decomposed_mesh_asset_path(p4k: &MappedP4k, geometry_path: &str) -
 
 pub(crate) fn build_child_payload_cache_key(child: &crate::types::ResolvedNode) -> ChildPayloadCacheKey {
     ChildPayloadCacheKey {
+        paint_tag: child.paint_tag.clone(),
         record_id: child.record.id,
         geometry_path: child.geometry_path.clone(),
         material_path: child.material_path.clone(),
@@ -275,7 +280,8 @@ pub(crate) fn load_child_payload_asset(
                             materials,
                             textures: None,
                             nmc,
-                            palette: None,
+                            palette: child.paint_tag.as_deref()
+                                .and_then(|tag| query_geometry_variant_palette(db, &child.record, tag)),
                             bones: Vec::new(),
                             geometry_path: geometry_path.to_string(),
                             material_path: material_path.to_string(),

@@ -711,6 +711,8 @@ pub struct MaterialTextures {
 /// Mesh data is NOT stored here; it's loaded on demand by the consumer.
 /// NMC is loaded from .cga even when .cgam (mesh) is missing.
 pub struct ResolvedNode {
+    /// Paint variant chosen for this loadout part.
+    pub paint_tag: Option<String>,
     pub entity_name: String,
     /// How this entity attaches to its parent (NMC node name or bone name).
     pub attachment_name: String,
@@ -759,6 +761,7 @@ impl ResolvedNode {
     /// Returns a new node with the same children vec (shared, not deep-cloned).
     pub fn clone_shallow(&self) -> ResolvedNode {
         ResolvedNode {
+            paint_tag: self.paint_tag.clone(),
             entity_name: self.entity_name.clone(),
             attachment_name: self.attachment_name.clone(),
             item_port_name: self.item_port_name.clone(),
@@ -782,6 +785,7 @@ impl ResolvedNode {
     /// Clone only the payload-relevant fields for deferred mesh loading.
     pub fn clone_payload_source(&self) -> ResolvedNode {
         ResolvedNode {
+            paint_tag: self.paint_tag.clone(),
             entity_name: self.entity_name.clone(),
             attachment_name: self.attachment_name.clone(),
             item_port_name: self.item_port_name.clone(),

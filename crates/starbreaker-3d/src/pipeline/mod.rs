@@ -57,6 +57,10 @@ mod weapon_assembly;
 pub(crate) use self::weapon_assembly::*;
 
 pub(crate) mod palette;
+mod paint_port;
+mod paint_variants;
+pub use self::paint_variants::enumerate_paint_variants_for_entity;
+pub(crate) use self::paint_variants::resolve_paint_override;
 pub use self::palette::*;
 mod tint_palette_path;
 mod interior_animation;
@@ -1040,6 +1044,7 @@ mod tests {
         children: Vec<crate::types::ResolvedNode>,
     ) -> crate::types::ResolvedNode {
         crate::types::ResolvedNode {
+            paint_tag: None,
             entity_name: entity_name.to_string(),
             attachment_name: attachment_name.to_string(),
             item_port_name: None,

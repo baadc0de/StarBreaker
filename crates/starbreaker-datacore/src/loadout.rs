@@ -16,6 +16,8 @@ use std::collections::{HashMap, HashSet};
 /// A node in the resolved loadout tree.
 #[derive(Debug, Clone)]
 pub struct LoadoutNode {
+    /// A host paint selected for this part.
+    pub paint_tag: Option<String>,
     /// The entity's DataCore record.
     pub record: Record,
     /// Entity name (e.g., "AEGS_Gladius_Thruster_Main").
@@ -729,6 +731,48 @@ pub fn record_geometry_paths(db: &Database, record: &Record) -> (Option<String>,
     )
 }
 
+/// The equipped paint item and its authored `@Tag`, if present.
+pub fn equipped_paint<'n>(db: &Database, children: &'n [LoadoutNode]) -> Option<(&'n LoadoutNode, Option<String>)> {
+    let paint = children.iter().find(|node| node.item_port_name.to_ascii_lowercase().contains("paint"))?;
+    let path = db.compile_path::<String>(paint.record.struct_id(), "Components[SAttachableComponentParams].AttachDef.Tags").ok()?;
+    let tags = db.query_single::<String>(&path, &paint.record).ok().flatten().unwrap_or_default();
+    Some((paint, tags.split_whitespace().find_map(|tag| tag.strip_prefix('@')).map(str::to_owned)))
+}
+
+/// The exact paint tag can name a whole SubGeometry or a material-only variant.
+fn host_paint_variant(
+    variants: &[SubGeometryVariant],
+    material: Option<&crate::material_variants::MaterialNode>,
+    tag: &str,
+) -> Option<(Option<String>, Option<String>)> {
+    let matches = |candidate: &str| sub_geometry_tag_key(candidate) == sub_geometry_tag_key(tag);
+    if let Some(variant) = variants.iter().find(|variant| matches(&variant.tag)) {
+        return Some((Some(variant.geometry_path.clone()).filter(|path| !path.is_empty()),
+                     Some(variant.material_path.clone()).filter(|path| !path.is_empty())));
+    }
+    let variant = material?.variants.iter().find(|variant| matches(&variant.tags))?;
+    let context = tag.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    Some((None, variant.resolve(&context).map(str::to_owned)))
+}
+
+fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], tag: &str) {
+    for child in children {
+        let variants = sub_geometry_variants(db, &child.record);
+        let material = crate::material_variants::material_node(db, &child.record);
+        if let Some((geometry, material)) = host_paint_variant(&variants, material.as_ref(), tag) {
+            child.geometry_path = geometry.or(child.geometry_path.take());
+            child.material_path = material.or(child.material_path.take());
+            child.paint_tag = Some(tag.to_owned());
+        }
+        let inherits = !child.children.is_empty() && db.compile_path::<bool>(
+            child.record.struct_id(), "Components[SGeometryResourceParams].inheritModelTagFromHost",
+        ).ok().and_then(|path| db.query_single::<bool>(&path, &child.record).ok().flatten()).unwrap_or(false);
+        if inherits {
+            apply_host_paint(db, &mut child.children, tag);
+        }
+    }
+}
+
 /// Resolve the full loadout tree for an entity, recursively walking
 /// `SEntityComponentDefaultLoadoutParams.loadout.entries[]` on each child.
 ///
@@ -753,6 +797,9 @@ pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTre
     let mut children = children;
     apply_port_info(idx.db, record, &mut children);
     resolve_sub_geometry(idx, &mut children);
+    if let Some((_, Some(tag))) = equipped_paint(db, &children) {
+        apply_host_paint(db, &mut children, &tag);
+    }
 
     fn count_all(nodes: &[LoadoutNode]) -> (usize, usize) {
         let mut total = 0;
@@ -773,6 +820,7 @@ pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTre
 
     LoadoutTree {
         root: LoadoutNode {
+            paint_tag: None,
             record: *record,
             entity_name,
             item_port_name: String::new(),
@@ -891,6 +939,7 @@ fn manual_loadout_nodes(
         let (geometry_path, material_path) = idx.query_export_geometry_paths(record);
         let full_name = idx.db.resolve_string2(record.name_offset);
         nodes.push(LoadoutNode {
+            paint_tag: None,
             record: *record,
             entity_name: full_name.rsplit('.').next().unwrap_or(full_name).to_owned(),
             item_port_name: entry.item_port_name.clone(),
@@ -981,6 +1030,17 @@ fn extract_sub_geometry_paths(node_params: &Value) -> (Option<String>, Option<St
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn host_paint_selects_a_part_material_without_an_inherit_flag() {
+        use crate::material_variants::MaterialNode;
+        let part = MaterialNode {
+            variants: vec![MaterialNode { tags: "Hull_Blue".into(), path: "blue.mtl".into(), variants: vec![] }],
+            ..Default::default()
+        };
+        assert_eq!(host_paint_variant(&[], Some(&part), "hull_blue"), Some((None, Some("blue.mtl".into()))));
+        assert_eq!(host_paint_variant(&[], Some(&part), "hull"), None);
+    }
+
     use super::*;
 
     fn string(value: &'static str) -> Value<'static> {
@@ -1381,6 +1441,7 @@ fn collect_entries_recursive(
                     }
                 );
                 LoadoutNode {
+                    paint_tag: None,
                     record: *child_record,
                     entity_name: class_name.to_owned(),
                     item_port_name: port_name.to_owned(),
@@ -1467,6 +1528,7 @@ fn collect_entries_recursive(
 
             if let Some(rec) = record {
                 out.push(LoadoutNode {
+                    paint_tag: None,
                     record: *rec,
                     entity_name: ref_name,
                     item_port_name: port_name.to_owned(),
@@ -1488,6 +1550,7 @@ fn collect_entries_recursive(
                 // use a dummy record (geometry path is what matters for export)
                 log::debug!("{indent}  (no record for '{ref_name}', using ref geometry)");
                 out.push(LoadoutNode {
+                    paint_tag: None,
                     record: match idx.db.records().first() {
                         Some(r) => *r,
                         None => continue, // skip node if DB has no records
@@ -1532,6 +1595,7 @@ fn collect_entries_recursive(
                     }
                 );
                 out.push(LoadoutNode {
+                    paint_tag: None,
                     record: *ref_record,
                     entity_name: short_name,
                     item_port_name: port_name.to_owned(),

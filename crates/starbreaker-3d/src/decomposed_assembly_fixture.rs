@@ -92,6 +92,7 @@ pub(super) fn database_bytes() -> Vec<u8> {
 
 pub(super) fn node(record: Record, name: &str) -> LoadoutNode {
     LoadoutNode {
+        paint_tag: None,
         record,
         entity_name: name.into(),
         item_port_name: name.into(),

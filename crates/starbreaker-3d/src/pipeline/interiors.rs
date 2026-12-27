@@ -2427,6 +2427,7 @@ mod tests {
     #[test]
     fn geometryless_child_interiors_use_inherited_scene_anchor() {
         let child = crate::types::ResolvedNode {
+            paint_tag: None,
             entity_name: "MISC_Hull_C_Int_Rear".to_string(),
             attachment_name: "hardpoint_body_int_rear".to_string(),
             item_port_name: None,
@@ -2474,6 +2475,7 @@ mod tests {
     #[test]
     fn geometry_child_interiors_keep_child_entity_anchor() {
         let child = crate::types::ResolvedNode {
+            paint_tag: None,
             entity_name: "MISC_Hull_C_CentralWalkway".to_string(),
             attachment_name: "hardpoint_CentralWalkway".to_string(),
             item_port_name: None,

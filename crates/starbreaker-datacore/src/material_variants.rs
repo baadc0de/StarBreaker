@@ -70,13 +70,16 @@ fn string(value: &Value, name: &str) -> String {
     }
 }
 
-fn parse_node(value: &Value) -> MaterialNode {
-    let path = field(value, "Material").map(|m| string(m, "path")).unwrap_or_default();
-    let variants = match field(value, "materialVariants") {
-        Some(Value::Array(items)) => items.iter().map(parse_node).collect(),
-        _ => Vec::new(),
-    };
-    MaterialNode { tags: string(value, "Tags"), path, variants }
+impl MaterialNode {
+    /// Parse one Material node and its nested tag variants.
+    pub fn from_value(value: &Value) -> Self {
+        let path = field(value, "Material").map(|m| string(m, "path")).unwrap_or_default();
+        let variants = match field(value, "materialVariants") {
+            Some(Value::Array(items)) => items.iter().map(Self::from_value).collect(),
+            _ => Vec::new(),
+        };
+        Self { tags: string(value, "Tags"), path, variants }
+    }
 }
 
 fn component<'a>(db: &'a Database, record: &Record, path: &str) -> Vec<Value<'a>> {
@@ -102,7 +105,7 @@ pub fn material_node(db: &Database, record: &Record) -> Option<MaterialNode> {
     db.query_no_references(&path, record).ok()?
         .iter()
         .filter(|value| matches!(value, Value::Object { .. }))
-        .map(parse_node)
+        .map(MaterialNode::from_value)
         .next()
 }
 

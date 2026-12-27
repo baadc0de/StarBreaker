@@ -216,6 +216,7 @@ pub fn resolve_loadout_meshes(
                     };
 
                     part_children.push(crate::types::ResolvedNode {
+                        paint_tag: None,
                         entity_name: wheel.name.clone(),
                         attachment_name: wheel.name.clone(),
                         item_port_name: None,
@@ -242,6 +243,7 @@ pub fn resolve_loadout_meshes(
             }
 
             children.push(crate::types::ResolvedNode {
+                paint_tag: None,
                 entity_name: part.name.clone(),
                 attachment_name: part.name.clone(),
                 item_port_name: None,
@@ -268,6 +270,7 @@ pub fn resolve_loadout_meshes(
     }
 
     Ok(crate::types::ResolvedNode {
+        paint_tag: None,
         entity_name: tree.root.entity_name.clone(),
         attachment_name: String::new(),
         item_port_name: None,
@@ -321,6 +324,7 @@ pub(crate) fn resolve_children(
                     node.entity_name
                 );
                 return crate::types::ResolvedNode {
+                    paint_tag: node.paint_tag.clone(),
                     entity_name: node.entity_name.clone(),
                     attachment_name,
                     item_port_name: Some(node.item_port_name.clone()),
@@ -347,6 +351,7 @@ pub(crate) fn resolve_children(
             if port_invisible {
                 log::info!("  {} -> invisible port '{}', skipping geometry and children", node.entity_name, node.item_port_name);
                 return crate::types::ResolvedNode {
+                    paint_tag: node.paint_tag.clone(),
                     entity_name: node.entity_name.clone(),
                     attachment_name,
                     item_port_name: Some(node.item_port_name.clone()),
@@ -373,6 +378,7 @@ pub(crate) fn resolve_children(
 
             let Some(geom_path) = &geometry_path else {
                 return crate::types::ResolvedNode {
+                    paint_tag: node.paint_tag.clone(),
                     entity_name: node.entity_name.clone(),
                     attachment_name,
                     item_port_name: Some(node.item_port_name.clone()),
@@ -432,6 +438,7 @@ pub(crate) fn resolve_children(
             }
 
             crate::types::ResolvedNode {
+                paint_tag: node.paint_tag.clone(),
                 entity_name: node.entity_name.clone(),
                 attachment_name,
                 item_port_name: Some(node.item_port_name.clone()),
@@ -467,6 +474,9 @@ fn port_selected_geometry(
         PortSubGeometry, record_geometry_paths, select_port_sub_geometry, sub_geometry_variants,
     };
     let loadout_pick = || (node.geometry_path.clone(), node.material_path.clone());
+    if node.paint_tag.is_some() {
+        return loadout_pick();
+    }
     let Some(selector) = port_selectors.get(&node.item_port_name.to_ascii_lowercase()) else {
         return loadout_pick();
     };
