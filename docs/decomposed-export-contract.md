@@ -1829,7 +1829,11 @@ Consumers must not attempt to play missing layers.
 
 Source resolution follows recursive chrparams `$Include`, `#filepath` wildcard
 chains and every registered `$TracksDatabase`, without filtering DBA clip names
-by gender directory. This allows authored cross-rig source sharing. Inspection of
+by gender directory. A `$TracksDatabase` rule with a wildcard (`body/*/*.dba`)
+finds the databases that its path matches and, as the client does, those directly
+in the folder before the first `*` (`body/use.dba`). The latter come last: a clip
+name that is in several databases is the first one's, in path order.
+This allows authored cross-rig source sharing. Inspection of
 LIVE 4.10.2 female chrparams found no includes or male search roots; its registered
 female DBAs contain no male_v7 entries. The shared selection ADB references
 `pistol_alerted_stand_select_01_fp_add`, but only the male loose CAF exists and the
