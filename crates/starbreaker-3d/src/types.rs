@@ -554,7 +554,7 @@ pub fn build_mesh_with_rig(
             skin.streams
                 .uvs
                 .iter()
-                .map(|uv| dequant::decode_half2(*uv))
+                .map(|uv| dequant::decode_uv_half2(*uv))
                 .collect(),
         )
     };
@@ -562,7 +562,7 @@ pub fn build_mesh_with_rig(
         .streams
         .secondary_uvs
         .as_ref()
-        .map(|uvs| uvs.iter().map(|uv| dequant::decode_half2(*uv)).collect());
+        .map(|uvs| uvs.iter().map(|uv| dequant::decode_uv_half2(*uv)).collect());
 
     let submeshes = skin
         .submeshes

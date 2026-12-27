@@ -1,3 +1,5 @@
+//! Decode packed vertex attributes, including finite texture coordinates.
+
 use half::f16;
 
 pub fn decode_half2(raw: [u16; 2]) -> [f32; 2] {
@@ -5,6 +7,11 @@ pub fn decode_half2(raw: [u16; 2]) -> [f32; 2] {
         f16::from_bits(raw[0]).to_f32(),
         f16::from_bits(raw[1]).to_f32(),
     ]
+}
+
+/// Decode a half-float UV pair, replacing non-finite components with zero.
+pub fn decode_uv_half2(raw: [u16; 2]) -> [f32; 2] {
+    decode_half2(raw).map(|value| if value.is_finite() { value } else { 0.0 })
 }
 
 pub fn decode_half4(raw: [u16; 4]) -> [f32; 4] {
@@ -158,6 +165,13 @@ pub fn decode_packed_unit_vector(val: u32) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decode_uv_half2_non_finite_is_zero() {
+        assert_eq!(super::decode_uv_half2([0xFC00, 0xBC00]), [0.0, -1.0]);
+        assert_eq!(super::decode_uv_half2([0x7C00, 0x7E00]), [0.0, 0.0]);
+        assert_eq!(super::decode_uv_half2([0x3C00, 0x3800]), [1.0, 0.5]);
+    }
+
     use super::*;
 
     #[test]

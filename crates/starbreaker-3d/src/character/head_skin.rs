@@ -392,7 +392,7 @@ fn populate_mesh_geometry(mut meta: HeadMesh, skinm_bytes: &[u8]) -> Result<Head
         .streams
         .uvs
         .iter()
-        .map(|uv| dequant::decode_half2(*uv))
+        .map(|uv| dequant::decode_uv_half2(*uv))
         .collect();
 
     // ── Normals ────────────────────────────────────────────────────────────
