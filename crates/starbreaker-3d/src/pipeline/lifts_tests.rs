@@ -1,6 +1,6 @@
-//! Lift chain rule (synthetic graphs) and the C2 Hercules lift resolved from
-//! the game's own data (`top_deck_c2.socpak` + DataCore, LIVE 4.10.2; skipped
-//! without a Data.p4k).
+//! Lift chain rule (synthetic graphs), and the C2 Hercules lift and the shaft
+//! doors of the Corsair and the Reclaimer resolved from the game's own data
+//! (their `.socpak` + DataCore, LIVE 4.10.2; skipped without a Data.p4k).
 use super::*;
 
 fn graph(edges: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
@@ -45,34 +45,53 @@ const INNER_PANEL: &str = "4e867e5a-7436-4974-761c-883613ff8998";
 const INNER_GATE: &str = "4b931226-afcb-d0de-0a46-b7760215b5b4";
 const GROUND_BUTTONS: [&str; 2] = ["49bd738e-4318-f2b7-487a-8fee884c3a93", "472581fe-5b39-a869-4a7c-7d22444152bd"];
 
-/// Real-P4K regression (WP-P5): the C2's lift, stops, riders, ground buttons and floor panel as the exporter
-/// resolves them from `top_deck_c2.socpak` and DataCore.
-#[test]
-fn c2_lift_resolves_from_game_data() {
+/// The interiors of `.socpak`s below `Data\ObjectContainers\Ships\`, one container each; `None` (and a line) without an
+/// installed Data.p4k.
+fn ship_interiors(socpaks: &[&str]) -> Option<crate::pipeline::LoadedInteriors> {
     let Ok(found) = starbreaker_common::discover::find_p4k() else {
         eprintln!("skipping: no Data.p4k installed");
-        return;
+        return None;
     };
     let p4k = starbreaker_p4k::MappedP4k::open(found.path).unwrap();
     let dcb = p4k.read_file("Data\\Game2.dcb").or_else(|_| p4k.read_file("Data\\Game.dcb")).unwrap();
     let db = starbreaker_datacore::database::Database::from_bytes(&dcb).unwrap();
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
-    let payload = crate::socpak::load_interior_from_socpak(
-        &p4k,
-        "Data\\ObjectContainers\\Ships\\CRUS\\Starlifter\\top_deck_c2.socpak",
-        identity,
-        identity,
-        &[],
-    )
-    .expect("top_deck_c2.socpak");
-    let interiors = super::super::build_interiors_from_payloads(
-        &db,
-        &p4k,
-        &[payload],
-        false,
-        0,
-        &mut crate::socpak::light_component::LightResolver::new(&db),
-    );
+    let payloads: Vec<_> = socpaks
+        .iter()
+        .map(|socpak| {
+            let path = format!("Data\\ObjectContainers\\Ships\\{socpak}");
+            crate::socpak::load_interior_from_socpak(&p4k, &path, identity, identity, &[]).expect(socpak)
+        })
+        .collect();
+    let mut lights = crate::socpak::light_component::LightResolver::new(&db);
+    Some(super::super::build_interiors_from_payloads(&db, &p4k, &payloads, false, 0, &mut lights))
+}
+
+/// Real-P4K regression: a lift shaft's door that has collision proxies and no mesh is listed with what it passes on. The
+/// call button and the floor lever of the Corsair open such a door at the ground and at the roof, the Reclaimer's floor
+/// buttons one at the ground; its class's traversal tree opens the door of the hull.
+#[test]
+fn a_shaft_door_without_a_mesh_opens_the_hulls_door() {
+    let Some(interiors) = ship_interiors(&["DRAK\\Corsair\\base_int_body_main.socpak", "AEGS\\Reclaimer\\back.socpak"]) else { return };
+    for (container, id, port) in [
+        (0, "46ca3a8e-6400-e09e-d3bb-27f85fe130a6", "hardpoint_elevator_door_ext_lower"),
+        (0, "4231eaef-9b80-8e34-dc1c-ad0e6215af9b", "hardpoint_elevator_door_ext_upper"),
+        (1, "460e7303-97b2-b4e0-40eb-484ef20746ac", "hardpoint_door_cargo"),
+    ] {
+        let door = interiors.containers[container].entities.iter().find(|e| e.entity_id == id).unwrap_or_else(|| panic!("{port}"));
+        assert_eq!(door.kind, "door", "{port}");
+        assert_eq!(door.door.as_ref().and_then(|d| d.is_opened), Some(false), "{port}");
+        let links: Vec<(&str, &str, &str)> =
+            door.item_port_links.iter().map(|l| (l.source_slot.as_str(), l.target_port.as_str(), l.target_slot.as_str())).collect();
+        assert_eq!(links, [("OpenTrigger", port, "Open"), ("CloseTrigger", port, "Close")]);
+    }
+}
+
+/// Real-P4K regression (WP-P5): the C2's lift, stops, riders, ground buttons and floor panel as the exporter
+/// resolves them from `top_deck_c2.socpak` and DataCore.
+#[test]
+fn c2_lift_resolves_from_game_data() {
+    let Some(interiors) = ship_interiors(&["CRUS\\Starlifter\\top_deck_c2.socpak"]) else { return };
     let container = &interiors.containers[0];
 
     assert_eq!(container.lifts.len(), 1);

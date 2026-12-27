@@ -544,6 +544,11 @@ Each `children[]` entry (`scene_instance_json`) carries:
   `Door_Ship_Exterior_CRUS_Starlifter_Door_Bottom` forwards its `Open` / `Close`
   to `hardpoint_front_door_right`, `hardpoint_front_door_left` and
   `hardpoint_front_ramp`.
+  Cache format 58: a class with `SCItemDoorParams` adds the links that its
+  `SEntityTraversingTreeParams` builds at run time from the vehicle
+  (`ZoneHostVehicle`, `RootEntity`) to one of its item ports, unless the same
+  link is authored already. `source_slot` can then be the interaction that opens
+  the door itself (`OpenTrigger`, `CloseTrigger`).
 - `ui_bindings[]` (see [UI Bindings](#ui-bindings))
 - `placement` (cache format 45; socpak exports only): present on a child that is
   an animated interior placement promoted to a child so its clips are extracted
@@ -822,6 +827,17 @@ Cache format 39 adds two kinds, also by component:
 Entities of these kinds (and any other entity with sendable interactions)
 also carry `sendable_interactions[]` as on placements; both fields are omitted
 when empty / absent.
+
+Cache format 58 adds `"door"`: an entity whose class has `SCItemDoorParams`,
+which has no mesh (collision proxies only) and which an `interaction_links[]`
+entry of the container reaches. A lift shaft has such a door where it leaves the
+hull: the call button and the floor buttons send `Open` to it, the carriage
+`Close` when it arrives inside, and its `item_port_links[]` pass both on to the
+door of the hull (the Corsair's
+`Door_Ship_Exterior_DRAK_Corsair_Elevator_Shaft_Int` → port
+`hardpoint_elevator_door_ext_lower`). Any entity whose class is a door, of
+whatever kind, carries `door` as on placements, and `item_port_links[]` when it
+has some; both are omitted otherwise.
 
 `lifts[]` lists one entry per entity whose class has `SCItemElevatorParams` (a
 lift carriage):

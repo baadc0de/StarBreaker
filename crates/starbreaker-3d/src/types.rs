@@ -1739,7 +1739,8 @@ pub struct DoorTiming {
 }
 
 /// One `SInteractionLinkParams.vehicleItemPortInteractionLinks` entry of an
-/// entity class: when the entity's interaction `source_slot` fires, the vehicle
+/// entity class, or a link that a door's traversal tree builds to a port of its
+/// vehicle: when the entity's interaction `source_slot` fires, the vehicle
 /// delivers `target_slot` to the item on its port `target_port`.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct ItemPortLink {

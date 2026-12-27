@@ -12,6 +12,7 @@
 //!   `SLightGroupComponentParams.lightStateOverrides`.
 //! - [`state_type_rules`]: a state type's interaction transitions and linked-state tag rules (UI `state_types[]`).
 //! - [`usable_interactions`]: the shared interactions that start a use of the entity's usable (`SActorUsableParams`).
+//! - [`traversal_links`]: the interaction links the game builds by walking the class's `SEntityTraversingTreeParams`.
 //!
 //! Tags are named by [`starbreaker_datacore::Database::tag_path`]. Nothing here consults a class, interaction or
 //! state name: the graph is followed as authored.
@@ -22,7 +23,7 @@ use serde_json::Value;
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::{CigGuid, Record};
 
-use crate::types::{SendableInteraction, UiLinkedState, UiStateTransition};
+use crate::types::{SendableInteraction, TraversalLink, UiLinkedState, UiStateTransition};
 
 /// One interaction a light group receives and the light state it ends in.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -159,6 +160,40 @@ pub(crate) fn usable_interactions(graph: &RecordGraph) -> Vec<String> {
                 out.push(name);
             }
         }
+    }
+    out
+}
+
+/// The interaction links the game builds at run time from the class's `SEntityTraversingTreeParams`, in authored order:
+/// each `SInteractionLinkExecuteCreateInteractionLinkNode` of the tree with the path that leads to it (the class form of
+/// a `.soc` instance's tree, `socpak::entity_interactions`).
+pub(crate) fn traversal_links(graph: &RecordGraph) -> Vec<TraversalLink> {
+    fn walk(graph: &RecordGraph, node: &Value, via: &mut Vec<String>, port: Option<&str>, out: &mut Vec<TraversalLink>) {
+        let kind = node.get("entityTraversingType");
+        let name = kind.and_then(|k| k.get("_Type_")).and_then(Value::as_str).unwrap_or_default();
+        via.push(name.strip_prefix("SEntityTraversingNodeType").unwrap_or(name).to_string());
+        let port = kind.and_then(|k| k.get("itemPortName")).and_then(Value::as_str).filter(|p| !p.is_empty()).or(port);
+        for execute in node.get("executeNodes").and_then(Value::as_array).into_iter().flatten() {
+            if execute.get("_Type_").and_then(Value::as_str) != Some("SInteractionLinkExecuteCreateInteractionLinkNode") {
+                continue;
+            }
+            out.push(TraversalLink {
+                via: via.clone(),
+                item_port_name: port.map(str::to_string),
+                linked_interaction_name: execute.get("linkedInteractionName").and_then(Value::as_str).unwrap_or_default().to_string(),
+                local_interaction_path: String::new(),
+                local_interaction: graph.interaction_name(execute.get("localInteraction")),
+            });
+        }
+        for next in node.get("nextNodes").and_then(Value::as_array).into_iter().flatten() {
+            walk(graph, next, via, port, out);
+        }
+        via.pop();
+    }
+    let mut out = Vec::new();
+    let nodes = graph.component("SEntityTraversingTreeParams").and_then(|c| c.get("TraversingNodes")).and_then(Value::as_array);
+    for node in nodes.into_iter().flatten() {
+        walk(graph, node, &mut Vec::new(), None, &mut out);
     }
     out
 }
@@ -402,6 +437,38 @@ mod tests {
         ]}});
         assert_eq!(usable_interactions(&RecordGraph::new(&json)), ["Rest", "Perch"]);
         assert!(usable_interactions(&RecordGraph::new(&record())).is_empty(), "no usable");
+    }
+
+    /// A traversal tree's links carry the way to them and the port they reach (synthetic record: a link below a port of
+    /// the vehicle, one at another entity, and an execute node that builds no link).
+    #[test]
+    fn traversal_links_carry_their_path_and_port() {
+        let link = |local: &str, linked: &str| {
+            json!({"_Type_": "SInteractionLinkExecuteCreateInteractionLinkNode", "localInteraction": local, "linkedInteractionName": linked})
+        };
+        let json = json!({"_RecordValue_": {"Components": [
+            {"_Type_": "SEntityInteractableParams", "Interactable": {"SharedInteractions": [
+                {"_Pointer_": "ptr:1", "Name": "Go"}, {"_Pointer_": "ptr:2", "Name": "Stop"}
+            ]}},
+            {"_Type_": "SEntityTraversingTreeParams", "TraversingNodes": [
+                {"entityTraversingType": {"_Type_": "SEntityTraversingNodeTypeZoneHostVehicle"}, "executeNodes": [], "nextNodes": [
+                    {"entityTraversingType": {"_Type_": "SEntityTraversingNodeTypeItemPort", "itemPortName": "port_a"},
+                     "executeNodes": [link("_PointsTo_:ptr:1", "In"), {"_Type_": "SOther"}, link("_PointsTo_:ptr:2", "Out")], "nextNodes": []}
+                ]},
+                {"entityTraversingType": {"_Type_": "SEntityTraversingNodeTypeParentEntity"}, "executeNodes": [link("_PointsTo_:ptr:1", "Up")]}
+            ]}
+        ]}});
+        let links = traversal_links(&RecordGraph::new(&json));
+        let got: Vec<(String, Option<&str>, Option<&str>, &str)> = links
+            .iter()
+            .map(|l| (l.via.join("/"), l.item_port_name.as_deref(), l.local_interaction.as_deref(), l.linked_interaction_name.as_str()))
+            .collect();
+        assert_eq!(got, [
+            ("ZoneHostVehicle/ItemPort".to_string(), Some("port_a"), Some("Go"), "In"),
+            ("ZoneHostVehicle/ItemPort".to_string(), Some("port_a"), Some("Stop"), "Out"),
+            ("ParentEntity".to_string(), None, Some("Go"), "Up"),
+        ]);
+        assert!(traversal_links(&RecordGraph::new(&record())).is_empty(), "no tree");
     }
 
     #[test]

@@ -76,7 +76,7 @@ pub(crate) struct ClassFacts {
     pub transit_role: Option<&'static str>,
     /// `SGeometryResourceParams…Geometry.path`.
     pub geometry_path: Option<String>,
-    /// `SInteractionLinkParams.vehicleItemPortInteractionLinks`, resolved.
+    /// `SInteractionLinkParams.vehicleItemPortInteractionLinks` and a door's traversal links to the vehicle's ports.
     pub item_port_links: Vec<ItemPortLink>,
     /// Shared interactions with `Sendable`, with their linking tags.
     pub sendable_interactions: Vec<SendableInteraction>,
@@ -190,9 +190,38 @@ pub(crate) fn class_door(db: &Database, record: &Record) -> Option<DoorTiming> {
     query(db, record, "Components[SCItemDoorParams]").map(|c| door_timing(&c))
 }
 
-/// The vehicle item-port interaction links of an entity class.
+/// The vehicle item-port interaction links of an entity class: the authored ones and, for a door, those its traversal
+/// tree builds ([`vehicle_port_links`]).
 pub(crate) fn class_item_port_links(db: &Database, record: &Record) -> Vec<ItemPortLink> {
-    query(db, record, "Components[SInteractionLinkParams]").map(|c| item_port_links(&c)).unwrap_or_default()
+    let mut links = query(db, record, "Components[SInteractionLinkParams]").map(|c| item_port_links(&c)).unwrap_or_default();
+    if class_door(db, record).is_some()
+        && let Some(json) = super::interaction_graph::record_json(db, record)
+    {
+        let tree = super::interaction_graph::traversal_links(&super::interaction_graph::RecordGraph::new(&json));
+        for link in vehicle_port_links(&tree) {
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+    }
+    links
+}
+
+/// The links of a traversal tree that reach an item port of the vehicle the entity is in: the tree goes to the vehicle
+/// (`ZoneHostVehicle`, or `RootEntity` for a part of it) and from there to the port. A link by another way (the parent
+/// entity, a port of a port) is not one.
+pub(crate) fn vehicle_port_links(links: &[TraversalLink]) -> Vec<ItemPortLink> {
+    links
+        .iter()
+        .filter(|link| matches!(link.via.iter().map(String::as_str).collect::<Vec<_>>()[..], ["ZoneHostVehicle" | "RootEntity", "ItemPort"]))
+        .filter_map(|link| {
+            Some(ItemPortLink {
+                source_slot: link.local_interaction.clone()?,
+                target_port: link.item_port_name.clone()?,
+                target_slot: Some(link.linked_interaction_name.clone()).filter(|s| !s.is_empty())?,
+            })
+        })
+        .collect()
 }
 
 pub(crate) fn elevator_params(component: &Value) -> ElevatorParams {

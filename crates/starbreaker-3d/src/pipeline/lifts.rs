@@ -6,8 +6,10 @@
 //!   transit gateways and limbo nodes, and interaction-only entities (a call
 //!   button whose geometry is helpers only), light groups (`SLightGroupComponentParams`:
 //!   their interactions and the light state each ends in) and logic entities (a
-//!   linked entity with an interaction state machine: a light-control chipset). Their
-//!   interaction points carry the helper frames, which no mesh supplies.
+//!   linked entity with an interaction state machine: a light-control chipset) and
+//!   doors (a lift shaft's collision-only door that opens a door of the hull: its
+//!   timing and item-port links). Their interaction points carry the helper frames,
+//!   which no mesh supplies.
 //! - [`Lift`]: one per entity whose class has `SCItemElevatorParams` (a
 //!   carriage): its parameters, rest node, stops in chain order with their
 //!   landing doors, and the entities that ride it.
@@ -23,8 +25,8 @@ use std::collections::{HashMap, HashSet};
 use super::interaction_graph::LightGroupFacts;
 use super::interior_interactions::{ElevatorParams, InteractionResolver};
 use crate::types::{
-    Accessibility, InteractionLink, InteractionPoint, InteriorMesh, InteriorPlacement, ParentAttachment, SendableInteraction,
-    TraversalLink,
+    Accessibility, DoorTiming, InteractionLink, InteractionPoint, InteriorMesh, InteriorPlacement, ItemPortLink, ParentAttachment,
+    SendableInteraction, TraversalLink,
 };
 
 /// A geometry-less interactive entity of an interior container.
@@ -34,7 +36,7 @@ pub(crate) struct InteriorEntity {
     pub entity_name: Option<String>,
     pub entity_class_guid: Option<String>,
     pub entity_class: String,
-    /// `path_node`, `transit_gateway`, `transit_limbo`, `interaction`, `light_group` or `logic`.
+    /// `path_node`, `transit_gateway`, `transit_limbo`, `interaction`, `light_group`, `logic` or `door`.
     pub kind: &'static str,
     /// Container-local, the frame of the container's placements.
     pub transform: [[f32; 4]; 4],
@@ -49,6 +51,12 @@ pub(crate) struct InteriorEntity {
     /// The class's sendable shared interactions (omitted when none).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sendable_interactions: Vec<SendableInteraction>,
+    /// The timing of an entity whose class is a door, whatever its `kind` (omitted otherwise).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub door: Option<DoorTiming>,
+    /// What it passes on to the vehicle's item ports (omitted when none).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub item_port_links: Vec<ItemPortLink>,
 }
 
 /// One stop (or pass-through node) of a lift.
@@ -189,6 +197,9 @@ pub(crate) fn resolve_container(
     }
     // Ids some entity of the container links: a logic entity is listed when it links or is linked.
     let linked: HashSet<&str> = meshes.iter().flat_map(|m| m.entity.links.iter().map(String::as_str)).collect();
+    // Ids an interaction of the container reaches: a door without a mesh is listed when something opens it.
+    let reached: HashSet<&str> =
+        meshes.iter().flat_map(|m| m.entity.interaction_links.iter().map(|l| l.target_entity_id.as_str())).collect();
     let by_id: HashMap<&str, &InteriorMesh> =
         meshes.iter().filter_map(|m| Some((m.entity.entity_id.as_deref()?, m))).collect();
 
@@ -209,6 +220,8 @@ pub(crate) fn resolve_container(
             "light_group"
         } else if facts.state_machine && !facts.proximity_sensor && (!mesh.entity.links.is_empty() || linked.contains(id)) {
             "logic"
+        } else if facts.door.is_some() && reached.contains(id) {
+            "door"
         } else {
             continue;
         };
@@ -233,6 +246,8 @@ pub(crate) fn resolve_container(
             traversal_links: resolver.traversal_names(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides.traversal_links),
             light_group: facts.light_group.clone(),
             sendable_interactions: facts.sendable_interactions.clone(),
+            door: resolver.door(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides),
+            item_port_links: facts.item_port_links.clone(),
         });
     }
 

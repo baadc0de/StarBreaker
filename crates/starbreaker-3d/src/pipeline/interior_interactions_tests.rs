@@ -161,6 +161,29 @@ fn item_port_links_resolve_in_authored_order() {
     assert_eq!(triples, [("Go", "port_b", "In"), ("Go", "port_a", "In")]);
 }
 
+/// A traversal tree's link is an item-port link when the tree goes from the vehicle to the port, and only then.
+#[test]
+fn a_traversal_link_to_the_vehicles_port_is_an_item_port_link() {
+    let link = |via: &[&str], port: Option<&str>, local: Option<&str>, linked: &str| TraversalLink {
+        via: via.iter().map(|s| s.to_string()).collect(),
+        item_port_name: port.map(str::to_string),
+        linked_interaction_name: linked.to_string(),
+        local_interaction_path: String::new(),
+        local_interaction: local.map(str::to_string),
+    };
+    let links = vehicle_port_links(&[
+        link(&["ZoneHostVehicle", "ItemPort"], Some("port_a"), Some("Go"), "In"),
+        link(&["RootEntity", "ItemPort"], Some("port_b"), Some("Go"), "In"),
+        link(&["ParentEntity"], None, Some("Go"), "In"),
+        link(&["ItemPort"], Some("port_c"), Some("Go"), "In"),
+        link(&["ZoneHostVehicle", "ItemPort", "ItemPort"], Some("port_d"), Some("Go"), "In"),
+        link(&["ZoneHostVehicle", "ItemPort"], Some("port_e"), None, "In"),
+    ]);
+    let ports: Vec<&str> = links.iter().map(|l| l.target_port.as_str()).collect();
+    assert_eq!(ports, ["port_a", "port_b"]);
+    assert_eq!((links[0].source_slot.as_str(), links[0].target_slot.as_str()), ("Go", "In"));
+}
+
 /// LIVE 4.10.2: the C2's exterior doors' rest state and animation struct, and the front bottom hatch forwarding its
 /// `Open` / `Close` to the doors and ramp on the vehicle's ports (skipped without a Data.p4k).
 #[test]
