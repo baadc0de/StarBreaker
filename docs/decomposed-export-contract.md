@@ -1836,7 +1836,8 @@ Recognised by DataCore component type (`AudioTriggerSpotParams`, `AudioAreaAmbie
       "event", "bank", "duration_type", "duration_s": [min, max], "radius_max",
       "status": "playable | no_media | event_missing | bank_missing | not_in_atl", "reason",
       "play": [ { "root": <node>, "delay_s", "fade_in_s", "context": <props> } ],
-      "other": [ { "action_type", "target", "delay_s", "fade_s" } ],      // stop, pause, set state/switch ...
+      "other": [ { "action_type", "target", "delay_s", "fade_s" } ],      // 0x01xx stop, 0x02xx pause, 0x12xx set state, 0x19xx set
+                                                                          // switch, 0x1Axx break (no further item or pass) ...
       "rtpc_dependees": [ "<ATL RTPC>" ] } },
   "nodes": [ {
       "id": <HIRC id>, "kind": "sound | random | sequence | blend | switch | mixer", "children": [<node>],

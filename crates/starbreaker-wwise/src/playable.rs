@@ -182,7 +182,7 @@ pub struct PlayAction {
 /// A Stop (or other non-play) action.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct OtherAction {
-    /// `action_type` (0x01xx stop, 0x02xx pause, 0x12xx set state, 0x19xx set switch, …).
+    /// `action_type` (0x01xx stop, 0x02xx pause, 0x12xx set state, 0x19xx set switch, 0x1Axx break, …).
     pub action_type: u16,
     pub target: u32,
     pub delay_s: f32,
