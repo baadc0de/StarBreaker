@@ -17,7 +17,7 @@ use crate::types::{EntityPayload, ResolvedNode};
 
 use super::{
     datacore_path_to_p4k, load_child_payload_asset, ExportOptions, LoadedChildPayload,
-    LoadedInteriors,
+    LoadedInteriors, MaterialMode,
 };
 
 /// The sibling `.chrparams` path for an animated `.cga` geometry, or `None` for
@@ -104,10 +104,10 @@ pub(crate) fn extract_animated_interior_children(
 
     // Phase 1: detect animated placements and remove them from the static
     // interior placements (de-dup geometry). Records each placement's world
-    // transform + per-object palette and an index into `unique_keys`; geometry,
-    // materials and textures are loaded once per unique (geometry, material) pair
-    // in phase 2 rather than once per placement (a hangar repeats the same door /
-    // elevator dozens of times, and TEX0 texture decode dominates the load).
+    // transform + per-object palette and an index into `unique_keys`; geometry and
+    // materials are loaded once per unique (geometry, material) pair in phase 2
+    // rather than once per placement (a hangar repeats the same door / elevator
+    // dozens of times).
     struct AnimPlacement {
         unique_index: usize,
         offset_position: [f32; 3],
@@ -185,6 +185,14 @@ pub(crate) fn extract_animated_interior_children(
         return Vec::new();
     }
 
+    // The package takes a child's textures from the archive, through its material
+    // sidecar, as for a loadout child. Decoded here they would only be carried to
+    // the end of the export, one full set per placement (a station has hundreds).
+    let load_opts = ExportOptions {
+        material_mode: if opts.material_mode.include_textures() { MaterialMode::Colors } else { opts.material_mode },
+        ..opts.clone()
+    };
+
     // Phase 2: load each unique geometry once, in parallel (palette-independent —
     // the per-object tint palette is applied downstream from the EntityPayload's
     // `palette` field, so the same loaded asset is shared across placements).
@@ -209,7 +217,7 @@ pub(crate) fn extract_animated_interior_children(
                 allows_child_object_containers: false,
                 children: Vec::new(),
             };
-            load_child_payload_asset(&node, db, p4k, opts, opts.material_mode, None)
+            load_child_payload_asset(&node, db, p4k, &load_opts, load_opts.material_mode, None)
         })
         .collect();
 

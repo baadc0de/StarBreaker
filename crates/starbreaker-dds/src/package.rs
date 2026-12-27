@@ -161,7 +161,11 @@ pub fn write_package_dds(dds: &DdsFile, mip: u32, alpha: bool) -> Option<Vec<u8>
         array_size: 1,
         misc_flags2: 0,
     };
-    let mut bytes = b"DDS ".to_vec();
+    // Allocated once at its final size: a package keeps thousands of these to its end, and a buffer that grows by
+    // doubling keeps up to half as much again.
+    let size = 4 + size_of_val(&header) + size_of_val(&dx10) + mips[first..].iter().map(|m| m.len()).sum::<usize>();
+    let mut bytes = Vec::with_capacity(size);
+    bytes.extend_from_slice(b"DDS ");
     bytes.extend_from_slice(header.as_bytes());
     bytes.extend_from_slice(dx10.as_bytes());
     for data in &mips[first..] {

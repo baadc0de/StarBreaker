@@ -170,3 +170,77 @@ fn weapon_assembly_entry_skips_bundled_texture_loading_for_root_and_attachment()
             );
         });
 }
+
+#[test]
+fn a_promoted_interior_child_is_loaded_without_its_textures() {
+    // The writer never reads them (a door's DDS files come from the archive through its sidecar), and each placement
+    // would carry its own copy to the end of the export. One thread, as above.
+    rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap().install(|| {
+        use crate::pipeline::{BUNDLED_TEXTURE_LOADS, InteriorContainerData, extract_animated_interior_children};
+        let mesh = assembly_fixture::mesh_bytes();
+        let material = crate::test_xml::encode(
+            r#"<Material Name="synthetic" Shader="Illum">
+            <Textures><Texture Map="Diffuse" File="Data/Test/synthetic_ddna.tif"/>
+            <Texture Map="Bumpmap" File="Data/Test/synthetic_ddna.tif"/></Textures>
+            </Material>"#,
+        );
+        let fixture = fixture::archive_with_extra(vec![
+            ("Data\\Test\\door.cga", mesh.clone()),
+            ("Data\\Test\\door.cgam", mesh),
+            ("Data\\Test\\door.chrparams", Vec::new()),
+            ("Data\\Test\\synthetic.mtl", material),
+        ]);
+        let data = assembly_fixture::database_bytes();
+        let db = Database::from_bytes(&data).unwrap();
+        let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
+        let placement = || crate::types::InteriorPlacement {
+            mesh_index: 0,
+            transform: identity,
+            palette: None,
+            ui_bindings: Vec::new(),
+            identity: Default::default(),
+        };
+        let load = |material_mode: MaterialMode| {
+            let mut interiors = LoadedInteriors::default();
+            interiors.unique_cgfs.push(InteriorCgfEntry {
+                animation_controller: None,
+                cgf_path: "Test/door.cga".into(),
+                material_path: Some("Test/synthetic.mtl".into()),
+                name: "door".into(),
+            });
+            interiors.containers.push(InteriorContainerData {
+                name: "container".into(),
+                parent_entity_name: None,
+                parent_node_name: None,
+                container_transform: identity,
+                placements: vec![placement(), placement()],
+                lights: Vec::new(),
+                room_volumes: Vec::new(),
+                audio: Default::default(),
+                palette: None,
+                proximity_sensors: Vec::new(),
+                inventory_containers: Vec::new(),
+                entities: Vec::new(),
+                lifts: Vec::new(),
+            });
+            let opts = ExportOptions {
+                kind: crate::ExportKind::Decomposed,
+                texture_container: TextureContainer::Dds,
+                texture_mip: 0,
+                lod_level: 0,
+                material_mode,
+                ..Default::default()
+            };
+            BUNDLED_TEXTURE_LOADS.set(0);
+            let children = extract_animated_interior_children(&db, &fixture.p4k, &mut interiors, &opts);
+            assert!(interiors.containers[0].placements.is_empty(), "both placements became children");
+            (children, BUNDLED_TEXTURE_LOADS.get())
+        };
+        for mode in [MaterialMode::Textures, MaterialMode::All, MaterialMode::Colors] {
+            let (children, loads) = load(mode);
+            assert_eq!(children.len(), 2);
+            assert!(children.iter().all(|c| c.textures.is_none() && c.materials.is_some()), "{mode:?}");
+            assert_eq!(loads, 0, "{mode:?}");
+        }
+    });
+}
