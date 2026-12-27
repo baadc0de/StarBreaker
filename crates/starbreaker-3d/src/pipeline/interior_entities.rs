@@ -215,13 +215,8 @@ pub(crate) fn manual_entries(entries: &[InlineLoadoutEntry]) -> Vec<ManualLoadou
 /// when the `.soc` instance authors no `RenderProxy@Palette`.
 pub(crate) fn class_tint_palette_path(db: &Database, mesh: &InteriorMesh) -> Option<String> {
     let record = class_record(db, mesh)?;
-    let compiled = db
-        .compile_path::<Value>(
-            record.struct_id(),
-            "Components[SGeometryResourceParams].Geometry.Geometry.Palette",
-        )
-        .ok()?;
-    let palette_ref = db.query_single::<Value>(&compiled, record).ok().flatten()?;
+    let (palette_ref, _) = super::palette::entity_palette_ref(db, record);
+    let palette_ref = palette_ref?;
     tint_palette_ref_path(&palette_ref, |guid| {
         db.record_by_id(guid).map(|tree| db.resolve_string2(tree.name_offset).to_string())
     })
@@ -229,7 +224,7 @@ pub(crate) fn class_tint_palette_path(db: &Database, mesh: &InteriorMesh) -> Opt
 
 /// Write a `TintPaletteRef` value as `<record>[|<ChildPath>][<PST>]`;
 /// `record_name` names the `RootRecord`. `None` when the ref has no root.
-fn tint_palette_ref_path(palette_ref: &Value, record_name: impl Fn(&CigGuid) -> Option<String>) -> Option<String> {
+pub(crate) fn tint_palette_ref_path(palette_ref: &Value, record_name: impl Fn(&CigGuid) -> Option<String>) -> Option<String> {
     fn field<'a>(value: &Value<'a>, key: &str) -> Option<Value<'a>> {
         match value {
             Value::Object { fields, .. } => fields.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone()),

@@ -109,7 +109,8 @@ impl<'a> EntityIndex<'a> {
             .map(|&i| &self.db.records()[i])
     }
 
-    /// Query geometry and material paths, caching the compiled paths per struct_index.
+    /// Query the geometry node's paths, caching the compiled paths per struct_index.
+    /// Use [`Self::query_export_geometry_paths`] when the effective material is needed.
     pub fn query_geometry_paths(&self, record: &Record) -> (Option<String>, Option<String>) {
         let si = record.struct_index;
         let sid = StructId(si);
@@ -150,6 +151,12 @@ impl<'a> EntityIndex<'a> {
             None => (None, None),
         };
         (geom, mtl)
+    }
+
+    /// Query the geometry and its effective export material.
+    pub fn query_export_geometry_paths(&self, record: &Record) -> (Option<String>, Option<String>) {
+        let (geometry, material) = self.query_geometry_paths(record);
+        (geometry, crate::material_variants::entity_material(self.db, record).or(material))
     }
 
     /// Query SubGeometry variants from an entity's SGeometryResourceParams.
@@ -707,7 +714,7 @@ pub fn select_port_sub_geometry<'a>(
 
 /// A record's default `SGeometryResourceParams` geometry and material paths
 /// (empty paths as `None`); the uncached counterpart of
-/// [`EntityIndex::query_geometry_paths`].
+/// [`EntityIndex::query_export_geometry_paths`].
 pub fn record_geometry_paths(db: &Database, record: &Record) -> (Option<String>, Option<String>) {
     let query = |path: &str| {
         db.compile_path::<String>(record.struct_id(), path)
@@ -717,7 +724,8 @@ pub fn record_geometry_paths(db: &Database, record: &Record) -> (Option<String>,
     };
     (
         query("Components[SGeometryResourceParams].Geometry.Geometry.Geometry.path"),
-        query("Components[SGeometryResourceParams].Geometry.Geometry.Material.path"),
+        crate::material_variants::entity_material(db, record)
+            .or_else(|| query("Components[SGeometryResourceParams].Geometry.Geometry.Material.path")),
     )
 }
 
@@ -734,7 +742,7 @@ pub fn resolve_loadout(db: &Database, record: &Record) -> LoadoutTree {
 pub fn resolve_loadout_indexed(idx: &EntityIndex, record: &Record) -> LoadoutTree {
     let db = idx.db;
     let entity_name = db.resolve_string2(record.name_offset).to_string();
-    let (geometry_path, material_path) = idx.query_geometry_paths(record);
+    let (geometry_path, material_path) = idx.query_export_geometry_paths(record);
 
     // Query the full loadout component once — the Value includes nested loadout
     // entries, so we walk the Value tree instead of making recursive queries.
@@ -880,7 +888,7 @@ fn manual_loadout_nodes(
                 (children, xml_path)
             }
         };
-        let (geometry_path, material_path) = idx.query_geometry_paths(record);
+        let (geometry_path, material_path) = idx.query_export_geometry_paths(record);
         let full_name = idx.db.resolve_string2(record.name_offset);
         nodes.push(LoadoutNode {
             record: *record,
@@ -933,6 +941,13 @@ fn extract_material_from_value(entity_val: &Value) -> Option<String> {
         if let Value::Object { type_name, .. } = comp
             && *type_name == "SGeometryResourceParams"
         {
+            if let Some(path) = get_object_field(comp, "Material")
+                .and_then(|node| get_object_field(node, "Material"))
+                .and_then(|material| get_string_field(material, "path"))
+                .filter(|path| !path.is_empty())
+            {
+                return Some(path.to_owned());
+            }
             let geom = get_object_field(comp, "Geometry")?;
             let geom2 = get_object_field(geom, "Geometry")?;
             let mat = get_object_field(geom2, "Material")?;
@@ -977,6 +992,21 @@ mod tests {
             type_name,
             fields,
             record_id: None,
+        }
+    }
+
+    #[test]
+    fn referenced_loadout_material_prefers_the_material_node() {
+        for (node, expected) in [("override.mtl", "override.mtl"), ("", "geometry.mtl")] {
+            let material = |path| object("GlobalResourceMaterial", vec![("path", string(path))]);
+            let component = object("SGeometryResourceParams", vec![
+                ("Material", object("SMaterialNodeParams", vec![("Material", material(node))])),
+                ("Geometry", object("SGeometryNodeParams", vec![
+                    ("Geometry", object("SGeometryDataParams", vec![("Material", material("geometry.mtl"))])),
+                ])),
+            ]);
+            let entity = object("EntityClassDefinition", vec![("Components", Value::Array(vec![component]))]);
+            assert_eq!(extract_material_from_value(&entity).as_deref(), Some(expected));
         }
     }
 
@@ -1340,7 +1370,7 @@ fn collect_entries_recursive(
                 let mut defaults = Vec::new();
                 let class_xml = class_default_loadout(idx, child_record, &mut defaults, depth + 1);
                 let loadout_xml_path = merge_class_default(&mut grandchildren, nested, defaults, class_xml);
-                let (child_geom, child_mtl) = idx.query_geometry_paths(child_record);
+                let (child_geom, child_mtl) = idx.query_export_geometry_paths(child_record);
                 let has_geom = child_geom.is_some();
                 log::debug!(
                     "{indent}loadout: {port_name} -> {class_name} ({})",
@@ -1417,18 +1447,12 @@ fn collect_entries_recursive(
             // Use record_id record first, then try name lookup as fallback
             let record = record_from_id.or_else(|| idx.find_record(&ref_name));
 
-            // If geometry or material wasn't in the Value (truncated by depth
-            // limit), try a targeted record query via EntityIndex.
-            if ref_geom.is_none() || ref_mtl.is_none() {
-                if let Some(rec) = record {
-                    let (g, m) = idx.query_geometry_paths(rec);
-                    if ref_geom.is_none() {
-                        ref_geom = g;
-                    }
-                    if ref_mtl.is_none() {
-                        ref_mtl = m;
-                    }
-                }
+            // The inline value can omit the Material node even when it
+            // contains the geometry's material. Prefer the record's resolved look.
+            if let Some(rec) = record {
+                let (geometry, material) = idx.query_export_geometry_paths(rec);
+                ref_geom = ref_geom.or(geometry);
+                ref_mtl = material.or(ref_mtl);
             }
 
             let has_geom = ref_geom.is_some();
@@ -1490,7 +1514,7 @@ fn collect_entries_recursive(
             if let Some(ref_record) = idx.db.record_by_id(&guid) {
                 let ref_name = idx.db.resolve_string2(ref_record.name_offset);
                 let short_name = ref_name.rsplit('.').next().unwrap_or(ref_name).to_string();
-                let (ref_geom, ref_mtl) = idx.query_geometry_paths(ref_record);
+                let (ref_geom, ref_mtl) = idx.query_export_geometry_paths(ref_record);
 
                 // Also resolve the referenced entity's OWN loadout for nested children.
                 // Each child entity's loadout is small, so this Value query is cheap.

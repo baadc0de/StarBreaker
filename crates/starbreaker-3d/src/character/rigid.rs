@@ -24,6 +24,7 @@
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use starbreaker_datacore::Database;
+use starbreaker_datacore::loadout::SubGeometryVariant;
 use starbreaker_datacore::query::value::Value;
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
@@ -142,9 +143,7 @@ pub fn helpers(p4k: &MappedP4k, geometry: &str) -> Result<Vec<(String, Mat4)>, C
 /// with exactly the gender, else its root geometry. `None` when it has none.
 pub fn rigid_geometry(db: &Database, record: &Record, gender: &str) -> Option<String> {
     let variants = starbreaker_datacore::loadout::sub_geometry_variants(db, record);
-    variants
-        .iter()
-        .find(|v| v.tag.eq_ignore_ascii_case(gender) && !v.geometry_path.is_empty())
+    rigid_variant(&variants, gender)
         .map(|v| v.geometry_path.clone())
         .or_else(|| {
             let path = db
@@ -152,6 +151,10 @@ pub fn rigid_geometry(db: &Database, record: &Record, gender: &str) -> Option<St
                 .ok()?;
             db.query::<Value>(&path, record).ok()?.iter().find_map(text)
         })
+}
+
+pub(super) fn rigid_variant<'v>(variants: &'v [SubGeometryVariant], gender: &str) -> Option<&'v SubGeometryVariant> {
+    variants.iter().find(|variant| variant.tag.eq_ignore_ascii_case(gender) && !variant.geometry_path.is_empty())
 }
 
 const BONE_ATTACHMENT: &str = "SItemPortDefAttachmentImplementationBone";

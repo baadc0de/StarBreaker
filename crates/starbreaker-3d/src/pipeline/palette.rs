@@ -692,11 +692,30 @@ pub(crate) fn query_geometry_variant_palette(
     })
 }
 
+/// The effective entity palette reference and whether the Material node owns
+/// the look. An override material without a palette clears the geometry's tint.
+pub(crate) fn entity_palette_ref<'a>(db: &'a Database<'_>, record: &Record) -> (Option<Value<'a>>, bool) {
+    let query = |path| db.compile_path::<Value>(record.struct_id(), path).ok()
+        .and_then(|compiled| db.query_single::<Value>(&compiled, record).ok().flatten());
+    let node = query("Components[SGeometryResourceParams].Material.Palette");
+    let node_has_palette = node.as_ref().and_then(|p| get_value_field(p, "RootRecord"))
+        .is_some_and(|root| !matches!(root, Value::Null));
+    if node_has_palette || starbreaker_datacore::material_variants::entity_material(db, record).is_some() {
+        return (node, true);
+    }
+    (query("Components[SGeometryResourceParams].Geometry.Geometry.Palette"), false)
+}
+
 /// Strategy:
 /// 1. The entity's `TintPaletteRef` (`tint_palette_from_ref`: RootRecord tree,
 ///    ChildPath node, SwizzleOverride), when RootRecord is populated.
 /// 2. Fallback: search for a TintPaletteTree record matching the entity name.
 pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::TintPalette> {
+    query_tint_palette_for_geometry(db, record, "")
+}
+
+/// A Material override owns the tint, otherwise the chosen geometry supplies it.
+pub(crate) fn query_tint_palette_for_geometry(db: &Database, record: &Record, geometry_tag: &str) -> Option<mtl::TintPalette> {
     let entity_name = db.resolve_string2(record.name_offset);
     let short_name = entity_name
         .rsplit('.')
@@ -704,13 +723,17 @@ pub(crate) fn query_tint_palette(db: &Database, record: &Record) -> Option<mtl::
         .unwrap_or(entity_name)
         .to_lowercase();
 
-    // Strategy 1: the entity's own `TintPaletteRef`
-    // (Components[SGeometryResourceParams].Geometry.Geometry.Palette), with its
-    // ChildPath and SwizzleOverride applied.
-    let palette_ref = db
-        .compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams].Geometry.Geometry.Palette")
-        .ok()
-        .and_then(|compiled| db.query_single::<Value>(&compiled, record).ok().flatten());
+    let (palette_ref, material_node) = entity_palette_ref(db, record);
+    if material_node {
+        let palette_ref = palette_ref?;
+        let name = super::interior_entities::tint_palette_ref_path(&palette_ref, |guid| {
+            db.record_by_id(guid).map(|r| db.resolve_string2(r.name_offset).to_owned())
+        });
+        return tint_palette_from_ref(&palette_ref, name.or(Some(short_name)));
+    }
+    if !geometry_tag.is_empty() {
+        return query_geometry_variant_palette(db, record, geometry_tag);
+    }
     if let Some(palette) = palette_ref.and_then(|r| tint_palette_from_ref(&r, Some(short_name.clone()))) {
         return Some(palette);
     }

@@ -11,6 +11,7 @@
 //! - [`item_tags`]: an item record's `AttachDef.Tags`.
 //! - [`MaterialNode`] / [`material_node`]: the material tree and its
 //!   depth-first, first-match resolution against a tag context.
+//! - [`entity_material`]: the entity material override without a tag context.
 
 use crate::database::Database;
 use crate::query::value::Value;
@@ -97,11 +98,19 @@ pub fn item_tags(db: &Database, record: &Record) -> String {
 
 /// `Components[SGeometryResourceParams].Material` of an item record.
 pub fn material_node(db: &Database, record: &Record) -> Option<MaterialNode> {
-    component(db, record, "Components[SGeometryResourceParams]")
+    let path = db.compile_path::<Value>(record.struct_id(), "Components[SGeometryResourceParams].Material").ok()?;
+    db.query_no_references(&path, record).ok()?
         .iter()
-        .filter_map(|c| field(c, "Material"))
+        .filter(|value| matches!(value, Value::Object { .. }))
         .map(parse_node)
         .next()
+}
+
+/// The material named by the component's Material node, without following
+/// palette references or materializing the component.
+pub fn entity_material(db: &Database, record: &Record) -> Option<String> {
+    let path = db.compile_path::<String>(record.struct_id(), "Components[SGeometryResourceParams].Material.Material.path").ok()?;
+    db.query_single::<String>(&path, record).ok().flatten().filter(|p| !p.is_empty())
 }
 
 #[cfg(test)]

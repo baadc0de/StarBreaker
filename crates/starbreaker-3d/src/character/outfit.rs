@@ -314,7 +314,7 @@ impl Outfit {
                     &r.garment.material,
                     opts,
                 );
-                let (mesh, materials, textures, nmc, palette, geometry_path, material_path, bones, skeleton_source_path) =
+                let (mesh, materials, textures, nmc, _, geometry_path, material_path, bones, skeleton_source_path) =
                     match loaded {
                         Ok(l) => l,
                         Err(e) => {
@@ -322,6 +322,8 @@ impl Outfit {
                             return Vec::new();
                         }
                     };
+                let palette = db.record_by_id(&r.garment.record)
+                    .and_then(|record| crate::pipeline::palette::query_tint_palette_for_geometry(db, record, &r.garment.geometry_tag));
                 let (offset_position, offset_rotation) = offset_parts(r.item_root);
                 let object = rigid_object(&r.garment);
                 let item = crate::types::EntityPayload {

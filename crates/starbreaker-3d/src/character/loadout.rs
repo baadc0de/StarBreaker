@@ -75,13 +75,11 @@ pub struct Garment {
     pub port_path: Vec<String>,
     /// `AttachDef.Type` (`Char_Armor_Arms`); empty when the item has none.
     pub item_type: String,
-    /// `.skin` path of the gender's sub-geometry.
+    /// Path of the selected geometry.
     pub geometry: String,
     /// `.mtl` path.
     pub material: String,
-    /// The `Tags` of the worn sub-geometry node (its palette is the piece's
-    /// tint, `pipeline::palette::query_geometry_variant_palette`); empty for
-    /// a rigid item.
+    /// The `Tags` of the worn sub-geometry node, or empty for root geometry.
     pub geometry_tag: String,
     pub clothing: Clothing,
 }
@@ -90,8 +88,8 @@ pub struct Garment {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Garments {
     pub garments: Vec<Garment>,
-    /// Rigid items: `geometry` is the item's own (any type), `material`
-    /// empty (the geometry's own), `clothing` as for a garment.
+    /// Rigid items use their selected geometry and the component Material
+    /// override, with the selected geometry's material as fallback.
     pub rigid: Vec<Garment>,
     /// Every port a worn item hides (`HiddenParts`); an item on a hidden
     /// port hides none.
@@ -138,8 +136,13 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
                 eprintln!("loadout item {}: no {gender} .skin, skipped", entry.item);
                 continue;
             }
-            None => match super::rigid::rigid_geometry(db, record, gender) {
-                Some(g) => (g, String::new(), String::new(), true),
+            None => match rigid_look(
+                &starbreaker_datacore::loadout::sub_geometry_variants(db, record),
+                gender,
+                material_node(db, record).and_then(|node| node.resolve(&context).map(str::to_owned)),
+                || starbreaker_datacore::loadout::record_geometry_paths(db, record),
+            ) {
+                Some((geometry, material, tag)) => (geometry, material, tag, true),
                 None => {
                     eprintln!("loadout item {}: no geometry, skipped", entry.item);
                     continue;
@@ -178,6 +181,23 @@ pub fn resolve_garments(db: &Database, entries: &[LoadoutEntry], gender: &str, r
         .partition(|(_, _, rigid)| *rigid);
     let take = |v: Vec<(&Vec<String>, Garment, bool)>| v.into_iter().map(|(_, g, _)| g).collect();
     Garments { garments: take(garments), rigid: take(rigid), hidden_ports }
+}
+
+fn rigid_look(
+    variants: &[SubGeometryVariant],
+    gender: &str,
+    material: Option<String>,
+    root: impl FnOnce() -> (Option<String>, Option<String>),
+) -> Option<(String, String, String)> {
+    if let Some(variant) = super::rigid::rigid_variant(variants, gender) {
+        return Some((
+            variant.geometry_path.clone(),
+            material.unwrap_or_else(|| variant.material_path.clone()),
+            variant.tag.clone(),
+        ));
+    }
+    let (root_geometry, root_material) = root();
+    Some((root_geometry?, material.or(root_material).unwrap_or_default(), String::new()))
 }
 
 /// The item's `AttachDef.Type`, or empty.
@@ -272,5 +292,20 @@ mod tests {
         assert!(pick_worn_variant(&[v("front left", "a.cga")], "Male").is_none());
         assert!(pick_worn_variant(&[v("male", "m_prop.cgf")], "Male").is_none(), "a gender node without a .skin");
         assert!(pick_worn_variant(&[], "Male").is_none());
+    }
+
+    #[test]
+    fn a_rigid_items_material_falls_back_to_the_selected_geometry() {
+        let variant = SubGeometryVariant { material_path: "variant.mtl".into(), ..v("female", "variant.cga") };
+        let root = || (Some("root.cga".into()), Some("root.mtl".into()));
+        let variants = [variant];
+        for (gender, material, expected) in [
+            ("Female", None, ("variant.cga", "variant.mtl", "female")),
+            ("Female", Some("override.mtl"), ("variant.cga", "override.mtl", "female")),
+            ("Male", None, ("root.cga", "root.mtl", "")),
+        ] {
+            let (geometry, material, tag) = rigid_look(&variants, gender, material.map(str::to_owned), root).unwrap();
+            assert_eq!((geometry.as_str(), material.as_str(), tag.as_str()), expected);
+        }
     }
 }
