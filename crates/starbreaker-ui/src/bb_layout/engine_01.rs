@@ -1167,9 +1167,10 @@ fn layout_flex_children(
                 Rect { x: container.x + cross_offset, y: cursor, w: cross_size, h: main_size }
             };
             cursor += main_size + item_spacing;
+            // The main axis has its bounds already; the cross axis and the scale have not.
             layout_node_with_rect(
                 flex_children[i].id,
-                child_rect,
+                flex_item_rect(scene, flex_children[i].id, child_rect, container, csx, csy),
                 scene,
                 csx,
                 csy,

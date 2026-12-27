@@ -136,6 +136,41 @@ fn a_growing_flex_item_respects_its_maximum() {
     assert!((rect_of(&scene, &result, "grow").h - 35.0).abs() < 0.5, "{:?}", rect_of(&scene, &result, "grow"));
 }
 
+/// Items that all grow keep their bounds across the flow (an icon with a maximum
+/// height in a full-height row), a styled maximum along it, and their scale.
+#[test]
+fn growing_flex_items_keep_cross_bounds_styled_bounds_and_scale() {
+    let mut scene = canvas("useRaw", serde_json::json!([
+        {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "name": "root",
+         "sizing": size((1.0, "Percent"), (1.0, "Percent"), serde_json::json!({})),
+         "layoutPolicy": {"_Type_": "BuildingBlocks_FlexContainer", "direction": "Row", "wrap": "NoWrap",
+            "axisJustification": "Start", "crossAxisJustification": "Stretch", "itemAlignment": "Stretch", "columnSpacing": 0, "rowSpacing": 0}},
+        {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_DisplayWidget", "name": "low", "parent": "_PointsTo_:ptr:1",
+         "layoutPolicyItem": {"growProportion": 1.0, "shrinkProportion": 1.0},
+         "sizing": size((1.0, "Percent"), (1.0, "Percent"), serde_json::json!({
+            "maxHeight": {"_Type_": "BuildingBlocks_FixedOrRelativeValue", "value": 35.0, "behavior": "Fixed"},
+            "enableMaxHeight": true}))},
+        {"_Pointer_": "ptr:3", "_Type_": "BuildingBlocks_DisplayWidget", "name": "styled", "parent": "_PointsTo_:ptr:1",
+         "layoutPolicyItem": {"growProportion": 1.0, "shrinkProportion": 1.0},
+         "sizing": size((1.0, "Percent"), (1.0, "Percent"), serde_json::json!({}))},
+        {"_Pointer_": "ptr:4", "_Type_": "BuildingBlocks_DisplayWidget", "name": "half", "parent": "_PointsTo_:ptr:1",
+         "layoutPolicyItem": {"growProportion": 1.0, "shrinkProportion": 1.0},
+         "scale": {"_Type_": "Vec3", "x": 0.5, "y": 0.5, "z": 1.0},
+         "sizing": size((1.0, "Percent"), (1.0, "Percent"), serde_json::json!({}))}
+    ]));
+    let styled = scene.nodes.values_mut().find(|n| n.name == "styled").expect("node");
+    let raw = styled.raw.as_object_mut().expect("object");
+    raw.insert("MaxSizeX".into(), serde_json::json!(40.0));
+    raw.insert("EnableMaxWidth".into(), serde_json::json!(true));
+    let result = layout(&scene, 1920, 1080);
+    let near = |a: f32, b: f32| (a - b).abs() < 0.5;
+    let (low, styled, half) =
+        (rect_of(&scene, &result, "low"), rect_of(&scene, &result, "styled"), rect_of(&scene, &result, "half"));
+    assert!(near(low.w, 640.0) && near(low.h, 35.0), "{low:?}");
+    assert!(near(styled.w, 40.0) && near(styled.h, 1080.0), "{styled:?}");
+    assert!(near(half.w, 320.0) && near(half.h, 540.0), "{half:?}");
+}
+
 /// A styled bound behaviour (`MaxWidthBehavior` Percent, `sk_strm_buttonsecondarystyles`)
 /// makes the styled value a fraction of the parent.
 #[test]

@@ -43,6 +43,7 @@ pub(crate) fn alpha_config(material: &SubMaterial) -> Value {
         "two_sided": material.authored_two_sided(),
         "alpha_test": material.alpha_test,
         "opacity": material.opacity,
+        "pass_opacity": crate::shader_graph::pass_opacity::pass_opacity(material),
     })
 }
 
@@ -220,18 +221,20 @@ mod tests {
             ));
             assert_eq!(
                 alpha_config(&m),
-                json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625})
+                json!({"two_sided":true, "alpha_test":0.125, "opacity":0.625, "pass_opacity":0.625})
             );
         }
         let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0" Opacity="1"/>"#);
         assert!(m.is_double_sided()); // Existing glTF policy is deliberately separate.
         assert_eq!(
             alpha_config(&m),
-            json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0})
+            json!({"two_sided":false, "alpha_test":0.0, "opacity":1.0, "pass_opacity":1.0})
         );
-        // No `Opacity`: the engine's value is 0 (WOR-2125).
-        let m = material(r#"<Material Shader="MeshDecal" MtlFlags="0"/>"#);
-        assert_eq!(alpha_config(&m)["opacity"], json!(0.0));
+        // No `Opacity`: the engine's value is 0 (WOR-2125). It hides what is blended with it, not a G-buffer surface.
+        for (shader, pass) in [("MeshDecal", 1.0), ("DisplayScreen", 1.0), ("HardSurface", 1.0), ("Illum", 0.0)] {
+            let config = alpha_config(&material(&format!(r#"<Material Shader="{shader}" MtlFlags="0"/>"#)));
+            assert_eq!((&config["opacity"], &config["pass_opacity"]), (&json!(0.0), &json!(pass)), "{shader}");
+        }
     }
     #[test]
     fn signed_material_flags_preserve_the_authored_bits() {

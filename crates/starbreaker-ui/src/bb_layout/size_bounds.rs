@@ -13,7 +13,7 @@ use crate::bb_scene::BbNode;
 
 /// One bound of one axis: the authored `{value, behavior}` and `enable*` flag, each
 /// overridden by its style field when a style set it.
-fn bound(node: &BbNode, is_width: bool, is_max: bool, primary_dim: f32, canvas_scale: f32) -> Option<f32> {
+pub(crate) fn bound(node: &BbNode, is_width: bool, is_max: bool, primary_dim: f32, canvas_scale: f32) -> Option<f32> {
     let (authored_key, enable_key, styled_value_key, styled_enable_key, styled_behavior_key) = match (is_width, is_max) {
         (true, false) => ("minWidth", "enableMinWidth", "MinSizeX", "EnableMinWidth", "MinWidthBehavior"),
         (true, true) => ("maxWidth", "enableMaxWidth", "MaxSizeX", "EnableMaxWidth", "MaxWidthBehavior"),
@@ -45,15 +45,15 @@ fn bound(node: &BbNode, is_width: bool, is_max: bool, primary_dim: f32, canvas_s
     Some(if behavior.eq_ignore_ascii_case("Percent") { primary_dim * value } else { value * canvas_scale })
 }
 
-/// Clamp a resolved extent to the node's enabled bounds on that axis (the maximum
-/// first, then the minimum, so a minimum above the maximum wins).
+/// Clamp a resolved extent to the node's enabled bounds on that axis (the minimum
+/// first, then the maximum, so a maximum below the minimum wins: `flex_lines`).
 pub(crate) fn clamp_to_size_bounds(node: &BbNode, extent: f32, primary_dim: f32, canvas_scale: f32, is_width: bool) -> f32 {
     let mut extent = extent;
-    if let Some(max) = bound(node, is_width, true, primary_dim, canvas_scale) {
-        extent = extent.min(max);
-    }
     if let Some(min) = bound(node, is_width, false, primary_dim, canvas_scale) {
         extent = extent.max(min);
+    }
+    if let Some(max) = bound(node, is_width, true, primary_dim, canvas_scale) {
+        extent = extent.min(max);
     }
     extent
 }

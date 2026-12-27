@@ -1,5 +1,5 @@
 //! Flex line maths shared by the BuildingBlocks flex paths (WOR-2029):
-//! `main_limits` reads an item's authored `minWidth`/`maxWidth` (or height)
+//! `main_limits` reads an item's `minWidth`/`maxWidth` (or height)
 //! pair, `grow_lines` breaks GROW items into wrapped lines and shares each
 //! line's main-axis space by `growProportion`, and `line_cross_slots` places
 //! wrapped lines on the cross axis (`crossAxisJustification`, where `Stretch`
@@ -12,7 +12,7 @@
 //! BuildingBlocks differs from CSS in one checked point (WOR-2217, against the
 //! fleet capture): when `min > max`, the MAX wins (CSS lets min win).
 
-use crate::bb_scene::{parse_bb_value, BbNode, BbValue};
+use crate::bb_scene::BbNode;
 
 /// One grow item: its grow proportion and its resolved main-axis limits.
 #[derive(Debug, Clone, Copy)]
@@ -30,28 +30,11 @@ impl GrowItem {
     }
 }
 
-/// The authored main-axis `(min, max)` of `node`, resolved against the
-/// container's main size. A limit counts only when its `enableMin*`/`enableMax*`
-/// flag is set. `Fixed` scales by `scale`; `Percent` is a fraction of
-/// `container_main`.
+/// The main-axis `(min, max)` of `node` (`size_bounds::bound`: authored, or styled
+/// where a style overrides it), resolved against the container's main size.
 pub(crate) fn main_limits(node: &BbNode, is_row: bool, container_main: f32, scale: f32) -> (Option<f32>, Option<f32>) {
-    let Some(sizing) = node.raw.get("sizing") else { return (None, None) };
-    let axis = if is_row { "Width" } else { "Height" };
-    let limit = |kind: &str| -> Option<f32> {
-        let enabled = sizing.get(format!("enable{kind}{axis}")).and_then(|v| v.as_bool()).unwrap_or(false);
-        if !enabled {
-            return None;
-        }
-        let key = format!("{}{axis}", kind.to_ascii_lowercase());
-        match parse_bb_value(sizing.get(key.as_str())) {
-            BbValue::Fixed(v) => Some(v * scale),
-            BbValue::Percent(p) => Some(p * container_main),
-            // No other behaviour is authored on a min/max limit in the records
-            // read so far; ignore it rather than guess a meaning.
-            BbValue::Other { .. } => None,
-        }
-    };
-    (limit("Min"), limit("Max"))
+    let limit = |is_max| super::size_bounds::bound(node, is_row, is_max, container_main, scale);
+    (limit(false), limit(true))
 }
 
 /// Break grow items into lines and size each item on its line.

@@ -2902,6 +2902,7 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
             let mut json = placement_identity_json(&placement.identity);
             json.extend(
                 [
+                    ("brush_key", serde_json::json!(placement.identity.brush_key)),
                     ("cgf_path", serde_json::json!(placement.cgf_path)),
                     ("material_path", serde_json::json!(placement.material_path)),
                     ("mesh_asset", serde_json::json!(placement.mesh_asset)),
@@ -9195,6 +9196,7 @@ mod tests {
                     entity_id: Some("door-id".into()),
                     entity_class_guid: Some("1234".into()),
                     links: vec!["target-id".into()],
+                    brush_key: Some("synthetic.soc#3".into()),
                     ..Default::default()
                 },
                 ui_bindings: Vec::new(),
@@ -9257,6 +9259,7 @@ mod tests {
             value["children"][0]["mesh_asset"],
             serde_json::json!("Data/Objects/Ships/Test/child.glb")
         );
+        assert_eq!(value["interiors"][0]["placements"][0]["brush_key"], serde_json::json!("synthetic.soc#3"));
         assert_eq!(
             value["children"][0]["parent_node_name"],
             serde_json::json!("hardpoint_weapon_left")

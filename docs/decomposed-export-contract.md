@@ -1868,6 +1868,10 @@ Every submaterial also carries `alpha_config`:
   graph binding tables use the same value. Whether it hides or blends depends
   on the shader's pass (WOR-2125). Raw attribute presence remains available in
   `authored_attributes`.
+- `pass_opacity`: the opacity that the material's pass blends with. It is
+  `opacity` where the pass blends by it, else 1: a `DisplayScreen`,
+  `HardSurface` or `MeshDecal` with no `Opacity` draws in the G-buffer and is
+  1, an `Illum` with none draws in its transparent pass and is 0 (hidden).
 
 Forward emissive cards need soft coverage: reconstruct them as additive or
 translucent unlit surfaces, without imposing a host's default mask threshold.
