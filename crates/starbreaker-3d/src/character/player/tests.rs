@@ -222,6 +222,31 @@ fn chrparams_includes_preserve_authored_shared_source_roots() {
     );
 }
 
+/// A rule with a wildcard finds the databases in its folders, as before, and those directly in its own folder; the
+/// latter come after all others, so a clip name that is in both keeps its database.
+#[test]
+fn a_tracks_database_rule_also_finds_the_databases_directly_in_its_folder() {
+    let rules = ["data/body/*/*.dba".to_owned(), "data/shared/listed.dba".to_owned()];
+    let order = |paths: &[&str]| {
+        let found: std::collections::BTreeSet<_> =
+            paths.iter().filter_map(|p| Some((sources::database(&rules, p)?, (*p).to_owned()))).collect();
+        found.into_iter().map(|(_, path)| path).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        order(&[
+            "data/body/alone.dba",
+            "data/body/walk/walk.dba",
+            "data/body/carry/deep/carry.dba",
+            "data/shared/listed.dba",
+            "data/shared/unlisted.dba",
+            "data/body/clip.caf",
+            "data/body.dba",
+            "data/bodyguard/x.dba",
+        ]),
+        ["data/body/carry/deep/carry.dba", "data/body/walk/walk.dba", "data/shared/listed.dba", "data/body/alone.dba"]
+    );
+}
+
 #[test]
 fn wearer_identity_is_not_exported_again_as_loadout_clothing() {
     use super::super::loadout::LoadoutEntry;

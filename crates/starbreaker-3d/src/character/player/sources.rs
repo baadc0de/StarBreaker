@@ -25,28 +25,46 @@ fn norm(path: &str) -> String {
     if s.starts_with("data/") { s } else { format!("data/{s}") }
 }
 /// Archive paths a chrparams search reaches: loose clips keyed by alias (a `*`
-/// alias keys by file stem; the first matching rule wins) and the sorted
-/// `$TracksDatabase` DBAs. Matching follows the engine (`chrparams::wildcard_match`).
+/// alias keys by file stem; the first matching rule wins) and the
+/// `$TracksDatabase` DBAs, in the order of [`DatabaseRule`]. Matching follows the engine (`chrparams::wildcard_match`).
 pub(super) fn select<'n>(
     names: impl IntoIterator<Item = &'n str>,
     patterns: &[(String, String)],
     db_patterns: &[String],
 ) -> (BTreeMap<String, String>, Vec<String>) {
     let mut files = BTreeMap::new();
-    let mut dbas = Vec::new();
+    let mut dbas = BTreeSet::new();
     for name in names {
         let n = norm(name);
-        if db_patterns.iter().any(|p| wildcard_match(p, &n)) {
-            dbas.push(name.to_owned());
+        if let Some(rule) = database(db_patterns, &n) {
+            dbas.insert((rule, name.to_owned()));
         }
         if let Some((alias, _)) = patterns.iter().find(|(_, p)| wildcard_match(p, &n)) {
             let key = if alias.contains('*') { stem(&n) } else { alias.to_ascii_lowercase() };
             files.entry(key).or_insert_with(|| name.to_owned());
         }
     }
-    dbas.sort();
-    dbas.dedup();
-    (files, dbas)
+    (files, dbas.into_iter().map(|(_, path)| path).collect())
+}
+
+/// How a `$TracksDatabase` rule finds a database. The order is that of the databases: a clip name that several have is
+/// the first one's, so what only [`DatabaseRule::Folder`] finds never takes a clip from the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum DatabaseRule {
+    /// The rule names the database, or a folder of it for its `*`.
+    Path,
+    /// The database lies directly in the folder before the rule's `*`: `body/*/*.dba` finds `body/use.dba` too.
+    Folder,
+}
+pub(super) fn database(rules: &[String], path: &str) -> Option<DatabaseRule> {
+    let in_folder = |rule: &String| {
+        rule.split_once("/*/")
+            .and_then(|(folder, _)| path.strip_prefix(folder)?.strip_prefix('/'))
+            .is_some_and(|name| !name.contains('/'))
+    };
+    let mut found = rules.iter().filter(|rule| wildcard_match(rule, path)).peekable();
+    found.peek()?;
+    Some(if found.all(in_folder) { DatabaseRule::Folder } else { DatabaseRule::Path })
 }
 
 pub(super) struct Sources<'a> {
@@ -54,6 +72,7 @@ pub(super) struct Sources<'a> {
     pub files: BTreeMap<String, String>,
     /// The skeleton's own parameters.
     pub params: xml::Node,
+    /// The rig's databases; of a clip name that several have, the first one's counts.
     dbas: Vec<String>,
     index: BTreeMap<String, (String, u32)>,
     decoded: BTreeMap<String, (AnimationClip, u32)>,
@@ -127,12 +146,13 @@ impl<'a> Sources<'a> {
                 let bytes = read(self.p4k, &path)?;
                 for mut clip in parse_dba(&bytes).map_err(|e| error(format!("DBA {path}: {e}")))?.clips {
                     let k = stem(&clip.name);
-                    let flags = self
-                        .index
-                        .get(&k)
-                        .filter(|(p, _)| p == &path)
-                        .map(|(_, f)| *f)
-                        .ok_or_else(|| error(format!("DBA metadata missing {k}")))?;
+                    let (owner, flags) =
+                        self.index.get(&k).ok_or_else(|| error(format!("DBA metadata missing {k}")))?;
+                    // The clip of an earlier database counts.
+                    if owner != &path {
+                        continue;
+                    }
+                    let flags = *flags;
                     clip.name = k.clone();
                     self.decoded.entry(k).or_insert((clip, flags));
                 }
@@ -215,4 +235,37 @@ pub(super) fn search_rules(
         }
     }
     Ok((patterns, db_patterns))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Game data (skips without a Data.p4k), both bodies: the databases directly in the body's folder add clips (sitting
+    /// and lying down among them) and take none: every name that the rules' own paths find stays with its database.
+    #[test]
+    fn a_bodys_own_databases_add_clips_and_take_none() {
+        let Some(p4k) = crate::test_p4k::p4k() else { return };
+        for skeleton in [
+            "Objects/Characters/Human/male_v7/export/bhm_skeleton_v7.chr",
+            "Objects/Characters/Human/female_v2/export/bhf_skeleton_v2.chr",
+        ] {
+            let mut sources = Sources::new(p4k, skeleton).unwrap();
+            sources.index().unwrap();
+            let mut load = |path: &str| xml::parse(&read(p4k, path)?);
+            let (_, rules) = search_rules(&sources.params, &mut load, &mut BTreeSet::new()).unwrap();
+            let mut paths = Sources::new(p4k, skeleton).unwrap();
+            paths.dbas.retain(|path| database(&rules, &norm(path)) == Some(DatabaseRule::Path));
+            assert!(paths.dbas.len() < sources.dbas.len());
+            paths.index().unwrap();
+            assert!(paths.index.iter().all(|(name, found)| sources.index[name] == *found), "{skeleton}");
+
+            let own = |name: &str| norm(&sources.index[name].0).rsplit_once('/').unwrap().1.to_owned();
+            for name in ["use_sit050_ntrl_a_idle_01", "use_lie_00_ntrl_a_idle_01"] {
+                assert!(!paths.index.contains_key(name));
+                assert_eq!(own(name), "use.dba", "{skeleton} {name}");
+            }
+            assert!(sources.clip("use_sit050_ntrl_a_idle_01").is_ok_and(|(clip, _)| !clip.channels.is_empty()), "{skeleton}");
+        }
+    }
 }

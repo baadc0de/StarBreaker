@@ -553,7 +553,8 @@ Each `children[]` entry (`scene_instance_json`) carries:
   identity (`entity_id`, `entity_class_guid`, `links`, `entity_name` (the `.soc`
   name), `interaction_links`, `parent_attachment`, `door`, `ladder`,
   `interaction_points`, `item_port_links`, `sendable_interactions`,
-  `usable_interactions`, `loadout_owner_entity_id`, `item_port_name`), its
+  `usable_interactions`, `usable` (only when there is one),
+  `loadout_owner_entity_id`, `item_port_name`), its
   `transform` in the container, and `interior` (the `interiors` index its ids
   belong to). It has no geometry or UI keys: the child carries them (the child's
   own `door`, `item_port_links` and `ui_bindings` are the placement's). The
@@ -743,6 +744,9 @@ Placements also carry how the entity is operated
   (empty without a usable). A bed lists `Sit`, `LieDown`, `Sleep`, `SitUp`; the
   other interactions at its points (`Exit`, `SaveGameLogOut`) act on a use in
   progress, so a player standing at the bed is offered only these.
+- `usable` (cache format 56) — where the class's usable holds a player, and the
+  player's fragments there ([Usables](#usables)). The key is absent when there is
+  none.
 - `sendable_interactions[]` (cache format 39) — the class's
   `SEntityInteractableParams` shared interactions with `Sendable`, in authored
   order: `{name, linking_tag}` (`linking_tag`: the `LinkingTag`'s full tag name,
@@ -3893,7 +3897,11 @@ Consumers must not attempt to play missing layers.
 
 Source resolution follows recursive chrparams `$Include`, `#filepath` wildcard
 chains and every registered `$TracksDatabase`, without filtering DBA clip names
-by gender directory. This allows authored cross-rig source sharing. Inspection of
+by gender directory. A `$TracksDatabase` rule with a wildcard (`body/*/*.dba`)
+finds the databases that its path matches and, as the client does, those directly
+in the folder before the first `*` (`body/use.dba`). The latter come last: a clip
+name that is in several databases is the first one's, in path order.
+This allows authored cross-rig source sharing. Inspection of
 LIVE 4.10.2 female chrparams found no includes or male search roots; its registered
 female DBAs contain no male_v7 entries. The shared selection ADB references
 `pistol_alerted_stand_select_01_fp_add`, but only the male loose CAF exists and the
@@ -4116,6 +4124,7 @@ An interior placement whose entity class has `LadderComponentParams` can carry a
 mount, manually sampled climb and supported dismount fragments selected from the player's third-person
 Mannequin database. Action layers use the same animation, timing and procedural metadata as the seat
 records. Clients can request the referenced body clips using the separate player-clip archive.
+
 ### Preserved authored projectors (WOR-1064)
 
 Scene version 2 has an additive `interiors[].projectors[]` field. This is source
@@ -4206,3 +4215,44 @@ Geometry recovery and unrelated SOC chunks continue. Consumers must not
 interpret a refusal offset as a decoded projector or draw-order value.
 
 See `docs/retirement/projector-record-layout.md` for the scoped LIVE validation.
+
+### Usables
+
+A placement in an interior (placed there, attached by a loadout, or promoted to a child) carries `usable` when its
+entity class has `SActorUsableParams` with a slot that the player can use: a sofa, a bed, a chair at a desk. All of it
+follows from the class, except that `points` leaves out what the placement's own `interaction_points[]` lack. No class,
+archetype or interaction is treated by name.
+
+- `archetype` is the name of the `UsableArchetype` record (`Seat`, `Bed`). Absent when the class names none.
+- `slots[]` are the `alignmentSlots[]` that have a link (`linkMode` other than `NoLink`), are not closed to players
+  (`canPlayerUse` false) and have a use, in authored order.
+  - `helper` is the node of the class's geometry that is the place (`helperName`).
+  - `points` are the interaction points of the slot, as values of `interaction_points[].index`. They are where the
+    slot is chosen from; that a point offers the interaction of a use is not implied. A slot can have none.
+  - `fragment_tags` is the slot's own `fragmentTag`, split.
+  - `view_limits` holds `min_yaw`, `max_yaw`, `min_pitch` and `max_pitch` in degrees (`viewParams`). A limit that is not
+    authored is absent.
+  - `holster_weapon` is `enterParams.holsterWeapon`.
+  - `exit` is what ends a use (`exitParams`): `interaction` (`exitInteraction` by `Name`, absent when none), `on_input`
+    (`inputExit`) and `on_movement` (`exitOnMovement`).
+  - `uses[]` are the use channels that lead to the slot and that an interaction starts, in authored order; of several
+    channels of one interaction, the first. `interaction` is that interaction's `Name`. `stance` is the channel's, else
+    the use slot's, else the alignment slot's; `Unset` counts as none, and without any the key is absent.
+    `actions[]` are the player's fragments.
+
+An action has the shape of an entry of a seat's `user_fragments`, resolved from the same third-person database of the
+player's actor. `state` is `enter`, `idle` or `exit`. `query_frag_tags` are the tags it was asked with: the usable's, the
+channel archetype's, the use slot's, the slot's and the channel's own, then `targetstance_<stance>` and `enter`, or
+`exit`, or for the idle (fragment `usable_idle`) `idlePose_1`, the first of the poses. `query_tags` is always empty, so
+entries for an AI, and those of a scope such as the look layer, are not found; `look_layer` is always false.
+
+Several actions of one state are the options of one fragment, in the database's order: all entries with the file, the
+tags and the fragment tags of the entry that is found (a sofa has five ways to sit down). A client takes one of them.
+
+A use without an entry for the player to enter or to exit is left out (the C2's beds: `Sleep` and `SitUp`), then a slot
+without a use, then a usable without a slot. A use can lack an idle. Without an archive or a player record no placement
+has a `usable`, and that is no error.
+
+The clips are named as authored, and both bodies have clips of these names: a client requests them for its player's body
+with the separate player-clip archive, whose animation index has each clip's `root_motion`. How far from the place a clip
+begins differs between the bodies, so it is not written here.

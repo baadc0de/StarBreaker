@@ -16,7 +16,7 @@
 //!   A branched, cyclic or disconnected node graph is an error and that lift is
 //!   not exported.
 //! - [`resolve_container`]: both lists for one container, plus the door timing,
-//!   interaction points, item-port links and sendable interactions of its placements.
+//!   interaction points, item-port links, sendable interactions and usables of its placements.
 
 use std::collections::{HashMap, HashSet};
 
@@ -183,6 +183,8 @@ pub(crate) fn resolve_container(
             placement.identity.item_port_links = facts.item_port_links.clone();
             placement.identity.sendable_interactions = facts.sendable_interactions.clone();
             placement.identity.usable_interactions = facts.usable_interactions.clone();
+            placement.identity.usable =
+                facts.usable.clone().map(|usable| super::usables::at_points(usable, &placement.identity.interaction_points));
         }
     }
     // Ids some entity of the container links: a logic entity is listed when it links or is linked.
