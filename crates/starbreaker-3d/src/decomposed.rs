@@ -162,6 +162,7 @@ struct SceneInstanceRecord {
     parent_entity_name: Option<String>,
     /// Item-port names from the root entity to this item (`None` off-loadout).
     port_path: Option<Vec<String>>,
+    scope_context: Option<String>,
     source_transform_basis: Option<String>,
     local_transform_sc: Option<[[f32; 4]; 4]>,
     resolved_no_rotation: bool,
@@ -356,6 +357,7 @@ fn inventory_container_payload(
         detach_direction: [0.0; 3],
         port_flags: container.port_flags.clone(),
         port_path: container.port_path.clone(),
+        scope_context: None,
         ui_bindings: Vec::new(),
     }
 }
@@ -549,6 +551,7 @@ fn resolve_instance_transform(
             detach_direction: child.detach_direction,
             port_flags: child.port_flags.clone(),
             port_path: child.port_path.clone(),
+            scope_context: child.scope_context.clone(),
             ui_bindings: child.ui_bindings.clone(),
         },
         scene_nodes,
@@ -1640,6 +1643,7 @@ pub(crate) fn write_decomposed_export(
             parent_node_name: Some(child.parent_node_name.clone()),
             parent_entity_name: Some(child.parent_entity_name.clone()),
             port_path: child.port_path.clone(),
+            scope_context: child.scope_context.clone(),
             source_transform_basis: Some("gltf_y_up".to_string()),
             local_transform_sc: Some(resolved_transform.local_transform_sc),
             resolved_no_rotation: resolved_transform.resolved_no_rotation,
@@ -2199,6 +2203,8 @@ pub(crate) fn write_decomposed_export(
                 Some((item.entity_name.as_str(), crate::animation::AnimationControllerSource {
                     animation_database: dashboard["adb"].as_str()?.to_owned(),
                     animation_controller: dashboard["controller"].as_str()?.to_owned(),
+                    tags: dashboard["tags"].as_array().into_iter().flatten().filter_map(|tag| tag.as_str().map(str::to_owned)).collect(),
+                    ..Default::default()
                 }))
             }).collect();
         for original in &input.animation_sources {
@@ -2666,6 +2672,7 @@ fn scene_instance_fields_json(instance: &SceneInstanceRecord) -> serde_json::Val
         "parent_node_name": instance.parent_node_name,
         "parent_entity_name": instance.parent_entity_name,
         "port_path": instance.port_path,
+        "scope_context": instance.scope_context,
         "source_transform_basis": instance.source_transform_basis,
         "local_transform_sc": instance.local_transform_sc,
         "resolved_no_rotation": instance.resolved_no_rotation,
@@ -8243,6 +8250,7 @@ mod tests {
             parent_node_name: Some("hardpoint_weapon_left".into()),
             parent_entity_name: Some("root".into()),
             port_path: Some(vec!["hardpoint_weapon_left".into()]),
+            scope_context: None,
             source_transform_basis: Some("gltf_y_up".into()),
             local_transform_sc: Some(crate::socpak::build_container_transform(
                 [1.0, 2.0, 3.0],
@@ -8619,6 +8627,7 @@ mod tests {
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_path: None,
+            scope_context: None,
             ui_bindings: Vec::new(),
         };
         assert!(should_export_engine_glow_targets(&child));
@@ -8716,6 +8725,7 @@ mod tests {
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_path: Some(vec![port.into()]),
+            scope_context: None,
             ui_bindings: Vec::new(),
         }
     }
@@ -8929,6 +8939,7 @@ mod tests {
             detach_direction: [0.0; 3],
             port_flags: "Docking_Request_Accepting".to_string(),
             port_path: None,
+            scope_context: None,
             ui_bindings: Vec::new(),
         };
 

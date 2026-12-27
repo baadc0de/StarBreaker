@@ -467,12 +467,31 @@ pub fn query_animation_controller_source(
     let compiled = db
         .compile_path::<Value>(record.struct_id(), "Components[SAnimationControllerParams]")
         .ok()?;
-    let component = db.query_single::<Value>(&compiled, record).ok().flatten()?;
-    let animation_database = get_value_string(&component, "AnimationDatabase")?.to_string();
-    let animation_controller = get_value_string(&component, "AnimationController")?.to_string();
+    animation_controller_source(&db.query_single::<Value>(&compiled, record).ok().flatten()?)
+}
+
+/// The source that an entity's `SAnimationControllerParams` names.
+fn animation_controller_source(component: &Value) -> Option<crate::animation::AnimationControllerSource> {
+    let animation_database = get_value_string(component, "AnimationDatabase")?.to_string();
+    let animation_controller = get_value_string(component, "AnimationController")?.to_string();
+    let is_self = |context: &&Value| matches!(context, Value::Object { fields, .. }
+        if fields.iter().any(|(name, value)| *name == "type" && matches!(value, Value::Enum("Self"))));
+    let tags = get_value_array(component, "Tags").into_iter().flatten().filter_map(|tag| match tag {
+        Value::String(tag) if !tag.is_empty() => Some(tag.to_string()),
+        _ => None,
+    }).collect();
+    let own_contexts = get_value_array(component, "ScopeContexts").into_iter().flatten()
+        .filter(is_self)
+        .filter_map(|context| get_value_string(context, "scopeContext"))
+        .filter(|context| !context.is_empty())
+        .map(str::to_string)
+        .collect();
     Some(crate::animation::AnimationControllerSource {
         animation_database,
         animation_controller,
+        tags,
+        own_contexts,
+        child_contexts: Vec::new(),
     })
 }
 
@@ -1100,6 +1119,19 @@ mod tests {
             fields,
             record_id: None,
         }
+    }
+
+    #[test]
+    fn a_controller_s_own_contexts_are_those_of_the_type_self() {
+        let context = |name, kind| object("SAnimationScopeContext", vec![("scopeContext", Value::String(name)), ("type", Value::Enum(kind))]);
+        let source = animation_controller_source(&object("SAnimationControllerParams", vec![
+            ("AnimationDatabase", Value::String("ship.adb")),
+            ("AnimationController", Value::String("ship.xml")),
+            ("Tags", Value::Array(vec![Value::String("Ship_A"), Value::String("")])),
+            ("ScopeContexts", Value::Array(vec![context("Ship", "Self"), context("Seat", "Other"), context("", "Self")])),
+        ])).unwrap();
+        assert_eq!(source.tags, ["Ship_A"]);
+        assert_eq!(source.own_contexts, ["Ship"]);
     }
 
     fn rgb(r: u8, g: u8, b: u8) -> Value<'static> {

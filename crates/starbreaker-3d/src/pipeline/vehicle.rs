@@ -1,6 +1,6 @@
 //! Vehicle XML parsing, landing gear queries, and invisible-port extraction.
 //!
-//! `query_landing_gear` reads landing gear geometry paths and bone names from a
+//! `query_landing_gear` reads the landing gear legs ([`LandingGearPart`]) from a
 //! `VehicleLandingGearSystem` DataCore record. `load_invisible_ports` reads the
 //! vehicle XML override to find ports that should be hidden in the scene.
 //! `load_vehicle_port_selectors` reads each port's `flags` + `portTags`, which
@@ -15,11 +15,20 @@ use std::collections::HashMap;
 use super::datacore_path_to_p4k;
 
 
-/// Query landing gear geometry paths + bone names from VehicleLandingGearSystem.
+/// One leg of a landing gear system.
+pub(crate) struct LandingGearPart {
+    pub geometry: String,
+    /// The bone of the vehicle it hangs from.
+    pub bone: String,
+    /// The Mannequin scope context in which the vehicle's controller animates it.
+    pub scope_context: Option<String>,
+}
+
+/// Query landing gear geometry paths, bone names and scope contexts from VehicleLandingGearSystem.
 ///
 /// `VehicleComponentParams.landingSystem` is a Reference to a `VehicleLandingGearSystem` record.
 /// That record has `gears[]`, each with a geometry path (.skin) and a bone name.
-pub(crate) fn query_landing_gear(db: &Database, record: &Record) -> Vec<(String, String)> {
+pub(crate) fn query_landing_gear(db: &Database, record: &Record) -> Vec<LandingGearPart> {
     // Step 1: Get the landingSystem reference (a Record pointer).
     use starbreaker_datacore::query::value::Value;
     let Ok(compiled) = db.compile_path::<Value>(
@@ -74,7 +83,11 @@ pub(crate) fn query_landing_gear(db: &Database, record: &Record) -> Vec<(String,
         })();
         if let Some(path) = geom_path {
             if !path.is_empty() {
-                parts.push((path, bone));
+                let scope_context = fields_map.get("scopeContext").and_then(|value| match value {
+                    Value::String(context) if !context.is_empty() => Some(context.to_string()),
+                    _ => None,
+                });
+                parts.push(LandingGearPart { geometry: path, bone, scope_context });
             }
         }
     }

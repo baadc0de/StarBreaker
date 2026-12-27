@@ -147,6 +147,10 @@ Each `children[]` entry (`scene_instance_json`) carries:
   geometry, no NMC) hangs on the nearest node-creating ancestor, at the
   attachment the outermost of the chain resolved to there (`no_rotation`
   accumulating along the chain)
+- `scope_context`: the Mannequin scope context in which the root's controller
+  animates this child as a character of its own (a landing gear leg:
+  `VehicleLandingGear.scopeContext`), else null; the clips' fragment options
+  name it in `contexts`
 - `port_path`: the item-port names (`LoadoutNode.item_port_name`, as authored)
   from the root entity down to this item, e.g. `["hardpoint_cargoplate_bot_left"]`
   or, nested, `["hardpoint_x", "port_y"]`. It identifies an item among siblings
@@ -1287,7 +1291,10 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
   samples). The addon uses it as the anchor for
   `result = bind ⋅ (start⁻¹ ⋅ sample)`; CAF clips omit both and the addon
   anchors on the first sample.
-- `fragments` — optional Mannequin ADB fragment metadata for clips reached from the owning entity's `SAnimationControllerParams` (`animation/mannequin.rs`): `fragment`, `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`, `scopes`, `animations` (each with `name`, `blend` timings, and optional `flags` / `speed`), and optional `procedurals`
+- `fragments` — optional Mannequin ADB fragment metadata for clips reached from the owning entity's `SAnimationControllerParams` (`animation/mannequin.rs`): `fragment`, `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`, `scopes`, `animations` (each with `name`, `blend` timings, and optional `flags` / `speed`), and optional `procedurals`.
+  - `scopes` — the controller scopes in which this option plays. A fragment is installed on every scope its controller names for it, and each chooses its own option among those with the same `frag_tags`: the one whose `tags` are all among the scope's (`ScopeDefs`) and the entity's (`SAnimationControllerParams.Tags`), the most specific first. Options with disjoint scopes play **together** (a ship's gear legs and its hull doors); options that share a scope are alternatives (by `option_weight`). Where no option matches, those that want a tag that no scope has are all listed (the running game sets it). An empty list: no scope chooses the option, it never plays on this entity. The field is absent when the controller does not name the fragment.
+  - `contexts` — the characters those scopes animate, present when the entity has children that its controller animates as characters of their own (landing gear legs, `children[].scope_context`): their contexts, and `Self` for the entity itself and every other child. The option's clips move only those: a hull and a leg may each have another clip under one name, or play the same one in opposite directions. Absent: every rig that binds the clip.
+  - `procedurals[]` — `type`, `time` (seconds from the start of the fragment: the sum of the `ExitTime`s before it in its layer) and `params` (the authored strings). The `StartTrigger`s of the types `Audio` and `PlaySound` are sounds the fragment plays at that time at the joint `AttachmentJoint` (the entity itself when that is empty); they are listed in `audio.json` like any other trigger of the package, except those of an option with an empty `scopes`.
 
 **Bone Channel Structure:**
 
@@ -1346,7 +1353,7 @@ Blender addon filters by context.
       "fragment": "Landing_Gear",
       "frag_tags": ["Deploy"],
       "tags": ["Landing_Gear"],
-      "scopes": ["LandingGear", "LandingGearFront", "LandingGearLeft", "LandingGearRight"],
+      "scopes": ["LandingGearFront", "LandingGearLeft", "LandingGearRight"],
       "animations": [{"name": "landing_gear_extend", "flags": "ForceSkelUpdate"}]
     }
   ]
@@ -1381,7 +1388,7 @@ Blender addon filters by context.
       "fragment": "Landing_Gear",
       "frag_tags": ["Deploy"],
       "tags": ["Landing_Gear"],
-      "scopes": ["LandingGear", "LandingGearFront", "LandingGearLeft", "LandingGearRight"],
+      "scopes": ["LandingGearFront", "LandingGearLeft", "LandingGearRight"],
       "animations": [{"name": "landing_gear_extend", "flags": "ForceSkelUpdate"}]
     }
   ]

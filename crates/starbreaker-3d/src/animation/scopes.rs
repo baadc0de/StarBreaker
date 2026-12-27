@@ -1,0 +1,231 @@
+//! Which option of a Mannequin fragment plays in which scope of its controller.
+//!
+//! A fragment is installed on every scope its controller names for it, and each scope chooses its own option: the
+//! one whose tags are all among the scope's own tags (`ScopeDefs`) and the entity's (`SAnimationControllerParams.Tags`),
+//! the most specific first. A ship's landing gear is one fragment with the legs in the tagged option and the hull doors
+//! in the untagged one, and both play. A scope also names the character it animates (its context: the entity itself, or
+//! a leg), so the hull's clip does not move the legs that have one of the same name. [`ControllerScopes`] reads the
+//! controller, [`assign_option_scopes`] writes the result as each option's `scopes` and `contexts`.
+
+use std::collections::HashMap;
+
+use serde_json::Value;
+
+use super::AnimationControllerSource;
+use super::matching::split_tag_list;
+
+/// The entry of an option's `contexts` for the entity itself and its children without a scope context of their own.
+const OWN: &str = "Self";
+
+/// The scopes that a fragment takes when its tags fit: its own definition has none, an override some.
+#[derive(Debug)]
+struct Definition {
+    tags: Vec<String>,
+    frag_tags: Vec<String>,
+    scopes: Vec<String>,
+}
+
+/// The scopes of a controller: which a fragment takes, and the tags each asks with.
+#[derive(Debug, Default)]
+pub(super) struct ControllerScopes {
+    /// By fragment: its overrides in the controller's order, its own definition last.
+    fragments: HashMap<String, Vec<Definition>>,
+    /// Lower-case tags by scope name.
+    tags: HashMap<String, Vec<String>>,
+    /// The context by scope name.
+    contexts: HashMap<String, String>,
+}
+
+impl ControllerScopes {
+    pub(super) fn read(xml: &starbreaker_cryxml::CryXml) -> Self {
+        // Names are written in more than one case (`Tags` in most controllers' scopes, `tags` in the others).
+        let words = |node, key: &str| {
+            let value = xml.node_attributes(node).find(|(name, _)| name.eq_ignore_ascii_case(key)).map(|(_, value)| value);
+            split_tag_list(value.unwrap_or_default())
+        };
+        let definition = |node| Definition {
+            tags: lower_tags(words(node, "tags")),
+            frag_tags: lower_tags(words(node, "fragTags")),
+            scopes: words(node, "scopes"),
+        };
+        let mut result = Self::default();
+        for section in xml.node_children(xml.root()) {
+            for node in xml.node_children(section) {
+                let name = xml.node_tag(node).to_string();
+                match xml.node_tag(section) {
+                    "FragmentDefs" => {
+                        let own = Definition { tags: Vec::new(), frag_tags: Vec::new(), scopes: words(node, "scopes") };
+                        let all = xml.node_children(node).map(definition).chain([own]).collect();
+                        result.fragments.insert(name, all);
+                    }
+                    "ScopeDefs" => {
+                        result.contexts.insert(name.clone(), words(node, "context").concat());
+                        result.tags.insert(name, lower_tags(words(node, "tags")));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        result
+    }
+
+    /// The scopes that `fragment` takes with these tags; `None` when the controller names none for it.
+    fn of(&self, fragment: &str, frag_tags: &[String], entity_tags: &[String]) -> Option<&[String]> {
+        let within = |tags: &[String], all: &[String]| tags.iter().all(|tag| all.contains(tag));
+        let mut definitions = self.fragments.get(fragment)?.iter();
+        let fits = definitions.find(|d| within(&d.tags, entity_tags) && within(&d.frag_tags, frag_tags))?;
+        Some(fits.scopes.as_slice()).filter(|scopes| !scopes.is_empty())
+    }
+}
+
+fn lower_tags(tags: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut tags: Vec<String> = tags.into_iter().map(|tag| tag.to_ascii_lowercase()).filter(|tag| !tag.is_empty()).collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+fn option_tags(option: &Value, key: &str) -> Vec<String> {
+    lower_tags(option[key].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string))
+}
+
+/// Write each option's `scopes`: those of its fragment's scopes in which it is chosen among the options with the same
+/// `frag_tags`. Several options stay in one scope when their tags are the same (the game draws one by weight). Where
+/// none matches, those that want a tag no scope has stay (only the running game sets such a tag). An option that no
+/// scope chooses gets an empty list; one whose fragment the controller names no scopes for gets no list.
+///
+/// For an entity with children of their own contexts, also `contexts`: the characters those scopes animate, `Self` and
+/// the children's. Without any that is known the field is left out.
+pub(super) fn assign_option_scopes(options: &mut [Value], controller: &ControllerScopes, source: &AnimationControllerSource) {
+    let entity_tags = lower_tags(source.tags.iter().cloned());
+    let context_of = |scope: &&str| {
+        let context = controller.contexts.get(*scope)?;
+        let named = |contexts: &[String]| contexts.iter().find(|c| c.eq_ignore_ascii_case(context)).cloned();
+        named(&source.child_contexts).or_else(|| named(&source.own_contexts).map(|_| OWN.to_string()))
+    };
+    let mut groups: HashMap<(String, Vec<String>), Vec<usize>> = HashMap::new();
+    for (index, option) in options.iter().enumerate() {
+        let fragment = option["fragment"].as_str().unwrap_or_default().to_string();
+        groups.entry((fragment, option_tags(option, "frag_tags"))).or_default().push(index);
+    }
+    for ((fragment, frag_tags), members) in groups {
+        let Some(scopes) = controller.of(&fragment, &frag_tags, &entity_tags) else { continue };
+        let tags: Vec<Vec<String>> = members.iter().map(|&index| option_tags(&options[index], "tags")).collect();
+        let mut chosen: Vec<Vec<&str>> = vec![Vec::new(); members.len()];
+        for scope in scopes {
+            let scope_tags = controller.tags.get(scope).map(Vec::as_slice).unwrap_or_default();
+            let matches = |tags: &Vec<String>| tags.iter().all(|tag| scope_tags.contains(tag) || entity_tags.contains(tag));
+            // Whether a tag that is missing here is the running game's to set, and not another scope's.
+            let open = |tags: &Vec<String>| {
+                tags.iter().all(|tag| scope_tags.contains(tag) || !controller.tags.values().any(|tags| tags.contains(tag)))
+            };
+            let most = tags.iter().filter(|tags| matches(tags)).map(Vec::len).max();
+            for (option, tags) in chosen.iter_mut().zip(&tags) {
+                if most.map_or_else(|| open(tags), |most| tags.len() == most && matches(tags)) {
+                    option.push(scope);
+                }
+            }
+        }
+        for (&index, chosen) in members.iter().zip(&chosen) {
+            options[index]["scopes"] = serde_json::json!(chosen);
+            let mut contexts: Vec<String> = Vec::new();
+            for context in chosen.iter().filter_map(context_of) {
+                if !contexts.contains(&context) {
+                    contexts.push(context);
+                }
+            }
+            if !source.child_contexts.is_empty() && !contexts.is_empty() {
+                options[index]["contexts"] = serde_json::json!(contexts);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn controller(text: &str) -> ControllerScopes {
+        ControllerScopes::read(&starbreaker_cryxml::from_bytes(&crate::test_xml::encode(text)).unwrap())
+    }
+
+    /// The shape of a ship's controller: three gear scopes with a tag of their own, one for the ship itself.
+    const GEAR: &str = r#"<ControllerDef>
+        <Tags filename="tags.xml"/><Fragments filename="fragments.xml"/>
+        <FragmentDefs><Gear scopes="Front+Left+Whole"/>
+            <Turret scopes="Turret"><Override tags="" fragTags="Stow" scopes="Turret+Whole"/></Turret></FragmentDefs>
+        <ScopeDefs>
+            <Front layer="0" context="Front" Tags="Gear_Leg"/><Left layer="0" context="Left" tags="gear_leg"/>
+            <Whole layer="6" context="Ship"/><Turret layer="7" context="Ship"/>
+        </ScopeDefs></ControllerDef>"#;
+
+    fn option(fragment: &str, tags: &[&str], frag_tags: &[&str]) -> Value {
+        json!({"fragment": fragment, "tags": tags, "frag_tags": frag_tags})
+    }
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| value.to_string()).collect()
+    }
+
+    fn scopes(mut options: Vec<Value>, entity: &[&str]) -> Vec<Value> {
+        assign_option_scopes(&mut options, &controller(GEAR), &AnimationControllerSource { tags: strings(entity), ..Default::default() });
+        options.iter().map(|option| option.get("scopes").cloned().unwrap_or(Value::Null)).collect()
+    }
+
+    #[test]
+    fn each_scope_takes_the_option_with_its_own_tag_and_the_rest_the_untagged_one() {
+        assert_eq!(
+            scopes(vec![option("Gear", &[], &["Deploy"]), option("Gear", &["Gear_Leg"], &["Deploy"])], &[]),
+            [json!(["Whole"]), json!(["Front", "Left"])]
+        );
+    }
+
+    #[test]
+    fn an_option_names_the_characters_its_scopes_animate_when_there_are_several() {
+        let contexts = |children: &[&str], frag_tags: &[&str]| {
+            let mut options = vec![option("Gear", &[], frag_tags), option("Gear", &["Gear_Leg"], frag_tags), option("Turret", &[], frag_tags)];
+            let source = AnimationControllerSource { own_contexts: strings(&["Ship"]), child_contexts: strings(children), ..Default::default() };
+            assign_option_scopes(&mut options, &controller(GEAR), &source);
+            options.iter().map(|option| option["contexts"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(contexts(&["front", "Left"], &[]), [json!(["Self"]), json!(["front", "Left"]), json!(["Self"])]);
+        assert_eq!(contexts(&["Front"], &[]), [json!(["Self"]), json!(["Front"]), json!(["Self"])], "a leg that the ship has not");
+        assert_eq!(contexts(&["Right"], &[]), [json!(["Self"]), Value::Null, json!(["Self"])], "no character is known");
+        assert_eq!(contexts(&[], &[]), [Value::Null, Value::Null, Value::Null], "one character: nothing to tell apart");
+    }
+
+    #[test]
+    fn frag_tags_are_chosen_by_the_caller_and_do_not_compete() {
+        assert_eq!(
+            scopes(vec![option("Gear", &[], &["Deploy"]), option("Gear", &["Gear_Leg"], &["Retract"])], &[]),
+            [json!(["Front", "Left", "Whole"]), json!(["Front", "Left"])],
+            "nothing plays on the ship's own scope for a fragment that only has the legs"
+        );
+    }
+
+    #[test]
+    fn the_entity_s_own_tag_is_the_more_specific_one() {
+        let options = || vec![option("Turret", &[], &[]), option("Turret", &["Ship_A"], &[]), option("Turret", &["Ship_B"], &[])];
+        assert_eq!(scopes(options(), &["ship_a"]), [json!([]), json!(["Turret"]), json!([])]);
+        assert_eq!(scopes(options(), &[""]), [json!(["Turret"]), json!([]), json!([])]);
+    }
+
+    #[test]
+    fn equal_options_share_a_scope_and_unknown_tags_leave_it_to_all() {
+        assert_eq!(scopes(vec![option("Turret", &[], &[]), option("Turret", &[], &[])], &[]), [json!(["Turret"]), json!(["Turret"])]);
+        assert_eq!(
+            scopes(vec![option("Turret", &["Combat"], &[]), option("Turret", &["Combat", "Fast"], &[])], &[]),
+            [json!(["Turret"]), json!(["Turret"])]
+        );
+        assert_eq!(scopes(vec![option("Other", &[], &[])], &[]), [Value::Null], "a fragment the controller does not name");
+    }
+
+    #[test]
+    fn an_override_gives_a_fragment_other_scopes_for_its_frag_tags() {
+        assert_eq!(
+            scopes(vec![option("Turret", &[], &["Aim"]), option("Turret", &[], &["Stow", "Fast"])], &[]),
+            [json!(["Turret"]), json!(["Turret", "Whole"])]
+        );
+    }
+}

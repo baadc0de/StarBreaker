@@ -61,15 +61,16 @@ fn class_animation_controller(db: &Database, guid: &str) -> Option<crate::animat
 pub(crate) fn namespace_controller(
     controllers: &[Option<crate::animation::AnimationControllerSource>],
 ) -> Result<Option<crate::animation::AnimationControllerSource>, Vec<String>> {
-    let mut distinct: Vec<&crate::animation::AnimationControllerSource> = Vec::new();
+    let mut distinct: Vec<crate::animation::AnimationControllerSource> = Vec::new();
     for c in controllers.iter().flatten() {
-        if !distinct.iter().any(|d| d.animation_database == c.animation_database && d.animation_controller == c.animation_controller) {
-            distinct.push(c);
+        match distinct.iter_mut().find(|d| d.same_files(c)) {
+            Some(shared) => shared.keep_shared_tags(c),
+            None => distinct.push(c.clone()),
         }
     }
     match distinct.as_slice() {
         [] => Ok(None),
-        [one] => Ok(Some((*one).clone())),
+        [one] => Ok(Some(one.clone())),
         many => Err(many.iter().map(|c| c.animation_database.clone()).collect()),
     }
 }
@@ -261,6 +262,7 @@ pub(crate) fn extract_animated_interior_children(
             detach_direction: [0.0; 3],
             port_flags: String::new(),
             port_path: None,
+            scope_context: None,
             ui_bindings: ap.ui_bindings,
         });
     }
@@ -273,7 +275,8 @@ mod tests {
     use crate::animation::AnimationControllerSource;
 
     fn controller(adb: &str, ctl: &str) -> Option<AnimationControllerSource> {
-        Some(AnimationControllerSource { animation_database: adb.into(), animation_controller: ctl.into() })
+        let tags = vec!["Shared".into(), adb.into()];
+        Some(AnimationControllerSource { animation_database: adb.into(), animation_controller: ctl.into(), tags, ..Default::default() })
     }
 
     #[test]
@@ -283,6 +286,10 @@ mod tests {
         let agreed = namespace_controller(&[lift.clone(), None, lift.clone()]).expect("one controller");
         assert_eq!(agreed.map(|c| c.animation_database), Some("Animations/Mannequin/ADB/Lift.adb".to_string()), "classes without one are ignored");
         assert!(namespace_controller(&[None, None]).expect("none").is_none());
+        let mut variant = lift.clone().expect("a controller");
+        variant.tags = vec!["shared".into(), "Other".into()];
+        let both = namespace_controller(&[lift.clone(), Some(variant)]).expect("the same files").expect("a controller");
+        assert_eq!(both.tags, ["Shared"], "shared clips keep the tags that all their classes have");
         let conflict = namespace_controller(&[
             controller("Animations/Mannequin/ADB/Door_One.adb", "Animations/Mannequin/Door.xml"),
             controller("Animations/Mannequin/ADB/Door_Two.adb", "Animations/Mannequin/Door.xml"),

@@ -24,7 +24,7 @@ pub(crate) fn discover_animation_sources(
     .map(|path| (entity, path));
     let mut child_sources = Vec::new();
     if opts.include_attachments {
-        for (path, _) in query_landing_gear(db, record) {
+        for super::vehicle::LandingGearPart { geometry: path, .. } in query_landing_gear(db, record) {
             let owner = path.rsplit('/').next().unwrap_or(&path).to_owned();
             if let Some(rig) = resolve_rig(p4k, &owner, Some(&path), || Ok(path.clone())) {
                 child_sources.push((owner, rig));
@@ -258,14 +258,9 @@ fn interior_controllers_by_geometry(
         found
             .entry(key)
             .and_modify(|existing| {
-                if existing.as_ref().is_some_and(|c| {
-                    !c.animation_database
-                        .eq_ignore_ascii_case(&controller.animation_database)
-                        || !c
-                            .animation_controller
-                            .eq_ignore_ascii_case(&controller.animation_controller)
-                }) {
-                    *existing = None;
+                match existing {
+                    Some(shared) if shared.same_files(&controller) => shared.keep_shared_tags(&controller),
+                    _ => *existing = None,
                 }
             })
             .or_insert(Some(controller));

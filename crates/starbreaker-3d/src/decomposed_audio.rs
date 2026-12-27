@@ -4,7 +4,7 @@
 //!   over its class's DataCore component (`AudioTriggerSpotParams` / `AudioAreaAmbienceComponentParams`), so every
 //!   parameter a player needs is present.
 //! - [`add_package_audio`]: after the scene and clips are written, collect every trigger the package references —
-//!   spots and areas, clip-source `audio_events`, the sound effects and hooked item actions of the classes the scene
+//!   spots and areas, clip-source `audio_events`, the sounds of the clips' fragments, the sound effects and hooked item actions of the classes the scene
 //!   places (interior placements, entities and lifts, the root entity and child items) — and
 //!   the rooms' audio environments, then write `Packages/<name>/audio.json` and the media and impulse responses under
 //!   `Audio/` (shared between packages, like `Data/`). See `docs/decomposed-export-contract.md` §Audio.
@@ -44,6 +44,20 @@ fn weapon_sounds(scene: &Json, record: &str) -> Vec<dce::AudioString> {
             Some(dce::AudioString { path: format!("soundDatabase.{fragment}"), trigger: trigger.to_owned() })
         })
         .collect()
+}
+
+/// The triggers that a clip's fragments start themselves (their `Audio` and `PlaySound` procedurals), without the
+/// options that no scope of the controller chooses.
+fn fragment_triggers(clip: &Json) -> impl Iterator<Item = &str> {
+    fn list(value: &Json) -> std::slice::Iter<'_, Json> {
+        value.as_array().map(Vec::as_slice).unwrap_or_default().iter()
+    }
+    list(&clip["fragments"])
+        .filter(|f| f["scopes"].as_array().is_none_or(|scopes| !scopes.is_empty()))
+        .flat_map(|f| list(&f["procedurals"]))
+        .filter(|p| matches!(p["type"].as_str(), Some("Audio" | "PlaySound")))
+        .filter_map(|p| p["params"]["StartTrigger"].as_str())
+        .filter(|trigger| !trigger.is_empty())
 }
 
 /// Class-default cache for placed audio.
@@ -284,6 +298,7 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
                     add(e["trigger"].as_str(), &mut triggers);
                 }
             }
+            triggers.extend(fragment_triggers(c).map(str::to_owned));
         }
     }
     // The root and child items name their entity class record (`EntityClassDefinition.<name>` or the bare name);

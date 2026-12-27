@@ -160,3 +160,16 @@ fn no_audio_trigger_spot_class_authors_a_default_trigger() {
     assert!(with_component > 0);
     assert!(with_trigger.is_empty(), "{} of {with_component} spot classes author a default trigger: {with_trigger:?}", with_trigger.len());
 }
+
+#[test]
+fn a_clip_s_fragments_name_their_sounds_unless_no_scope_chooses_them() {
+    let sound = |kind: &str, trigger: &str| json!({ "type": kind, "time": 0.5, "params": { "StartTrigger": trigger } });
+    let clip = json!({ "fragments": [
+        { "fragment": "Gear", "scopes": ["Front"], "procedurals": [sound("Audio", "unlock"), sound("PlaySound", "lock")] },
+        { "fragment": "Gear", "scopes": [], "procedurals": [sound("Audio", "of_another_ship")] },
+        { "fragment": "Ladder", "procedurals": [sound("Audio", "no_controller"), sound("Audio", ""), sound("Light", "not_a_sound")] },
+        { "fragment": "Silent" },
+    ]});
+    assert_eq!(fragment_triggers(&clip).collect::<Vec<_>>(), ["unlock", "lock", "no_controller"]);
+    assert_eq!(fragment_triggers(&json!({ "name": "no fragments" })).count(), 0);
+}

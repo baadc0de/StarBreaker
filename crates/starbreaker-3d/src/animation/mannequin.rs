@@ -1,9 +1,11 @@
 //! Mannequin ADB (Animation Database) fragment reading and JSON serialization.
+//! Which option of a fragment plays in which scope is `scopes`'s.
 
 use std::collections::HashMap;
 
 use super::matching::{clip_name_lookup_keys, parse_f32_attr, split_tag_list};
-use super::{AnimationControllerSource};
+use super::scopes::{ControllerScopes, assign_option_scopes};
+use super::AnimationControllerSource;
 use crate::error::Error;
 
 pub fn annotate_animation_fragments_json(
@@ -11,8 +13,7 @@ pub fn annotate_animation_fragments_json(
     clips: &mut [serde_json::Value],
     source: &AnimationControllerSource,
 ) -> Result<(), Error> {
-    let scopes = read_controller_fragment_scopes(p4k, &source.animation_controller);
-    let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, &source.animation_database, &scopes)?;
+    let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, source)?;
 
     for clip in clips.iter_mut() {
         if clip.get("owner_entity").is_some() { continue; } // already annotated in the child controller namespace
@@ -40,21 +41,9 @@ pub fn annotate_animation_fragments_json(
 
 fn read_mannequin_fragments_by_clip(
     p4k: &starbreaker_p4k::MappedP4k,
-    animation_database: &str,
-    scopes: &HashMap<String, Vec<String>>,
+    source: &AnimationControllerSource,
 ) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
-    let path = mannequin_adb_p4k_path(animation_database);
-    let data = p4k
-        .entry_case_insensitive(&path)
-        .and_then(|entry| p4k.read(entry).ok())
-        .ok_or_else(|| Error::Other(format!("Cannot load Mannequin ADB: {path}")))?
-        .to_vec();
-    let xml = starbreaker_cryxml::from_bytes(&data)
-        .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
-
-    let mut fragments = Vec::new();
-    collect_mannequin_fragments(&xml, xml.root(), None, false, scopes, &mut fragments);
-
+    let fragments = read_mannequin_fragments(p4k, source)?;
     let mut by_clip: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
     for fragment in fragments {
         let animation_names = fragment
@@ -73,42 +62,31 @@ fn read_mannequin_fragments_by_clip(
     Ok(by_clip)
 }
 
-fn read_controller_fragment_scopes(
+/// Every fragment option of the source's database that plays an animation, with the scopes that choose it.
+fn read_mannequin_fragments(
     p4k: &starbreaker_p4k::MappedP4k,
-    animation_controller: &str,
-) -> HashMap<String, Vec<String>> {
-    let path = mannequin_adb_p4k_path(animation_controller);
-    let Some(data) = p4k
+    source: &AnimationControllerSource,
+) -> Result<Vec<serde_json::Value>, Error> {
+    let path = mannequin_adb_p4k_path(&source.animation_database);
+    let data = p4k
         .entry_case_insensitive(&path)
         .and_then(|entry| p4k.read(entry).ok())
-        .map(|bytes| bytes.to_vec())
-    else {
-        return HashMap::new();
-    };
-    let Ok(xml) = starbreaker_cryxml::from_bytes(&data) else {
-        return HashMap::new();
-    };
-
-    let mut scopes = HashMap::new();
-    collect_controller_fragment_scopes(&xml, xml.root(), &mut scopes);
-    scopes
+        .ok_or_else(|| Error::Other(format!("Cannot load Mannequin ADB: {path}")))?;
+    let xml = starbreaker_cryxml::from_bytes(&data)
+        .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
+    let mut fragments = Vec::new();
+    collect_mannequin_fragments(&xml, xml.root(), None, false, &mut fragments);
+    assign_option_scopes(&mut fragments, &read_controller_scopes(p4k, &source.animation_controller), source);
+    // Without an animation there is no clip to list it under; it took part in the choice all the same.
+    fragments.retain(|fragment| fragment["animations"].as_array().is_some_and(|animations| !animations.is_empty()));
+    Ok(fragments)
 }
 
-fn collect_controller_fragment_scopes(
-    xml: &starbreaker_cryxml::CryXml,
-    node: &starbreaker_cryxml::CryXmlNode,
-    scopes: &mut HashMap<String, Vec<String>>,
-) {
-    let tag = xml.node_tag(node);
-    if tag != "ControllerDef" && tag != "Tags" && tag != "Fragments" && tag != "FragmentDefs" {
-        let attrs = xml.node_attributes(node).collect::<HashMap<_, _>>();
-        if let Some(raw_scopes) = attrs.get("scopes") {
-            scopes.insert(tag.to_string(), split_tag_list(raw_scopes));
-        }
-    }
-    for child in xml.node_children(node) {
-        collect_controller_fragment_scopes(xml, child, scopes);
-    }
+fn read_controller_scopes(p4k: &starbreaker_p4k::MappedP4k, animation_controller: &str) -> ControllerScopes {
+    p4k.entry_case_insensitive(&mannequin_adb_p4k_path(animation_controller))
+        .and_then(|entry| p4k.read(entry).ok())
+        .and_then(|data| Some(ControllerScopes::read(&starbreaker_cryxml::from_bytes(&data).ok()?)))
+        .unwrap_or_default()
 }
 
 fn collect_mannequin_fragments(
@@ -116,7 +94,6 @@ fn collect_mannequin_fragments(
     node: &starbreaker_cryxml::CryXmlNode,
     current_fragment_group: Option<String>,
     in_fragment_list: bool,
-    scopes: &HashMap<String, Vec<String>>,
     out: &mut Vec<serde_json::Value>,
 ) {
     let tag = xml.node_tag(node);
@@ -128,13 +105,11 @@ fn collect_mannequin_fragments(
     };
 
     if tag == "Fragment" {
-        if let Some(fragment) = mannequin_fragment_json(xml, node, group.as_deref(), scopes) {
-            out.push(fragment);
-        }
+        out.push(mannequin_fragment_json(xml, node, group.as_deref()));
     }
 
     for child in xml.node_children(node) {
-        collect_mannequin_fragments(xml, child, group.clone(), now_in_fragment_list, scopes, out);
+        collect_mannequin_fragments(xml, child, group.clone(), now_in_fragment_list, out);
     }
 }
 
@@ -142,14 +117,10 @@ fn mannequin_fragment_json(
     xml: &starbreaker_cryxml::CryXml,
     node: &starbreaker_cryxml::CryXmlNode,
     group: Option<&str>,
-    scopes: &HashMap<String, Vec<String>>,
-) -> Option<serde_json::Value> {
+) -> serde_json::Value {
     let group = group.unwrap_or("");
     let attrs = xml.node_attributes(node).collect::<HashMap<_, _>>();
     let animations = collect_fragment_animations(xml, node);
-    if animations.is_empty() {
-        return None;
-    }
     let procedurals = collect_fragment_procedurals(xml, node);
 
     let mut fragment = serde_json::json!({
@@ -161,13 +132,10 @@ fn mannequin_fragment_json(
         "option_weight": parse_f32_attr(attrs.get("OptionWeight").copied()),
         "animations": animations,
     });
-    if let Some(scope_list) = scopes.get(group) {
-        fragment["scopes"] = serde_json::json!(scope_list);
-    }
     if !procedurals.is_empty() {
         fragment["procedurals"] = serde_json::Value::Array(procedurals);
     }
-    Some(fragment)
+    fragment
 }
 
 fn collect_fragment_animations(
@@ -207,13 +175,19 @@ fn collect_fragment_animations(
     values
 }
 
+/// The option's procedural clips, each with the `time` it starts at (seconds from the start of the fragment): a clip
+/// follows the one before it in its layer after the `ExitTime` of the blend between them.
 fn collect_fragment_procedurals(
     xml: &starbreaker_cryxml::CryXml,
     node: &starbreaker_cryxml::CryXmlNode,
 ) -> Vec<serde_json::Value> {
     let mut values = Vec::new();
+    let mut time = 0.0;
     for child in xml.node_children(node) {
-        if xml.node_tag(child) == "Procedural" {
+        if xml.node_tag(child) == "Blend" {
+            let exit = xml.node_attributes(child).find(|(name, _)| *name == "ExitTime").map(|(_, value)| value);
+            time += parse_f32_attr(exit).unwrap_or(0.0);
+        } else if xml.node_tag(child) == "Procedural" {
             let attrs = xml.node_attributes(child).collect::<HashMap<_, _>>();
             let mut params = serde_json::json!({});
             for proc_child in xml.node_children(child) {
@@ -229,6 +203,7 @@ fn collect_fragment_procedurals(
             }
             values.push(serde_json::json!({
                 "type": attrs.get("type").copied().unwrap_or_default(),
+                "time": time,
                 "params": params,
             }));
         }
@@ -253,8 +228,8 @@ fn mannequin_adb_p4k_path(path: &str) -> String {
 /// XML for diagnostic / debug tooling. Returns a JSON value with one
 /// entry per Mannequin Fragment containing `fragment` (group name),
 /// `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`,
-/// `animations`, `scopes` (resolved from the ControllerDef), and any
-/// `procedurals`. Used by the StarBreaker MCP `mannequin_dump` tool.
+/// `animations`, `scopes` (those of the ControllerDef that choose this
+/// option), and any `procedurals`. Used by the StarBreaker MCP `mannequin_dump` tool.
 ///
 /// Phase 37 conclusion: ADB fragment metadata is captured at
 /// fragment scope only — there is no per-bone blend-mode flag.
@@ -269,17 +244,8 @@ pub fn dump_mannequin_adb_to_json(
     source: &AnimationControllerSource,
     filter: Option<&str>,
 ) -> Result<serde_json::Value, Error> {
-    let scopes = read_controller_fragment_scopes(p4k, &source.animation_controller);
     let adb_path = mannequin_adb_p4k_path(&source.animation_database);
-    let data = p4k
-        .entry_case_insensitive(&adb_path)
-        .and_then(|entry| p4k.read(entry).ok())
-        .ok_or_else(|| Error::Other(format!("Cannot load Mannequin ADB: {adb_path}")))?
-        .to_vec();
-    let xml = starbreaker_cryxml::from_bytes(&data)
-        .map_err(|error| Error::Other(format!("Mannequin ADB CryXml parse: {error:?}")))?;
-    let mut fragments = Vec::new();
-    collect_mannequin_fragments(&xml, xml.root(), None, false, &scopes, &mut fragments);
+    let fragments = read_mannequin_fragments(p4k, source)?;
 
     let filter_lc = filter.map(|f| f.to_ascii_lowercase());
     let filtered: Vec<serde_json::Value> = fragments
@@ -321,3 +287,34 @@ pub fn dump_mannequin_adb_to_json(
     }))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_procedural_starts_after_the_exit_times_before_it_in_its_own_layer() {
+        let text = r#"<AnimDB><FragmentList><Gear>
+            <Fragment BlendOutDuration="0.2" Tags="Leg" FragTags="Deploy">
+                <AnimLayer><Blend ExitTime="0" StartTime="0" Duration="0"/><Animation name="gear_out"/></AnimLayer>
+                <ProcLayer>
+                    <Blend ExitTime="0.5" StartTime="0" Duration="0.2"/>
+                    <Procedural type="Audio"><ProceduralParams><StartTrigger value="unlock"/></ProceduralParams></Procedural>
+                    <Blend ExitTime="1.25" StartTime="0" Duration="0.2"/>
+                    <Procedural type="Audio"><ProceduralParams><StartTrigger value="lock"/></ProceduralParams></Procedural>
+                </ProcLayer>
+                <ProcLayer>
+                    <Blend StartTime="0" Duration="0.2"/>
+                    <Procedural type="Audio"><ProceduralParams><StartTrigger value="hiss"/></ProceduralParams></Procedural>
+                </ProcLayer>
+            </Fragment></Gear></FragmentList></AnimDB>"#;
+        let bytes = crate::test_xml::encode(text);
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let mut fragments = Vec::new();
+        collect_mannequin_fragments(&xml, xml.root(), None, false, &mut fragments);
+        assert_eq!(fragments.len(), 1);
+        assert_eq!((&fragments[0]["fragment"], &fragments[0]["tags"][0]), (&"Gear".into(), &"Leg".into()));
+        let sounds: Vec<_> = fragments[0]["procedurals"].as_array().unwrap().iter()
+            .map(|p| (p["params"]["StartTrigger"].as_str().unwrap(), p["time"].as_f64().unwrap())).collect();
+        assert_eq!(sounds, [("unlock", 0.5), ("lock", 1.75), ("hiss", 0.0)]);
+    }
+}

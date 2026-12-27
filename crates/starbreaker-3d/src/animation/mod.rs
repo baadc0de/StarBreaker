@@ -38,6 +38,7 @@ pub use dba::parse_dba;
 pub mod binding_report;
 pub mod serialise;
 pub mod mannequin;
+mod scopes;
 pub(crate) mod rig_sources;
 pub(crate) mod extraction;
 pub mod matching;
@@ -85,10 +86,29 @@ pub struct AnimationClip {
 }
 
 /// DataCore-declared Mannequin animation-controller sources for an entity.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct AnimationControllerSource {
     pub animation_database: String,
     pub animation_controller: String,
+    /// The tags the entity itself asks with (`SAnimationControllerParams.Tags`).
+    pub tags: Vec<String>,
+    /// The scope contexts the entity itself fills (`SAnimationControllerParams.ScopeContexts` of the type `Self`).
+    pub own_contexts: Vec<String>,
+    /// The scope contexts its children fill (landing gear legs, `EntityPayload::scope_context`).
+    pub child_contexts: Vec<String>,
+}
+
+impl AnimationControllerSource {
+    /// Whether `other` names the same database and controller.
+    pub(crate) fn same_files(&self, other: &Self) -> bool {
+        self.animation_database.eq_ignore_ascii_case(&other.animation_database)
+            && self.animation_controller.eq_ignore_ascii_case(&other.animation_controller)
+    }
+
+    /// Clips that entities of several classes share are annotated once: with the tags all of them ask with.
+    pub(crate) fn keep_shared_tags(&mut self, other: &Self) {
+        self.tags.retain(|tag| other.tags.iter().any(|t| t.eq_ignore_ascii_case(tag)));
+    }
 }
 
 /// Animation data for a single bone.

@@ -72,6 +72,16 @@ fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&Seat
         record,
         "Components[SAnimationControllerParams].AnimationController",
     );
+    let tags: Vec<_> = query(db, record, "Components[SAnimationControllerParams].Tags")
+        .iter()
+        .flat_map(|value| match value {
+            Value::Array(tags) => tags.as_slice(),
+            _ => &[],
+        })
+        .filter_map(text)
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect();
     let iks: Vec<_> = query(
         db,
         record,
@@ -113,6 +123,7 @@ fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&Seat
             "scope_context": string(seat, "dashboardScopeContext"),
             "port": routing.and_then(|route| route.dashboard_port.as_deref()),
             "controller": controller.as_ref().and_then(text),
+            "tags": tags,
         },
         "actor_iks": iks,
         "camera": array(seat, "views").first().and_then(|view| camera(db, view)),

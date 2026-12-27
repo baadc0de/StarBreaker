@@ -132,7 +132,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         phase_start.elapsed().as_secs_f32()
     );
 
-    let root_animation_controller = query_animation_controller_source(db, record);
+    let mut root_animation_controller = query_animation_controller_source(db, record);
     if let Some(palette) = root_palette.as_mut() {
         populate_palette_display_name(palette, &paint_display_names);
     }
@@ -176,7 +176,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     let phase_start = Instant::now();
     if opts.include_attachments {
         let mut gear_cache: HashMap<String, LandingGearAsset> = HashMap::new();
-        for (gear_path, bone_name) in &gear_parts {
+        for super::vehicle::LandingGearPart { geometry: gear_path, bone: bone_name, scope_context } in &gear_parts {
             let asset = if let Some(cached) = gear_cache.get(gear_path.as_str()) {
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
                 Some(cached.clone())
@@ -257,6 +257,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     port_path: None,
+                    scope_context: scope_context.clone(),
                     ui_bindings: Vec::new(),
                 });
                 log::info!("  landing gear '{gear_path}' → '{bone_name}', {verts} verts");
@@ -267,6 +268,9 @@ pub fn assemble_glb_with_loadout_with_progress(
             gear_parts.len(),
             gear_cache.len(),
         );
+        if let Some(controller) = root_animation_controller.as_mut() {
+            controller.child_contexts = child_payloads.iter().filter_map(|child| child.scope_context.clone()).collect();
+        }
         flatten_resolved_tree(
             &resolved.children,
             &resolved.entity_name,

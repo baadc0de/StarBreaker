@@ -1039,6 +1039,9 @@ pub struct EntityPayload {
     /// Item-port names from the root entity down to this item (loadout children
     /// only; `None` for landing gear, vehicle XML parts and interior children).
     pub port_path: Option<Vec<String>>,
+    /// The Mannequin scope context in which the root's controller animates this child as a character of its own (landing
+    /// gear: `VehicleLandingGear.scopeContext`); `None` for a child without one.
+    pub scope_context: Option<String>,
     /// Screen/UI bindings discovered from this entity and any attached UI children.
     pub ui_bindings: Vec<UiBinding>,
     /// The class's `SCItemDoorParams` (loadout children; no instance overrides), when it has one.

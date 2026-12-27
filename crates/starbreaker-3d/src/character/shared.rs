@@ -276,6 +276,7 @@ pub(crate) fn part_payload(
         detach_direction: [0.0; 3],
         port_flags: String::new(),
         port_path: None,
+        scope_context: None,
         ui_bindings: Vec::new(),
     }
 }
