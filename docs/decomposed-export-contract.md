@@ -1728,6 +1728,10 @@ material or a palette. Otherwise the geometry supplies the palette. A
 palette-only Material node keeps the geometry's material. The same rule
 applies to rigid worn items.
 
+Interior entries distinguish placements that share a geometry but use
+different materials. An existing material file named by the placed instance
+takes precedence over the class's material.
+
 A sidecar is shared by every mesh of its source `.mtl`. Submesh slots
 follow the engine (`crates/starbreaker-3d/src/material_slots.rs`, CryEngine
 `GetSafeSubMtl`): a `.mtl` without `<SubMaterials>` serves every slot, and a

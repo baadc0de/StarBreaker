@@ -639,6 +639,19 @@ fn socpak_included(opts: &ExportOptions, path: &str) -> bool {
         .map_or(true, |filter| filter.contains(&crate::socpak::normalize_socpak_filter_key(path)))
 }
 
+type InteriorEntryKey = (String, Option<String>);
+
+fn interior_entry_key(geometry: &str, material: Option<&str>) -> InteriorEntryKey {
+    let material = material.filter(|path| !path.is_empty()).map(|path| {
+        let mut path = datacore_path_to_p4k(path).to_ascii_lowercase();
+        if !path.ends_with(".mtl") {
+            path.push_str(".mtl");
+        }
+        path
+    });
+    (datacore_path_to_p4k(geometry).to_ascii_lowercase(), material)
+}
+
 pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteriors) {
     use std::collections::HashMap;
 
@@ -648,7 +661,7 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
         .enumerate()
         .map(|(index, entry)| {
             (
-                (entry.cgf_path.to_ascii_lowercase(), entry.material_path.clone()),
+                interior_entry_key(&entry.cgf_path, entry.material_path.as_deref()),
                 index,
             )
         })
@@ -657,7 +670,7 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
     for mut container in source.containers {
         for placement in &mut container.placements {
             let entry = &source.unique_cgfs[placement.mesh_index];
-            let key = (entry.cgf_path.to_ascii_lowercase(), entry.material_path.clone());
+            let key = interior_entry_key(&entry.cgf_path, entry.material_path.as_deref());
             let merged_index = if let Some(index) = index_by_key.get(&key).copied() {
                 index
             } else {
@@ -730,7 +743,7 @@ pub(crate) fn build_interiors_from_payloads(
         "EntityClassDefinition.Components[SGeometryResourceParams].Geometry.Geometry.Material.path",
     ).ok();
 
-    let mut cgf_cache: HashMap<String, Option<usize>> = HashMap::new();
+    let mut cgf_cache: HashMap<InteriorEntryKey, Option<usize>> = HashMap::new();
     let mut unique_cgfs = Vec::new();
     let mut container_data = Vec::new();
     // Cache of parent CGF NMC node tables for helper-bone resolution during
@@ -757,7 +770,7 @@ pub(crate) fn build_interiors_from_payloads(
         let mut placements = Vec::new();
         let mut proximity_sensors = Vec::new();
         let mut inventory_containers = Vec::new();
-        let mut placement_keys: HashSet<(String, [u32; 16])> = HashSet::new();
+        let mut placement_keys: HashSet<(usize, [u32; 16])> = HashSet::new();
         // Resolve each distinct per-object tint palette once per payload.
         let mut palette_cache: HashMap<String, Option<mtl::TintPalette>> = HashMap::new();
         let mut class_palette_paths: HashMap<String, Option<String>> = HashMap::new();
@@ -828,7 +841,13 @@ pub(crate) fn build_interiors_from_payloads(
                 continue;
             }
 
-            let mesh_idx = *cgf_cache.entry(cgf_path.clone()).or_insert_with(|| {
+            let material_path = im.material_path.as_ref()
+                .filter(|path| interior_entry_key(&cgf_path, Some(path)).1
+                    .is_some_and(|path| p4k.entry_case_insensitive(&path).is_some()))
+                .cloned()
+                .or(mtl_path);
+            let key = interior_entry_key(&cgf_path, material_path.as_deref());
+            let mesh_idx = *cgf_cache.entry(key).or_insert_with(|| {
                 let idx = unique_cgfs.len();
                 let name = cgf_path
                     .rsplit('/')
@@ -840,7 +859,7 @@ pub(crate) fn build_interiors_from_payloads(
                 unique_cgfs.push(InteriorCgfEntry {
                     animation_controller: super::interior_entities::mesh_animation_controller(db, im),
                     cgf_path: cgf_path.clone(),
-                    material_path: mtl_path.clone().or_else(|| im.material_path.clone()),
+                    material_path,
                     name,
                 });
                 Some(idx)
@@ -857,7 +876,7 @@ pub(crate) fn build_interiors_from_payloads(
 
             if let Some(idx) = mesh_idx {
                 let placement_key = (
-                    cgf_path.to_ascii_lowercase(),
+                    idx,
                     transform_bits_key(&im.transform),
                 );
                 if !placement_keys.insert(placement_key) {
@@ -1440,7 +1459,7 @@ pub(crate) fn expand_loadout_into_placements(
     parent_cgf_path: &str,
     loadout_owner_entity_id: Option<&str>,
     nmc_cache: &mut std::collections::HashMap<String, Option<crate::nmc::NodeMeshCombo>>,
-    cgf_cache: &mut std::collections::HashMap<String, Option<usize>>,
+    cgf_cache: &mut std::collections::HashMap<InteriorEntryKey, Option<usize>>,
     unique_cgfs: &mut Vec<InteriorCgfEntry>,
     placements: &mut Vec<InteriorPlacement>,
 ) {
@@ -1497,7 +1516,8 @@ pub(crate) fn expand_loadout_into_placements(
 
         let geom_owned = child_geom.to_string();
         let mtl_owned = child.material_path.clone();
-        let child_idx = *cgf_cache.entry(geom_owned.clone()).or_insert_with(|| {
+        let key = interior_entry_key(&geom_owned, mtl_owned.as_deref());
+        let child_idx = *cgf_cache.entry(key).or_insert_with(|| {
             let idx = unique_cgfs.len();
             let name = geom_owned
                 .rsplit('/')
@@ -1783,6 +1803,15 @@ pub(crate) fn preload_interior_textures(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn interior_entries_keep_distinct_materials_for_one_geometry() {
+        let key = super::interior_entry_key;
+        let a = key("objects/mesh.cgf", Some("objects/a.mtl"));
+        assert_ne!(a, key("objects/mesh.cgf", Some("objects/b.mtl")));
+        assert_ne!(a, key("objects/mesh.cgf", None));
+        assert_eq!(a, key("Data/Objects/Mesh.cgf", Some("Data/Objects/A")));
+    }
+
     use super::{
         apply_root_container_parenting, build_interiors_from_payloads, child_interior_parent_target,
         compose_helper_relative_container_transform,
