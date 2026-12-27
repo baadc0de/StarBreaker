@@ -176,13 +176,15 @@ fn collect_fragment_animations(
 }
 
 /// The option's procedural clips, each with the `time` it starts at (seconds from the start of the fragment): a clip
-/// follows the one before it in its layer after the `ExitTime` of the blend between them.
+/// follows the one before it in its layer after the `ExitTime` of the blend between them, and that one is over then
+/// (`end`; an entry without a `type` is there for this alone).
 fn collect_fragment_procedurals(
     xml: &starbreaker_cryxml::CryXml,
     node: &starbreaker_cryxml::CryXmlNode,
 ) -> Vec<serde_json::Value> {
-    let mut values = Vec::new();
+    let mut values: Vec<serde_json::Value> = Vec::new();
     let mut time = 0.0;
+    let mut before: Option<usize> = None;
     for child in xml.node_children(node) {
         if xml.node_tag(child) == "Blend" {
             let exit = xml.node_attributes(child).find(|(name, _)| *name == "ExitTime").map(|(_, value)| value);
@@ -200,6 +202,9 @@ fn collect_fragment_procedurals(
                         params[xml.node_tag(param)] = serde_json::json!(value);
                     }
                 }
+            }
+            if let Some(before) = before.replace(values.len()) {
+                values[before]["end"] = serde_json::json!(time);
             }
             values.push(serde_json::json!({
                 "type": attrs.get("type").copied().unwrap_or_default(),
@@ -301,6 +306,8 @@ mod tests {
                     <Procedural type="Audio"><ProceduralParams><StartTrigger value="unlock"/></ProceduralParams></Procedural>
                     <Blend ExitTime="1.25" StartTime="0" Duration="0.2"/>
                     <Procedural type="Audio"><ProceduralParams><StartTrigger value="lock"/></ProceduralParams></Procedural>
+                    <Blend ExitTime="0.25" StartTime="0" Duration="0.2"/>
+                    <Procedural type=""/>
                 </ProcLayer>
                 <ProcLayer>
                     <Blend StartTime="0" Duration="0.2"/>
@@ -313,8 +320,8 @@ mod tests {
         collect_mannequin_fragments(&xml, xml.root(), None, false, &mut fragments);
         assert_eq!(fragments.len(), 1);
         assert_eq!((&fragments[0]["fragment"], &fragments[0]["tags"][0]), (&"Gear".into(), &"Leg".into()));
-        let sounds: Vec<_> = fragments[0]["procedurals"].as_array().unwrap().iter()
-            .map(|p| (p["params"]["StartTrigger"].as_str().unwrap(), p["time"].as_f64().unwrap())).collect();
-        assert_eq!(sounds, [("unlock", 0.5), ("lock", 1.75), ("hiss", 0.0)]);
+        let sounds: Vec<(&str, f64, Option<f64>)> = fragments[0]["procedurals"].as_array().unwrap().iter()
+            .map(|p| (p["params"]["StartTrigger"].as_str().unwrap_or(""), p["time"].as_f64().unwrap(), p["end"].as_f64())).collect();
+        assert_eq!(sounds, [("unlock", 0.5, Some(1.75)), ("lock", 1.75, Some(2.0)), ("", 2.0, None), ("hiss", 0.0, None)]);
     }
 }
