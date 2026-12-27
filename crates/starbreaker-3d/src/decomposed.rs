@@ -2640,7 +2640,7 @@ fn scene_instance_json(instance: &SceneInstanceRecord) -> serde_json::Value {
 /// A placement's identity keys (`interiors[].placements[]`, and a promoted
 /// child's `placement`).
 fn placement_identity_json(identity: &crate::types::PlacementIdentity) -> serde_json::Map<String, serde_json::Value> {
-    let serde_json::Value::Object(map) = serde_json::json!({
+    let serde_json::Value::Object(mut map) = serde_json::json!({
         "entity_class_guid": identity.entity_class_guid,
         "entity_id": identity.entity_id,
         "links": identity.links,
@@ -2658,6 +2658,9 @@ fn placement_identity_json(identity: &crate::types::PlacementIdentity) -> serde_
     }) else {
         unreachable!("a json! object literal")
     };
+    if let Some(usable) = &identity.usable {
+        map.insert("usable".to_string(), serde_json::json!(usable));
+    }
     map
 }
 
@@ -8303,6 +8306,7 @@ mod tests {
                     entity_class_guid: Some("c1".into()),
                     links: vec!["e2".into()],
                     entity_name: Some("Door_1".into()),
+                    usable: Some(crate::types::Usable { archetype: Some("Nest".into()), slots: Vec::new() }),
                     ..Default::default()
                 },
                 transform: [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [5.0, 6.0, 7.0, 1.0]],
@@ -8318,6 +8322,7 @@ mod tests {
         assert_eq!(json["placement"]["entity_class_guid"], "c1");
         assert_eq!(json["placement"]["links"], serde_json::json!(["e2"]));
         assert_eq!(json["placement"]["entity_name"], "Door_1");
+        assert_eq!(json["placement"]["usable"], serde_json::json!({"archetype": "Nest", "slots": []}));
         assert_eq!(json["entity_name"], "child_a", "the child's own name (its clips' namespace) stays");
         let interior = InteriorContainerRecord {
             name: "interior_main".into(),
@@ -8419,6 +8424,7 @@ mod tests {
         assert_eq!(placement["links"], serde_json::json!(["target-id"]));
         assert!(placement["loadout_owner_entity_id"].is_null());
         assert!(placement["item_port_name"].is_null());
+        assert!(placement.get("usable").is_none(), "no usable: no key");
         assert_eq!(value["children"][0]["port_path"], serde_json::json!(["hardpoint_weapon_left"]));
         assert_eq!(value["interiors"][0]["inventory_containers"][0]["entity_id"], "grid-id");
         assert_eq!(

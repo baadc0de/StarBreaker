@@ -21,20 +21,24 @@ pub(crate) struct SeatMotion<'a> {
     docs: BTreeMap<String, Arc<Node>>,
 }
 
+/// The player actor's third-person animation database.
+pub(super) fn player_database(db: &Database, index: &EntityIndex) -> Result<String> {
+    let actor = index
+        .find_record(super::super::body::PLAYER_ACTOR)
+        .ok_or_else(|| error("Player record missing"))?;
+    let config = ports::query(db, actor, "Components[SAnimatedCharacterComponentParams]")?;
+    config["animDatabase3P"]
+        .as_str()
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| error("Player actor has no third-person animation database"))
+}
+
 impl<'a> SeatMotion<'a> {
     pub(crate) fn new(p4k: &'a MappedP4k, db: &Database, index: &EntityIndex) -> Result<Self> {
-        let actor = index
-            .find_record(super::super::body::PLAYER_ACTOR)
-            .ok_or_else(|| error("Player record missing for seat fragments"))?;
-        let config = ports::query(db, actor, "Components[SAnimatedCharacterComponentParams]")?;
-        let database = config["animDatabase3P"]
-            .as_str()
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| error("Player actor has no third-person animation database"))?
-            .to_owned();
         Ok(Self {
             p4k,
-            database,
+            database: player_database(db, index)?,
             docs: BTreeMap::new(),
         })
     }

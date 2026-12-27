@@ -5,7 +5,8 @@
 //!   shared interactions (`SEntityInteractableParams`; the sendable ones with their
 //!   linking tags), vehicle item-port interaction links (`SInteractionLinkParams`),
 //!   a light group's interactions (`SLightGroupComponentParams`, see
-//!   `interaction_graph`), whether it has a state machine, the elevator carriage
+//!   `interaction_graph`), the places of its usable (`SActorUsableParams`, see
+//!   `usables`) with the player's fragments, whether it has a state machine, the elevator carriage
 //!   (`SCItemElevatorParams`, its physics grid) and path-node
 //!   (`SCItemElevatorPathNodeParams`) components, the transit gateway / limbo
 //!   node roles, and the class geometry.
@@ -26,8 +27,10 @@ use starbreaker_datacore::types::Record;
 
 use super::interior_entities::{field, number};
 use super::interaction_graph::LightGroupFacts;
+use crate::character::player::UsableMotion;
 use crate::types::{
     DoorTiming, EntityOverrides, InteractionPoint, ItemPortLink, PointInteraction, SendableInteraction, TraversalLink,
+    Usable,
 };
 
 /// `SCItemElevatorParams` of a carriage class.
@@ -79,6 +82,8 @@ pub(crate) struct ClassFacts {
     pub sendable_interactions: Vec<SendableInteraction>,
     /// The shared interactions that start a use of the class's usable (`SActorUsableParams`).
     pub usable_interactions: Vec<String>,
+    /// The places of the class's usable that hold a player, with his fragments.
+    pub usable: Option<Usable>,
     /// `SLightGroupComponentParams`: the class is a light group.
     pub light_group: Option<LightGroupFacts>,
     /// The class has an interaction state machine (`SInteractionStateMachineParams`).
@@ -284,6 +289,7 @@ fn class_facts(db: &Database, record: &Record) -> ClassFacts {
             let tag = |t: &serde_json::Value| super::interaction_graph::tag_name(db, t);
             facts.sendable_interactions = super::interaction_graph::sendable_interactions(&graph, &tag);
             facts.usable_interactions = super::interaction_graph::usable_interactions(&graph);
+            facts.usable = super::usables::read(&graph, &|channel| super::usables::channel_tag(db, channel));
             facts.state_machine = graph.component("SInteractionStateMachineParams").is_some();
             facts.proximity_sensor = graph.component("SCItemProximitySensorParams").is_some();
             light_group |= graph.component("SLightGroupComponentParams").is_some();
@@ -328,11 +334,13 @@ pub(crate) struct InteractionResolver<'a> {
     p4k: Option<&'a starbreaker_p4k::MappedP4k>,
     by_class: HashMap<String, Option<ClassFacts>>,
     localization: Option<HashMap<String, String>>,
+    /// The player's fragments for usables, read with the first one; `None` in it without an archive or a player.
+    usable_motion: Option<Option<UsableMotion>>,
 }
 
 impl<'a> InteractionResolver<'a> {
     pub(crate) fn new(db: &'a Database<'a>, p4k: Option<&'a starbreaker_p4k::MappedP4k>) -> Self {
-        Self { db, p4k, by_class: HashMap::new(), localization: None }
+        Self { db, p4k, by_class: HashMap::new(), localization: None, usable_motion: None }
     }
 
     /// The facts of class `guid` (`None`: no such record).
@@ -344,11 +352,21 @@ impl<'a> InteractionResolver<'a> {
             let facts = CigGuid::from_str(guid).ok().and_then(|g| db.record_by_id(&g)).map(|r| class_facts(db, r));
             let facts = facts.map(|mut f| {
                 self.localize(&mut f.interaction_points);
+                f.usable = f.usable.and_then(|usable| self.usable_motion()?.resolve(usable));
                 f
             });
             self.by_class.insert(key.clone(), facts);
         }
         self.by_class.get(&key).and_then(Option::as_ref)
+    }
+
+    fn usable_motion(&mut self) -> Option<&UsableMotion> {
+        let (db, p4k) = (self.db, self.p4k);
+        let motion = self.usable_motion.get_or_insert_with(|| {
+            let index = starbreaker_datacore::loadout::EntityIndex::new(db);
+            UsableMotion::new(p4k?, db, &index).map_err(|e| log::warn!("[interior] the player's fragments for usables: {e}")).ok()
+        });
+        motion.as_ref()
     }
 
     fn localize(&mut self, points: &mut [InteractionPoint]) {

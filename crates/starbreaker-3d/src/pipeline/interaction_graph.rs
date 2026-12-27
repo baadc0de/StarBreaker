@@ -95,7 +95,7 @@ impl<'j> RecordGraph<'j> {
     }
 
     /// The pointer id a `_PointsTo_:ptr:N` field names (`ptr:N`).
-    fn pointer_id(value: Option<&Value>) -> Option<&str> {
+    pub(super) fn pointer_id(value: Option<&Value>) -> Option<&str> {
         value?.as_str()?.strip_prefix("_PointsTo_:")
     }
 
@@ -104,6 +104,16 @@ impl<'j> RecordGraph<'j> {
         self.component("SEntityInteractableParams")
             .and_then(|c| c.get("Interactable"))
             .and_then(|i| i.get("SharedInteractions"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// The `InteractionPoints` of `SEntityInteractableParams.Interactable`, in authored order.
+    pub(super) fn interaction_points(&self) -> &'j [Value] {
+        self.component("SEntityInteractableParams")
+            .and_then(|c| c.get("Interactable"))
+            .and_then(|i| i.get("InteractionPoints"))
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[])
@@ -125,13 +135,13 @@ impl<'j> RecordGraph<'j> {
     }
 
     /// The `Name` of the shared interaction a pointer field targets.
-    fn interaction_name(&self, pointer: Option<&Value>) -> Option<String> {
+    pub(super) fn interaction_name(&self, pointer: Option<&Value>) -> Option<String> {
         let target = self.pointers.get(Self::pointer_id(pointer)?)?;
         target.get("Name").and_then(Value::as_str).filter(|n| !n.is_empty()).map(str::to_string)
     }
 }
 
-fn flag(value: &Value, name: &str) -> bool {
+pub(super) fn flag(value: &Value, name: &str) -> bool {
     value.get(name).and_then(Value::as_bool).unwrap_or(false)
 }
 

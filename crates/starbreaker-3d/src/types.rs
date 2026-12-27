@@ -1479,6 +1479,71 @@ pub struct PlacementIdentity {
     pub sendable_interactions: Vec<SendableInteraction>,
     /// The class's shared interactions that start a use of its usable (`SActorUsableParams` use channels).
     pub usable_interactions: Vec<String>,
+    /// The places of the class's usable that hold a player, with his fragments.
+    pub usable: Option<Usable>,
+}
+
+/// The places of an entity class's usable (`SActorUsableParams`) that hold a player: a sofa's seats, a bed's edge and
+/// its mattress.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Usable {
+    /// The `UsableArchetype`'s name (`Seat`, `Bed`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub archetype: Option<String>,
+    pub slots: Vec<UsableSlot>,
+}
+
+/// One `alignmentSlots[]` entry with a link: where a player is held.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct UsableSlot {
+    /// `helperName`: the node of the class's geometry that is the place.
+    pub helper: String,
+    /// The interaction points that lead to the slot and out of it ([`InteractionPoint::index`]).
+    pub points: Vec<usize>,
+    /// The slot's own `fragmentTag`, one by one.
+    pub fragment_tags: Vec<String>,
+    pub view_limits: ViewLimits,
+    /// `enterParams.holsterWeapon`.
+    pub holster_weapon: bool,
+    pub exit: UsableExit,
+    pub uses: Vec<UsableUse>,
+}
+
+/// `viewParams`, in degrees. A limit that is not authored is left out.
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct ViewLimits {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_yaw: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_yaw: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_pitch: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_pitch: Option<f64>,
+}
+
+/// What ends a use of a slot (`exitParams`).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize)]
+pub struct UsableExit {
+    /// `exitInteraction`, by `Name`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interaction: Option<String>,
+    pub on_input: bool,
+    pub on_movement: bool,
+}
+
+/// One use of a slot: a use channel that an interaction starts there.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct UsableUse {
+    pub interaction: String,
+    /// The channel's stance, else the use slot's, else the alignment slot's (`Seated`, `ProneBack`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stance: Option<String>,
+    /// The fragment tags the use is asked with, those of a state (`enter`) apart.
+    #[serde(skip)]
+    pub tags: Vec<String>,
+    /// The player's fragments: `state` `enter`, `idle` or `exit`; several of one state are its options.
+    pub actions: Vec<serde_json::Value>,
 }
 
 /// `SCItemDoorParams` of a door entity, its timing and state: the class values
