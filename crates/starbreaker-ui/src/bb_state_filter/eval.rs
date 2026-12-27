@@ -333,9 +333,10 @@ pub(super) fn contains_unset_non_state_variable(
         }
         serde_json::Value::Object(obj) => {
             let ty = obj.get("_Type_").and_then(|v| v.as_str()).unwrap_or("");
-            // A tag switch defines its at-rest value itself (`defaultValue` for an
-            // unbound tag): its input variable is not an unknown runtime value.
-            if ty == "BuildingBlocks_BindingsBooleanFromTagSwitch" {
+            // The integer switch is the at-rest resolution of its integer
+            // input (see `eval_bool_ref`), so that input is not "unset": the
+            // event overlay it gates must stay at its resolved value.
+            if matches!(ty, "BuildingBlocks_BindingsBooleanFromIntegerSwitch" | "BuildingBlocks_BindingsBooleanFromTagSwitch") {
                 return false;
             }
             if let Some(binding) = obj.get("binding").and_then(|v| v.as_str()) {

@@ -50,6 +50,10 @@ fn binding_overlay_registry_pins_localized_floor_name() {
         texture_aspect_w_over_h: None,
         binding_values: &[],
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
     let overlay = binding_overlay_registry(&binding, &defaults)
         .expect("transit binding must produce an overlay");
@@ -102,6 +106,10 @@ fn binding_overlay_registry_pins_the_owners_values() {
         texture_aspect_w_over_h: None,
         binding_values: &values,
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
     let overlay = binding_overlay_registry(&binding, &defaults).expect("values make an overlay");
     assert_eq!(overlay.lookup_path("test_hidesomething"), Some(&crate::canvas::Value::Bool(true)));
@@ -210,4 +218,68 @@ fn left_click_triggers_need_an_enabled_interactable_widget() {
     assert!(crate::ui_ir::left_click_triggers(&raw(false, false)).is_empty());
     assert!(crate::ui_ir::left_click_triggers(&raw(true, true)).is_empty());
     assert!(crate::ui_ir::left_click_triggers(&serde_json::json!({})).is_empty());
+}
+
+
+#[test]
+fn binding_overlay_registry_pins_mfd_background_enabled() {
+    let mut defaults = DefaultValueRegistry::new();
+    defaults.insert_path(MFD_BACKGROUND_ENABLED_PATH, crate::canvas::Value::Bool(true));
+    let binding = UiBindingView {
+        canvas_guid: Some("frame"),
+        content_canvas_guid: Some("content"),
+        binding_kind: Some("mfd"),
+        manufacturer_id: None,
+        helper_name: Some("Screen_Support_Left"),
+        default_view_index: None,
+        default_screen_slot: None,
+        screen_name_loc_key: None,
+        transit_location_loc_key: None,
+        host_swf_path: None,
+        screen_aspect_w_over_h: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: Some(false),
+        mfd_holographic: None,
+        binding_values: &[],
+        hovered: None,
+        texture_aspect_w_over_h: None,
+    };
+    let overlay = binding_overlay_registry(&binding, &defaults).expect("mfd overlay");
+    assert_eq!(
+        overlay.lookup_path("backgroundenabled"),
+        Some(&crate::canvas::Value::Bool(false)),
+    );
+    let unset = UiBindingView { mfd_background_enabled: None, ..binding };
+    assert!(binding_overlay_registry(&unset, &defaults).is_none());
+}
+
+#[test]
+fn binding_overlay_registry_pins_mfd_holographic() {
+    let defaults = DefaultValueRegistry::new();
+    let binding = UiBindingView {
+        canvas_guid: Some("frame"),
+        content_canvas_guid: Some("content"),
+        binding_kind: Some("mfd"),
+        manufacturer_id: None,
+        helper_name: Some("Screen_MFD_Right"),
+        default_view_index: None,
+        default_screen_slot: None,
+        screen_name_loc_key: None,
+        transit_location_loc_key: None,
+        host_swf_path: None,
+        screen_aspect_w_over_h: None,
+        mfd_background_enabled: None,
+        mfd_holographic: Some(false),
+        rtt_stage: None,
+        owner_style: None,
+        binding_values: &[],
+        hovered: None,
+        texture_aspect_w_over_h: None,
+    };
+    let overlay = binding_overlay_registry(&binding, &defaults).expect("mfd overlay");
+    assert_eq!(
+        overlay.lookup_path("holographicmfd"),
+        Some(&crate::canvas::Value::Bool(false)),
+    );
 }

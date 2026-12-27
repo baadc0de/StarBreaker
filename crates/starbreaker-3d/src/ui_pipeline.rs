@@ -16,8 +16,11 @@ use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView};
 
 use crate::types::UiBinding;
 
+mod binding_values;
 mod canvas_fetcher;
+pub(crate) use binding_values::{canvas_state_paths, ui_binding_values};
 mod hologram_fetcher;
+mod manufacturer;
 mod p4k_fetchers;
 pub(crate) mod screen_aspect;
 mod ship_values;
@@ -25,6 +28,7 @@ mod style_fetcher;
 use canvas_fetcher::DatacoreCanvasFetcher;
 use hologram_fetcher::P4kHologramFetcher;
 use p4k_fetchers::{P4kAssetFetcher, P4kSwfFetcher};
+pub use manufacturer::{entity_brand_style, root_manufacturer_id};
 pub use ship_values::UiShipData;
 use style_fetcher::ManufacturerStyleFetcher;
 
@@ -186,6 +190,10 @@ pub fn render_ui_binding(
         texture_aspect_w_over_h: binding.ui_texture_aspect_w_over_h,
         binding_values: &binding_values,
         hovered,
+        rtt_stage: binding.ui_rtt_stage,
+        owner_style: binding.owner_brand_style.as_deref(),
+        mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
     };
     let effective_guid = binding
         .content_canvas_guid
@@ -296,6 +304,10 @@ pub fn compile_ui_binding_ir_json(
         texture_aspect_w_over_h: binding.ui_texture_aspect_w_over_h,
         binding_values: &binding_values,
         hovered,
+        rtt_stage: binding.ui_rtt_stage,
+        owner_style: binding.owner_brand_style.as_deref(),
+        mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
     };
     let effective_guid = binding
         .content_canvas_guid
@@ -332,60 +344,6 @@ pub fn compile_ui_binding_ir_json(
     serde_json::to_string_pretty(&ir).map_err(|e| e.to_string())
 }
 
-/// The `state.*` binding paths (lower case) `binding`'s canvas reads: its own operations' `binding`s and those of every
-/// canvas it embeds (`canvas` references, followed once each). Which of its owner's state types the canvas shows.
-pub(crate) fn canvas_state_paths(binding: &UiBinding, db: &Database<'_>) -> std::collections::BTreeSet<String> {
-    let fetcher = DatacoreCanvasFetcher::new(db);
-    let mut paths = std::collections::BTreeSet::new();
-    let Some(root) = binding
-        .content_canvas_guid
-        .as_deref()
-        .filter(|g| !g.is_empty())
-        .or_else(|| binding.canvas_guid.as_deref().filter(|g| !g.is_empty()))
-        .and_then(|guid| fetcher.fetch_canvas_json(guid).ok())
-    else {
-        return paths;
-    };
-    let mut seen = std::collections::HashSet::new();
-    let mut stack = vec![root];
-    while let Some(canvas) = stack.pop() {
-        let mut refs = Vec::new();
-        collect_state_paths(&canvas, &mut paths, &mut refs);
-        for reference in refs {
-            if seen.insert(reference.to_ascii_lowercase())
-                && let Ok(child) = fetcher.fetch_canvas_by_path(&reference)
-            {
-                stack.push(child);
-            }
-        }
-    }
-    paths
-}
-
-fn collect_state_paths(value: &serde_json::Value, paths: &mut std::collections::BTreeSet<String>, refs: &mut Vec<String>) {
-    match value {
-        serde_json::Value::Object(map) => {
-            for (key, v) in map {
-                match (key.as_str(), v.as_str()) {
-                    // Binding paths as the registry normalises them (lower case, a leading `/` only marks them absolute).
-                    ("binding", Some(path)) if path.trim_start_matches('/').to_ascii_lowercase().starts_with("state.") => {
-                        paths.insert(path.trim_start_matches('/').to_ascii_lowercase());
-                    }
-                    // Embedded canvases: a widget's `canvas`, and a style's canvas-reference record (`field.value`).
-                    ("canvas" | "value", Some(reference))
-                        if reference.ends_with(".json") && reference.contains("/ui/buildingblocks/") =>
-                    {
-                        refs.push(reference.to_string())
-                    }
-                    _ => collect_state_paths(v, paths, refs),
-                }
-            }
-        }
-        serde_json::Value::Array(items) => items.iter().for_each(|v| collect_state_paths(v, paths, refs)),
-        _ => {}
-    }
-}
-
 /// The brand palette a manufacturer's canvases render with: the matched `BuildingBlocks_Style` record's name and its
 /// `colorStyles` by `BB_ColorStyle` index (an unauthored slot is `None`).
 pub(crate) fn manufacturer_colour_styles(db: &Database<'_>, manufacturer_id: &str) -> Option<(String, Vec<Option<[u8; 4]>>)> {
@@ -397,56 +355,6 @@ pub(crate) fn shared_ui_fonts(p4k: &MappedP4k) -> Option<starbreaker_ui::swf_ass
     starbreaker_ui::pipeline::load_shared_fonts(&P4kSwfFetcher { p4k })
 }
 
-/// The manufacturer id the export gives a root entity's UI bindings (`decomposed.rs` `derive_manufacturer_id`), for a
-/// replay (`starbreaker ui render`) to render with the export's brand: `None` for a root without a manufacturer code
-/// (a hangar), whose panels render without a brand.
-pub fn root_manufacturer_id(root_entity_name: &str) -> Option<String> {
-    crate::decomposed::derive_manufacturer_id(root_entity_name)
-}
-
-/// The engine values `binding`'s owner pushes into its canvas for one render (`UiBindingView::binding_values`): its
-/// user variables by name (a localization key localized through `loc`, as the engine pushes the string; an unknown
-/// key stays the key) and every state type's `state.<type>.<state>` booleans: each type in its default state, except
-/// the types `states` name (`(type, state)` pairs), in those states. Empty: the default render (every type at rest).
-pub(crate) fn ui_binding_values(
-    binding: &UiBinding,
-    states: &[(&str, &str)],
-    loc: &HashMap<String, String>,
-) -> Vec<(String, starbreaker_ui::canvas::Value)> {
-    use crate::types::UiUserValue;
-    use starbreaker_ui::canvas::Value;
-    let mut values: Vec<(String, Value)> = binding
-        .user_variables
-        .iter()
-        .map(|variable| {
-            let value = match &variable.value {
-                UiUserValue::Bool(v) => Value::Bool(*v),
-                UiUserValue::Int(v) => Value::Int(*v),
-                UiUserValue::Float(v) => Value::Float(*v),
-                UiUserValue::String(v) => Value::Str(v.clone()),
-                UiUserValue::Loc(key) => Value::Str(
-                    loc.get(&key.trim_start_matches('@').to_ascii_lowercase())
-                        .cloned()
-                        .unwrap_or_else(|| key.clone()),
-                ),
-            };
-            (variable.name.clone(), value)
-        })
-        .collect();
-    // Every state type sits in its default state, except those `states` name: the engine pushes one boolean per
-    // state, the current one true (a door pad at rest is DoorClosed, DoorUnlocked, PowerNormal, ...).
-    for ty in &binding.state_types {
-        let active = states
-            .iter()
-            .find(|(state_type, _)| *state_type == ty.name)
-            .map(|(_, state)| *state)
-            .unwrap_or(ty.default_state.as_str());
-        for name in &ty.states {
-            values.push((format!("state.{}.{}", ty.name, name), Value::Bool(name == active)));
-        }
-    }
-    values
-}
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Helpers

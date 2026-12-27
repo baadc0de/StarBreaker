@@ -239,8 +239,11 @@ pub(crate) fn refresh_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &
     let audio_json = format!("{prefix}audio.json");
     files.retain(|f| f.relative_path != audio_json);
     let present: std::collections::HashSet<String> = files.iter().map(|f| f.relative_path.clone()).collect();
-    for (path, bytes) in scratch.into_files() {
+    for (path, stored) in scratch.into_files() {
         if path == audio_json || (path.starts_with(&format!("{AUDIO_DIR}/")) && !present.contains(&path)) {
+            let crate::decomposed::StoredBytes::Mem(bytes) = stored else {
+                unreachable!("audio refresh uses an in-memory output map")
+            };
             files.push(crate::ExportedFile { kind: crate::decomposed::classify_exported_file_kind(&path), relative_path: path, bytes });
         }
     }
@@ -249,7 +252,7 @@ pub(crate) fn refresh_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &
 /// Collect the package's triggers and rooms, build `audio.json` and add it and its media to `files`.
 pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut crate::decomposed::OutputFiles, package_name: &str) {
     let scene_path = format!("Packages/{package_name}/scene.json");
-    let Some(scene) = files.get(&scene_path).and_then(|b| serde_json::from_slice::<Json>(b).ok()) else { return };
+    let Some(scene) = files.get(&scene_path).and_then(|b| serde_json::from_slice::<Json>(&b).ok()) else { return };
     let mut triggers: BTreeSet<String> = BTreeSet::new();
     fn add(t: Option<&str>, set: &mut BTreeSet<String>) {
         if let Some(t) = t.filter(|t| !t.is_empty()) {
@@ -286,11 +289,11 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
         }
     }
     let clip_prefix = format!("Packages/{package_name}/");
-    for (path, bytes) in files.iter() {
+    for path in files.keys() {
         if !path.starts_with(&clip_prefix) || !path.contains("/animations/") || !path.ends_with(".json") {
             continue;
         }
-        let Ok(clip) = serde_json::from_slice::<Json>(bytes) else { continue };
+        let Some(clip) = files.get(path).and_then(|bytes| serde_json::from_slice::<Json>(&bytes).ok()) else { continue };
         let clips = if clip.is_array() { clip.as_array().cloned().unwrap_or_default() } else { vec![clip] };
         for c in &clips {
             for src in c["sources"].as_array().into_iter().flatten().chain(std::iter::once(c)) {

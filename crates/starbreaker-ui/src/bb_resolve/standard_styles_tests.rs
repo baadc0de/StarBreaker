@@ -108,7 +108,7 @@ fn icon_instance(scene: &BbScene) -> &crate::bb_scene::BbNode {
 #[test]
 fn a_styled_boolean_slot_drives_the_templates_boolean_parameter() {
     let mut scene = host_scene();
-    expand_widget_standards(&mut scene, &fetcher(false));
+    expand_widget_standards(&mut scene, &fetcher(false), None);
     let host_id = scene.nodes.values().find(|n| n.name == "LightButton_Low").map(|n| n.id).expect("host");
     let raw = scene.nodes.get_mut(&host_id).and_then(|n| n.raw.as_object_mut()).expect("host raw");
     raw.insert(crate::bb_brand_apply::STYLED_PARAMS_KEY.into(), serde_json::json!({"Boolean:ParamInput1": true}));
@@ -127,7 +127,7 @@ fn a_styled_boolean_slot_drives_the_templates_boolean_parameter() {
 #[test]
 fn an_unstyled_slot_keeps_the_authored_parameter() {
     let mut scene = host_scene();
-    expand_widget_standards(&mut scene, &fetcher(false));
+    expand_widget_standards(&mut scene, &fetcher(false), None);
     assert!(route_styled_component_params(&mut scene).is_empty());
     finalize_widget_standard_fields(&mut scene, &crate::defaults::DefaultValueRegistry::default());
     assert!(!icon_instance(&scene).is_active);
@@ -139,7 +139,7 @@ fn an_unstyled_slot_keeps_the_authored_parameter() {
 fn standard_runtime_styles_use_the_default_styles_without_a_matching_brand() {
     let mut scene = host_scene();
     let fetch = fetcher(false);
-    expand_widget_standards(&mut scene, &fetch);
+    expand_widget_standards(&mut scene, &fetch, None);
     apply_standard_runtime_styles(&mut scene, None, None, Some("test"), crate::bb_brand_style::BrandClass::Env, &fetch, None);
     assert_eq!(icon_instance(&scene).padding.top, 7.0, "defaultStyles entry");
     let stray = scene.nodes.values().find(|n| n.name == "stray").expect("stray");
@@ -150,7 +150,7 @@ fn standard_runtime_styles_use_the_default_styles_without_a_matching_brand() {
 fn standard_runtime_styles_prefer_the_manufacturers_brand_container() {
     let mut scene = host_scene();
     let fetch = fetcher(true);
-    expand_widget_standards(&mut scene, &fetch);
+    expand_widget_standards(&mut scene, &fetch, None);
     apply_standard_runtime_styles(&mut scene, None, None, Some("test"), crate::bb_brand_style::BrandClass::Env, &fetch, None);
     assert_eq!(icon_instance(&scene).padding.top, 9.0, "brand entry");
 }
@@ -162,7 +162,7 @@ fn standard_runtime_styles_prefer_the_manufacturers_brand_container() {
 #[test]
 fn the_primary_kit_sheet_leaves_secondary_buttons_alone() {
     let mut scene = host_scene();
-    expand_widget_standards(&mut scene, &fetcher(false));
+    expand_widget_standards(&mut scene, &fetcher(false), None);
     let sheet = serde_json::json!({"_RecordValue_": {"entries": [padding_entry(13.0)]}});
     let fetch = |path: &str| -> Result<serde_json::Value, String> {
         if path.ends_with("sk_test/sk_test_buttonprimarystyles.json") {
@@ -198,7 +198,7 @@ fn standard_runtime_styles_start_from_the_standards_shared_sheet() {
             Err(format!("no record for '{path}'"))
         }
     };
-    expand_widget_standards(&mut scene, &fetch);
+    expand_widget_standards(&mut scene, &fetch, None);
     apply_standard_runtime_styles(&mut scene, None, None, Some("test"), crate::bb_brand_style::BrandClass::Env, &fetch, None);
     assert_eq!(icon_instance(&scene).padding.top, 5.0, "shared sheet entry");
 }
@@ -292,7 +292,7 @@ fn host_scene_nodes() -> serde_json::Value {
 #[test]
 fn styled_slots_route_by_exact_family_and_create_declared_parameters() {
     let mut scene = host_scene();
-    expand_widget_standards(&mut scene, &fetcher(false));
+    expand_widget_standards(&mut scene, &fetcher(false), None);
     let host_id = scene.nodes.values().find(|n| n.name == "LightButton_Low").map(|n| n.id).expect("host");
     let raw = scene.nodes.get_mut(&host_id).and_then(|n| n.raw.as_object_mut()).expect("host raw");
     raw.insert(crate::bb_brand_apply::STYLED_PARAMS_KEY.into(), serde_json::json!({"Number:ParamInput1": 3.6}));

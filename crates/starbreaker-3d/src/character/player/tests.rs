@@ -132,6 +132,19 @@ fn nested_provenance_is_scoped_to_its_package() {
     assert_eq!(file.bytes, b"synthetic");
 }
 
+/// A nested item export writes its stamp in its own package; the player kit
+/// keeps one stamp, in the player package.
+#[test]
+fn nested_package_stamp_moves_to_the_player_package() {
+    let mut file = crate::ExportedFile {
+        relative_path: "Packages/item_package/.export_stamp.json".into(),
+        bytes: b"synthetic".to_vec(),
+        kind: crate::ExportedFileKind::PackageManifest,
+    };
+    export::relocate_provenance(&mut file, "Packages/synthetic");
+    assert_eq!(file.relative_path, "Packages/synthetic/.export_stamp.json");
+}
+
 #[test]
 fn nested_assets_are_rebased_without_changing_source_paths() {
     let mut scene = json!({"mesh_asset":"Data/Objects/synthetic.glb","material_sidecar":"Data/Objects/synthetic.materials.json","geometry_path":"Objects/synthetic.skin"});
@@ -317,4 +330,25 @@ fn flashlight_cookie_sources_are_distinct_and_skip_empty_paths() {
         "unlit":{"lightCookie":{"_Type_":"GlobalResourceMaterial","path":""}}}});
     assert_eq!(flashlight::cookie_sources(&entry), ["textures/synthetic_a.tif", "textures/synthetic_b.tif"]);
     assert!(flashlight::cookie_sources(&json!({"params":{}})).is_empty());
+}
+
+
+#[test]
+fn chrparams_dba_rule_reaches_the_top_folder_like_the_engine() {
+    // `dir/*/*.dba` matches any depth including `dir` itself (WOR-2082).
+    let dbs = vec!["data/animations/synthetic/*/*.dba".to_string()];
+    let files = vec![("*".to_string(), "data/animations/synthetic/*/*.caf".to_string())];
+    let names = [
+        "Data/Animations/synthetic/top_level.dba",
+        "Data/Animations/synthetic/sub/deep/nested.dba",
+        "Data/Animations/synthetic_other/outside.dba",
+        "Data/Animations/synthetic/sub/Loose.caf",
+    ];
+    let (loose, dbas) = sources::select(names, &files, &dbs);
+    assert_eq!(
+        dbas,
+        vec!["Data/Animations/synthetic/sub/deep/nested.dba", "Data/Animations/synthetic/top_level.dba"]
+    );
+    assert_eq!(loose.get("loose").map(String::as_str), Some("Data/Animations/synthetic/sub/Loose.caf"));
+    assert_eq!(loose.len(), 1);
 }

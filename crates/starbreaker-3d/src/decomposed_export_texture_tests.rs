@@ -12,7 +12,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
     sub.texture_slots.clear();
     sub.diffuse_tex = Some("Data/Test/synthetic_ddna.tif".into());
     sub.normal_tex = sub.diffuse_tex.clone();
-    let mut mesh = super::super::tests::sample_mesh(vec![crate::types::SubMesh {
+    let mut mesh = super::super::tests::sample_mesh(vec![crate::types::SubMesh { zone: None,
         material_name: Some(sub.name.clone()),
         material_id: 0,
         source_material_id: None,
@@ -51,6 +51,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
         physics_grid: None,
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
+        landing: None,
     };
     let opts = ExportOptions {
         kind: crate::ExportKind::Decomposed,
@@ -217,6 +218,10 @@ fn a_promoted_interior_child_is_loaded_without_its_textures() {
                 lights: Vec::new(),
                 room_volumes: Vec::new(),
                 audio: Default::default(),
+                environment_probes: Vec::new(),
+                fog_volumes: Vec::new(),
+                projectors: Vec::new(),
+                projector_refusals: Vec::new(),
                 palette: None,
                 proximity_sensors: Vec::new(),
                 inventory_containers: Vec::new(),

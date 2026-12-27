@@ -43,6 +43,10 @@ pub(super) struct UiRenderKey {
     owner_source_file: Option<String>,
     screen_aspect_bits: Option<u32>,
     texture_aspect_bits: Option<u32>,
+    owner_brand_style: Option<String>,
+    mfd_background_enabled: Option<bool>,
+    mfd_holographic: Option<bool>,
+    rtt_stage_bits: Option<(u32, u32)>,
     /// The owner's user variables, serialized (two door pads hiding different controls render differently).
     user_variables: String,
     /// The owner's state machine, serialized: every render pins each type's default state.
@@ -67,6 +71,10 @@ pub(super) fn ui_render_key(binding: &UiBinding, states: &[(&str, &str)]) -> UiR
         owner_source_file: binding.owner_source_file.clone(),
         screen_aspect_bits: binding.ui_screen_aspect_w_over_h.map(f32::to_bits),
         texture_aspect_bits: binding.ui_texture_aspect_w_over_h.map(f32::to_bits),
+        owner_brand_style: binding.owner_brand_style.clone(),
+        mfd_background_enabled: binding.mfd_background_enabled,
+        mfd_holographic: binding.mfd_holographic,
+        rtt_stage_bits: binding.ui_rtt_stage.map(|stage| (stage.field_of_view_deg.to_bits(), stage.card_stage_radius_m.to_bits())),
         user_variables: serde_json::to_string(&binding.user_variables).unwrap_or_default(),
         state_types: serde_json::to_string(&binding.state_types).unwrap_or_default(),
         states: states.iter().map(|(t, s)| (t.to_string(), s.to_string())).collect(),

@@ -35,6 +35,8 @@ pub(super) struct ControllerScopes {
     tags: HashMap<String, Vec<String>>,
     /// The context by scope name.
     contexts: HashMap<String, String>,
+    /// Authored metadata for export, keyed the same way as scope matching.
+    scope_defs: HashMap<String, Value>,
 }
 
 impl ControllerScopes {
@@ -60,8 +62,21 @@ impl ControllerScopes {
                         result.fragments.insert(name, all);
                     }
                     "ScopeDefs" => {
-                        result.contexts.insert(name.clone(), words(node, "context").concat());
-                        result.tags.insert(name, lower_tags(words(node, "tags")));
+                        let context = words(node, "context").concat();
+                        let tags = words(node, "tags");
+                        let mut scope = serde_json::json!({"tags": tags});
+                        if !context.is_empty() {
+                            scope["context"] = serde_json::json!(context);
+                        }
+                        if let Some(layer) = xml.node_attributes(node)
+                            .find(|(key, _)| key.eq_ignore_ascii_case("layer"))
+                            .and_then(|(_, layer)| layer.parse::<i64>().ok())
+                        {
+                            scope["layer"] = serde_json::json!(layer);
+                        }
+                        result.scope_defs.insert(name.clone(), scope);
+                        result.contexts.insert(name.clone(), context);
+                        result.tags.insert(name, lower_tags(tags));
                     }
                     _ => {}
                 }
@@ -80,6 +95,13 @@ impl ControllerScopes {
 
     fn tags_of(&self, scope: &str) -> &[String] {
         self.tags.get(&scope.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or_default()
+    }
+
+    fn scope_definition(&self, name: &str) -> Value {
+        let mut scope = self.scope_defs.get(&name.to_ascii_lowercase()).cloned()
+            .unwrap_or_else(|| serde_json::json!({"tags": []}));
+        scope["name"] = serde_json::json!(name);
+        scope
     }
 }
 
@@ -140,6 +162,7 @@ pub(super) fn assign_option_scopes(options: &mut [Value], controller: &Controlle
             let waits = now.is_empty() && !later.is_empty();
             let chosen = if waits { later } else { now };
             options[index]["scopes"] = serde_json::json!(chosen);
+            options[index]["scope_defs"] = chosen.iter().map(|name| controller.scope_definition(name)).collect();
             if waits {
                 let missing = |tag: &&Value| {
                     let tag = tag.as_str().unwrap_or_default().to_ascii_lowercase();

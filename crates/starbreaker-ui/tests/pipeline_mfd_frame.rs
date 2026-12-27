@@ -161,6 +161,10 @@ fn mfd_binding<'a>(screen_name_key: Option<&'a str>) -> UiBindingView<'a> {
         texture_aspect_w_over_h: None,
         binding_values: &[],
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     }
 }
 
@@ -278,6 +282,10 @@ fn mfd_non_mfd_binding_still_uses_content_canvas() {
         texture_aspect_w_over_h: None,
         binding_values: &[],
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
     let inputs = inputs_with_binding(&binding, &fetcher, None);
 
@@ -316,6 +324,10 @@ fn mfd_frame_render_uses_content_when_same_guid() {
         texture_aspect_w_over_h: None,
         binding_values: &[],
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
     let inputs = inputs_with_binding(&binding, &fetcher, None);
 
@@ -419,6 +431,10 @@ fn stage_scaled_font_size(host_swf_path: Option<&str>) -> f32 {
         texture_aspect_w_over_h: None,
         binding_values: &[],
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
     let inputs = PipelineInputs {
         binding: &binding,

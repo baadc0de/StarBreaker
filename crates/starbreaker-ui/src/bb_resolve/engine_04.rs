@@ -1451,6 +1451,15 @@ fn button_large_component_standard_path() -> &'static str {
 /// (the IR gives the host itself no text).
 pub(crate) const LABEL_INSTANCED_KEY: &str = "_LabelInstanced_";
 
+/// Framework record path of the standard manufacturer-logo template
+/// (`ManufacturerLogoWidgetStandard`, record `8ae4ab04-…`). The engine's
+/// `WidgetManufacturerLogo` constructor names this record by GUID, so the
+/// widget type → template link is native, not authored (see
+/// `docs/ui-fallback-register.md`, Active Fallbacks).
+fn manufacturer_logo_widget_standard_path() -> &'static str {
+    "file://./../../../../../../../libs/foundry/records/ui/buildingblocks/modularkit/standard/widgets/manufacturerlogowidgetstandard.json"
+}
+
 /// Framework record path of the tag database.
 pub(crate) fn tag_database_path() -> &'static str {
     "file://./../../../../../../../libs/foundry/records/tagdatabase/tagdatabase.tagdatabase.json"
@@ -1465,8 +1474,18 @@ fn implicit_host_tag_name(ty: &BbNodeType) -> Option<&'static str> {
         BbNodeType::ComponentGeneralButton => Some("general-button-primary"),
         BbNodeType::ComponentGeneralButtonSecondary => Some("general-button-secondary"),
         BbNodeType::ComponentGeneralButtonLarge => Some("general-button-large"),
+        // The `WidgetManufacturerLogo` constructor adds this tag (by GUID) to
+        // the widget; the logo standard's brand entries gate on it as parent.
+        ty if is_manufacturer_logo(ty) => Some("manufacturer-logo"),
         _ => None,
     }
+}
+
+fn is_manufacturer_logo(ty: &BbNodeType) -> bool {
+    matches!(
+        ty,
+        BbNodeType::Other(kind) if kind.eq_ignore_ascii_case("BuildingBlocks_WidgetManufacturerLogo")
+    )
 }
 
 /// Resolve a tag's `_RecordId_` from the tag database by its `tagName`.
@@ -1930,11 +1949,13 @@ pub(crate) fn is_standard_host(ty: &BbNodeType) -> bool {
 
 /// Phase 1: expand standard templates under their host widgets. Returns the
 /// expanded templates' own `embeddedStyles` entries that participate in the
-/// scene's style application (currently the scrollbar's `RootShow` gate; the
-/// icon/button standards keep their pre-existing entry-less behaviour).
+/// scene's style application (the scrollbar's `RootShow` gate, the button
+/// standards' state entries, and the manufacturer-logo standard's brand entry
+/// for `brand_identifier` — the active canvas style, e.g. `s_aegs_env`).
 pub(crate) fn expand_widget_standards(
     scene: &mut BbScene,
     fetch_by_path: &dyn Fn(&str) -> Result<serde_json::Value, String>,
+    brand_identifier: Option<&str>,
 ) -> Vec<serde_json::Value> {
     let mut collected_embedded_entries: Vec<serde_json::Value> = Vec::new();
     let hosts: Vec<(BbNodeId, BbNodeType)> = scene
@@ -1946,8 +1967,9 @@ pub(crate) fn expand_widget_standards(
                 BbNodeType::WidgetIcon
                     | BbNodeType::ComponentGeneralButton
                     | BbNodeType::ComponentGeneralButtonSecondary
-                    | BbNodeType::ComponentGeneralButtonLarge
-            ) || is_scrollbar_component(&node.ty))
+            | BbNodeType::ComponentGeneralButtonLarge
+            ) || is_scrollbar_component(&node.ty)
+                || is_manufacturer_logo(&node.ty))
                 && node.is_active
         })
         .map(|(id, node)| (*id, node.ty.clone()))
@@ -1978,6 +2000,7 @@ pub(crate) fn expand_widget_standards(
                 button_secondary_component_standard_path()
             }
             ref ty if is_scrollbar_component(ty) => scrollbar_component_standard_path(host),
+            ref ty if is_manufacturer_logo(ty) => manufacturer_logo_widget_standard_path(),
             _ => continue,
         };
         if !proxy_root_tag.is_empty() && has_expanded_instance(scene, host, &proxy_root_tag) {
@@ -2075,6 +2098,8 @@ pub(crate) fn expand_widget_standards(
             // at-rest assumption is corrected by the layout-time scroll
             // model, which hides the bar again when nothing overflows.
             ref ty if is_scrollbar_component(ty) => vec![("_Show", ParamValue::Bool(true))],
+            // The logo standard has no component parameters.
+            ref ty if is_manufacturer_logo(ty) => Vec::new(),
             _ => continue,
         };
         inject_standard_params(&mut child_scene, host_id, &params);
@@ -2094,6 +2119,20 @@ pub(crate) fn expand_widget_standards(
                 | BbNodeType::ComponentGeneralButtonLarge
         ) {
             collected_embedded_entries.extend(template_embedded_style_entries(&template_json));
+        }
+        // The logo standard's SvgPath/IsActive live in its brandStyles, keyed
+        // by the canvas style the logo sits under; no brand match leaves the
+        // template root inactive (the engine draws nothing either).
+        if is_manufacturer_logo(&host_ty)
+            && let Some(brand) = crate::bb_brand_style::resolve_brand_identity(
+                &template_json,
+                brand_identifier,
+                None,
+                crate::bb_brand_style::BrandClass::Env,
+                crate::bb_brand_style::BrandPolicy::Default,
+            )
+        {
+            collected_embedded_entries.extend(brand.entries.iter().cloned());
         }
         let band_base = expansion_band_for_host_type(&host_ty);
         merge_child_scene(scene, child_scene, "", Some(host_id), Some(band_base));

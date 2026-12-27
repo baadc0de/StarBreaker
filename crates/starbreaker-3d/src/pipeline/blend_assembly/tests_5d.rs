@@ -46,6 +46,7 @@ fn assign_decal_materials_basic() {
         physics_grid: None,
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
+        landing: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -91,6 +92,7 @@ fn assign_decal_materials_no_materials() {
         physics_grid: None,
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
+        landing: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -136,6 +138,7 @@ fn assign_decal_materials_empty_mesh() {
         physics_grid: None,
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
+        landing: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -208,6 +211,7 @@ fn assign_decal_materials_multiple_children() {
                 no_rotation: false,
                 offset_position: [0.0, 0.0, 0.0],
                 offset_rotation: [0.0, 0.0, 0.0],
+                offset_in_owner_frame: false,
                 detach_direction: [0.0, 0.0, 0.0],
                 port_flags: "".to_string(),
                 port_path: None,
@@ -223,6 +227,7 @@ fn assign_decal_materials_multiple_children() {
         physics_grid: None,
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
+        landing: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);
@@ -299,6 +304,7 @@ fn assign_decal_materials_with_child_mesh() {
                 no_rotation: false,
                 offset_position: [0.0, 0.0, 0.0],
                 offset_rotation: [0.0, 0.0, 0.0],
+                offset_in_owner_frame: false,
                 detach_direction: [0.0, 0.0, 0.0],
                 port_flags: "".to_string(),
                 port_path: None,
@@ -314,6 +320,7 @@ fn assign_decal_materials_with_child_mesh() {
         physics_grid: None,
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
+        landing: None,
     };
 
     let result = assign_decal_materials_to_vertex_groups(&input);

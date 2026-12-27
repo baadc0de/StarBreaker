@@ -108,7 +108,7 @@ fn expansion_fetcher(path: &str) -> Result<serde_json::Value, String> {
 #[test]
 fn button_expansion_forwards_host_icon_identity_to_icon_instance() {
     let mut scene = button_host_scene();
-    expand_widget_standards(&mut scene, &expansion_fetcher);
+    expand_widget_standards(&mut scene, &expansion_fetcher, None);
 
     let icon_instance = scene
         .nodes
@@ -148,7 +148,7 @@ fn button_expansion_forwards_host_icon_identity_to_icon_instance() {
 #[test]
 fn button_expansion_clears_host_icon_fallback() {
     let mut scene = button_host_scene();
-    expand_widget_standards(&mut scene, &expansion_fetcher);
+    expand_widget_standards(&mut scene, &expansion_fetcher, None);
 
     let host = scene
         .nodes
@@ -170,7 +170,7 @@ fn button_expansion_clears_host_icon_fallback() {
 #[test]
 fn button_expansion_injects_host_anchor_to_parent_params() {
     let mut scene = button_host_scene();
-    expand_widget_standards(&mut scene, &expansion_fetcher);
+    expand_widget_standards(&mut scene, &expansion_fetcher, None);
 
     let synth: Vec<_> = scene
         .operations
@@ -238,7 +238,7 @@ fn primary_expansion_fetcher(path: &str) -> Result<serde_json::Value, String> {
 #[test]
 fn primary_button_expansion_forwards_host_icon_identity() {
     let mut scene = primary_button_host_scene();
-    expand_widget_standards(&mut scene, &primary_expansion_fetcher);
+    expand_widget_standards(&mut scene, &primary_expansion_fetcher, None);
 
     let icon_instance = scene
         .nodes
@@ -381,7 +381,7 @@ fn large_expansion_fetcher(path: &str) -> Result<serde_json::Value, String> {
 #[test]
 fn large_button_expands_from_its_component_standard_in_the_second_band() {
     let mut scene = large_button_host_scene();
-    expand_widget_standards(&mut scene, &large_expansion_fetcher);
+    expand_widget_standards(&mut scene, &large_expansion_fetcher, None);
 
     let host_id = scene
         .nodes
@@ -418,7 +418,7 @@ fn large_button_expands_from_its_component_standard_in_the_second_band() {
 #[test]
 fn large_button_label_follows_the_hosts_bound_label_parameter() {
     let mut scene = large_button_host_scene();
-    expand_widget_standards(&mut scene, &large_expansion_fetcher);
+    expand_widget_standards(&mut scene, &large_expansion_fetcher, None);
     let text = scene
         .nodes
         .values()
@@ -452,7 +452,7 @@ fn large_button_label_follows_the_hosts_bound_label_parameter() {
 #[test]
 fn modular_kit_sheets_include_the_large_button_sheet() {
     let mut scene = large_button_host_scene();
-    expand_widget_standards(&mut scene, &large_expansion_fetcher);
+    expand_widget_standards(&mut scene, &large_expansion_fetcher, None);
     let sheet = serde_json::json!({
         "_RecordValue_": {"entries": [{
             "_Type_": "BuildingBlocks_StyleEntry", "name": "test",
@@ -600,7 +600,7 @@ fn scrollbar_fetcher(path: &str) -> Result<serde_json::Value, String> {
 #[test]
 fn scrollbar_expansion_pairs_thumb_with_target_view() {
     let mut scene = scrollbar_host_scene();
-    let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher);
+    let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher, None);
 
     let thumb = scene
         .nodes
@@ -637,7 +637,7 @@ fn scrollbar_expansion_pairs_thumb_with_target_view() {
 #[test]
 fn scrollbar_show_chain_activates_component_root() {
     let mut scene = scrollbar_host_scene();
-    let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher);
+    let entries = expand_widget_standards(&mut scene, &scrollbar_fetcher, None);
     crate::bb_bindings::resolve_state_tags_into_scene(&mut scene, &Default::default());
     let empty_raw = serde_json::json!({});
     let brand = bb_brand_style::BrandStyle {
@@ -764,4 +764,158 @@ fn host_icon_position_is_numbered_by_the_templates_tag_switch() {
     assert_eq!(template_enum_param_index(&template, &tags, "IconPosition", "Left"), Some(3));
     assert_eq!(template_enum_param_index(&template, &tags, "IconPosition", "Centre"), None);
     assert_eq!(template_enum_param_index(&template, &tags, "FillStyle", "Top"), None);
+}
+
+
+fn manufacturer_logo_template_fixture() -> serde_json::Value {
+    let brand = |style: &str, svg: &str| {
+        serde_json::json!({
+            "_Type_": "BuildingBlocks_BrandStyles",
+            "brandIdentifier": format!("file://./../../../../libs/foundry/records/ui/buildingblocks/styles/{style}.json"),
+            "entries": [{
+                "_Type_": "BuildingBlocks_StyleEntry",
+                "name": "Root",
+                "conditionsList": [{
+                    "_Type_": "BuildingBlocks_StyleConditionList",
+                    "conditions": [
+                        {"_Type_": "BuildingBlocks_StyleSelectorConditionTag",
+                         "tag": {"_RecordId_": "21788313-6aff-45b4-a3ad-fdc62b1cf849"}},
+                        {"_Type_": "BuildingBlocks_StyleSelectorConditionParent",
+                         "conditions": [{"_Type_": "BuildingBlocks_StyleSelectorConditionTag",
+                                         "tag": {"_RecordId_": "d852003b-ea8d-4f3c-a916-a3eeed8e81ab"}}]}
+                    ]
+                }],
+                "modifiers": [
+                    {"_Type_": "BuildingBlocks_FieldModifierString", "field": "SvgPath", "value": svg},
+                    {"_Type_": "BuildingBlocks_FieldModifierBoolean", "field": "IsActive", "value": true}
+                ]
+            }]
+        })
+    };
+    serde_json::json!({
+        "_RecordName_": "BuildingBlocks_Canvas.ManufacturerLogoWidgetStandard",
+        "_RecordId_": "8ae4ab04-2d66-4366-980d-d80cc0467d83",
+        "_RecordValue_": {
+            "_Type_": "BuildingBlocks_Canvas",
+            "size": {"_Type_": "Vec3", "x": 1920.0, "y": 1080.0, "z": 0.0},
+            "brandStyles": [
+                brand("s_test_one", "UI/Test/logo_one.svg"),
+                brand("s_test_two", "UI/Test/logo_two.svg")
+            ],
+            "scene": [{
+                "_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_WidgetCustomShape",
+                "name": "ComponentRoot", "isActive": false,
+                "styleTags": [{"_RecordId_": "21788313-6aff-45b4-a3ad-fdc62b1cf849"}],
+                "svgFill": {"_Type_": "BuildingBlocks_SvgFill", "svgPath": "", "renderShape": true,
+                            "scalingBehavior": "Contain", "containPositionX": 0.0, "containPositionY": 0.0}
+            }],
+            "operations": []
+        }
+    })
+}
+
+
+#[test]
+fn manufacturer_logo_expands_standard_and_takes_brand_svg_from_canvas_style() {
+    let style_url = "file://./../../../../libs/foundry/records/ui/buildingblocks/styles/s_test_two.json";
+    let host = serde_json::json!({
+        "_RecordName_": "BuildingBlocks_Canvas.test_logo_host",
+        "_RecordId_": "00000000-0000-0000-0000-00000000c0a1",
+        "_RecordValue_": {
+            "_Type_": "BuildingBlocks_Canvas",
+            "size": {"_Type_": "Vec3", "x": 400.0, "y": 400.0, "z": 0.0},
+            "style": style_url,
+            "scene": [
+                {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "name": "root"},
+                {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_WidgetManufacturerLogo",
+                 "name": "logo_Logo", "parent": "_PointsTo_:ptr:1",
+                 "canvas": null, "overrideColor": false, "colorStyle": null}
+            ],
+            "operations": []
+        }
+    });
+    let fetch = |path: &str| -> Result<serde_json::Value, String> {
+        if path == tag_database_path() {
+            Ok(serde_json::json!({"tags": [
+                {"tagName": "canvas-proxy-root", "_RecordId_": "21788313-6aff-45b4-a3ad-fdc62b1cf849"},
+                {"tagName": "manufacturer-logo", "_RecordId_": "d852003b-ea8d-4f3c-a916-a3eeed8e81ab"}
+            ]}))
+        } else if path == manufacturer_logo_widget_standard_path() {
+            Ok(manufacturer_logo_template_fixture())
+        } else if path == style_url {
+            Ok(serde_json::json!({"_RecordName_": "BuildingBlocks_Style.s_test_two",
+                                  "_RecordValue_": {"_Type_": "BuildingBlocks_Style"}}))
+        } else {
+            Err(format!("test fetcher: no record for '{path}'"))
+        }
+    };
+    let scene = crate::bb_resolve::resolve_canvas_graph(&host, None, &fetch)
+        .expect("host canvas resolves");
+
+    let logo_root = scene
+        .nodes
+        .values()
+        .find(|n| n.name == "ComponentRoot" && matches!(n.ty, BbNodeType::WidgetCustomShape))
+        .expect("the logo widget must host the expanded ManufacturerLogoWidgetStandard root");
+    let host_id = scene
+        .nodes
+        .values()
+        .find(|n| n.name == "logo_Logo")
+        .map(|n| n.id)
+        .expect("host survives");
+    assert_eq!(logo_root.parent, Some(host_id), "template root parents to the logo widget");
+    assert!(logo_root.is_active, "the brand entry activates the template root");
+    assert_eq!(
+        logo_root.raw.get("SvgPath").and_then(|v| v.as_str()),
+        Some("UI/Test/logo_two.svg"),
+        "the active canvas style's brand entry supplies the SVG"
+    );
+}
+
+#[test]
+fn canvas_merge_keeps_child_second_band_ids_out_of_primary_band() {
+    let canvas = |name: &str| {
+        parse_bb_canvas(&serde_json::json!({
+            "_RecordValue_": {
+                "_Type_": "BuildingBlocks_Canvas",
+                "size": {"x": 1.0, "y": 1.0},
+                "scene": [
+                    {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "name": name}
+                ]
+            }
+        }))
+        .expect("canvas should parse")
+    };
+    let merged_id = |scene: &BbScene, name: &str| -> BbNodeId {
+        scene.nodes.values().find(|n| n.name == name).expect("merged node present").id
+    };
+    // A child canvas that already holds one expansion in `band`.
+    let expanded_child = |root: &str, leaf: &str, band: BbNodeId| {
+        let mut c = canvas(root);
+        merge_child_scene(&mut c, canvas(leaf), "", None, Some(band));
+        c
+    };
+
+    let mut base = canvas("root");
+    merge_child_scene(&mut base, expanded_child("b", "existing", EXPANSION_ID_BASE), "", None, None);
+    let existing_solo = merged_id(&base, "existing");
+
+    let mut with_new = canvas("root");
+    merge_child_scene(
+        &mut with_new,
+        expanded_child("a", "new_type", EXPANSION_ID_BASE_SECOND),
+        "",
+        None,
+        None,
+    );
+    merge_child_scene(&mut with_new, expanded_child("b", "existing", EXPANSION_ID_BASE), "", None, None);
+    assert!(
+        merged_id(&with_new, "new_type") >= EXPANSION_ID_BASE_SECOND,
+        "a nested canvas's second-band node stays in the second band"
+    );
+    assert_eq!(
+        merged_id(&with_new, "existing"),
+        existing_solo,
+        "a sibling canvas's primary-band id is invariant to a second-band node merged before it"
+    );
 }

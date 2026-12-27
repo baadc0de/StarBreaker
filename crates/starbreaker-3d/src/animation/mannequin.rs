@@ -1,5 +1,7 @@
 //! Mannequin ADB (Animation Database) fragment reading and JSON serialization.
 //! Which option of a fragment plays in which scope is `scopes`'s.
+//! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
+//! (`scope_defs`: context, layer, tags), read by `read_controller_scopes`.
 
 use std::collections::HashMap;
 
@@ -129,11 +131,13 @@ fn mannequin_fragment_json(
         "tags": split_tag_list(attrs.get("Tags").copied().unwrap_or_default()),
         "frag_tags": split_tag_list(attrs.get("FragTags").copied().unwrap_or_default()),
         "blend_out_duration": parse_f32_attr(attrs.get("BlendOutDuration").copied()),
-        "option_weight": parse_f32_attr(attrs.get("OptionWeight").copied()),
         "animations": animations,
     });
     if !procedurals.is_empty() {
         fragment["procedurals"] = serde_json::Value::Array(procedurals);
+    }
+    if let Some(weight) = parse_f32_attr(attrs.get("OptionWeight").copied()) {
+        fragment["option_weight"] = serde_json::json!(weight);
     }
     fragment
 }
@@ -292,36 +296,7 @@ pub fn dump_mannequin_adb_to_json(
     }))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn a_procedural_starts_after_the_exit_times_before_it_in_its_own_layer() {
-        let text = r#"<AnimDB><FragmentList><Gear>
-            <Fragment BlendOutDuration="0.2" Tags="Leg" FragTags="Deploy">
-                <AnimLayer><Blend ExitTime="0" StartTime="0" Duration="0"/><Animation name="gear_out"/></AnimLayer>
-                <ProcLayer>
-                    <Blend ExitTime="0.5" StartTime="0" Duration="0.2"/>
-                    <Procedural type="Audio"><ProceduralParams><StartTrigger value="unlock"/></ProceduralParams></Procedural>
-                    <Blend ExitTime="1.25" StartTime="0" Duration="0.2"/>
-                    <Procedural type="Audio"><ProceduralParams><StartTrigger value="lock"/></ProceduralParams></Procedural>
-                    <Blend ExitTime="0.25" StartTime="0" Duration="0.2"/>
-                    <Procedural type=""/>
-                </ProcLayer>
-                <ProcLayer>
-                    <Blend StartTime="0" Duration="0.2"/>
-                    <Procedural type="Audio"><ProceduralParams><StartTrigger value="hiss"/></ProceduralParams></Procedural>
-                </ProcLayer>
-            </Fragment></Gear></FragmentList></AnimDB>"#;
-        let bytes = crate::test_xml::encode(text);
-        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
-        let mut fragments = Vec::new();
-        collect_mannequin_fragments(&xml, xml.root(), None, false, &mut fragments);
-        assert_eq!(fragments.len(), 1);
-        assert_eq!((&fragments[0]["fragment"], &fragments[0]["tags"][0]), (&"Gear".into(), &"Leg".into()));
-        let sounds: Vec<(&str, f64, Option<f64>)> = fragments[0]["procedurals"].as_array().unwrap().iter()
-            .map(|p| (p["params"]["StartTrigger"].as_str().unwrap_or(""), p["time"].as_f64().unwrap(), p["end"].as_f64())).collect();
-        assert_eq!(sounds, [("unlock", 0.5, Some(1.75)), ("lock", 1.75, Some(2.0)), ("", 2.0, None), ("hiss", 0.0, None)]);
-    }
-}
+#[cfg(test)]
+#[path = "mannequin_tests.rs"]
+mod tests;

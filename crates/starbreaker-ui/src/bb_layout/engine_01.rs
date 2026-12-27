@@ -158,9 +158,10 @@ pub fn layout(scene: &BbScene, target_w: u32, target_h: u32) -> LayoutResult {
 /// applied (the g-force / velocity ball gauges author 16:9 but their screen is
 /// square), so the square `aspectRatio` ball-area covers the screen while the
 /// readouts crop. A no-op when aspects match (cover == contain) and for
-/// `aspectOverrides*` / `auto` canvases, which FILL the target regardless of `cover_fit`:
-/// `auto` non-uniformly (`sx`/`sy` — the compass authors it on its wide screen),
-/// `aspectOverrides*` with square units (the overridden axis absorbs the aspect).
+/// `aspectOverrides*` / `auto` canvases, which FILL the target regardless of
+/// `cover_fit`: `auto` fills non-uniformly (`sx`/`sy`), `aspectOverridesWidth`
+/// keeps the authored height, and `aspectOverridesHeight` uses square units
+/// at the authored width scale.
 pub fn layout_with_animation_sample(
     scene: &BbScene,
     target_w: u32,
@@ -173,18 +174,34 @@ pub fn layout_with_animation_sample(
         let sx = target_w as f32 / scene.canvas_size.0;
         let sy = target_h as f32 / scene.canvas_size.1;
         match scene.coordinate_method {
-            // `auto` fills the target like `aspectOverrides*` (non-uniform `sx`/`sy`,
-            // root = full target) — NOT the uniform contain/cover of `useRaw`. The
+            // `auto` fills the target (non-uniform `sx`/`sy`, root = full
+            // target) — NOT the uniform contain/cover of `useRaw`. The
             // compass authors `auto` on a wide screen with a 16:9 canvas; without
             // filling, its bottom-anchored tick band overflows the shorter target and
             // crops off-screen. No frozen cockpit screen is `auto` (they are `useRaw`
             // / `aspectOverridesWidth`), so this only changes the compass.
-            // `aspectOverrides*`: the target's aspect replaces the named canvas axis and the
-            // other stays authored, so one canvas unit is square — `sy` when the width is
-            // overridden, `sx` when the height is (a Fixed 90 x 90 icon stays square on a
-            // portrait door pad). `auto` fills non-uniformly (above).
-            BbCoordinateMethod::AspectOverridesWidth => (Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 }, sy, sy, sx.min(sy)),
-            BbCoordinateMethod::AspectOverridesHeight => (Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 }, sx, sx, sx.min(sy)),
+            // `aspectOverridesWidth`: the authored HEIGHT is kept (`sy`) and the
+            // target aspect can make the width NARROWER, never wider: the canvas
+            // is `min(canvas_w, canvas_h × aspect)` units wide, so `sx' =
+            // max(sx, sy)` (root = full target). On a portrait annunciator
+            // column (aspect 0.223) the 5-button row is 241 units wide at one
+            // uniform scale and wraps to one button per line; on the wide
+            // Clipper strip (aspect 5.58) it stays 1920 units wide and the
+            // height is squeezed (`sx` 1, `sy` 0.32). Both as the fleet
+            // captures show (WOR-2029); a uniform `sy` made the wide strip's
+            // buttons and text ~9 % too big.
+            BbCoordinateMethod::AspectOverridesWidth => (
+                Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
+                sx.max(sy),
+                sy,
+                sy,
+            ),
+            BbCoordinateMethod::AspectOverridesHeight => (
+                Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
+                sx,
+                sx,
+                sx.min(sy),
+            ),
             BbCoordinateMethod::Auto => (
                 Rect { x: 0.0, y: 0.0, w: target_w as f32, h: target_h as f32 },
                 sx,
@@ -435,7 +452,8 @@ fn layout_node(
     let fills_body_background_surface = fills_body_background_surface(node);
     let width_value = sampled_sizing_value(&node.sizing.width, &node.raw, "SizeX", animation_sample_percent);
     let height_value = sampled_sizing_value(&node.sizing.height, &node.raw, "SizeY", animation_sample_percent);
-    let naive_w = resolve_value_for_node(node, &width_value, parent_inner.w, parent_inner.h, csx, true);
+    let naive_w = overlay_textfield_content_fit_width(node, &width_value, parent_inner.w, csx, scene)
+        .unwrap_or_else(|| resolve_value_for_node(node, &width_value, parent_inner.w, parent_inner.h, csx, true));
     let naive_h = resolve_value_for_node(node, &height_value, parent_inner.h, parent_inner.w, csy, false);
     let base_outer_w = if fills_body_background_surface {
         parent_inner.w
@@ -593,6 +611,12 @@ fn layout_node_with_rect(
     }
     draw_order.push(node_id);
 
+    // A nested `aspectOverridesWidth` canvas keeps its authored height and
+    // only narrows its width, even under a parent stretched to the screen
+    // mesh (WOR-2222; same rule as the top-level canvas above, with this
+    // node's inner rect as the target, WOR-2337).
+    let (csx, csy) = nested_canvas_scale(node, inner_rect, csx, csy).unwrap_or((csx, csy));
+
     // ── 5. Recurse into children ─────────────────────────────────────────────
     // If the sibling set includes synthetic node IDs (pointerless authored
     // nodes), keep authored order for equal layers. Otherwise keep the prior
@@ -610,14 +634,7 @@ fn layout_node_with_rect(
 
     // Detect FlexContainer layout policy — if present, use flex layout instead
     // of overlay for child positioning.
-    let flex_policy = node.raw.get("layoutPolicy").filter(|v| {
-        v.get("_Type_")
-            .and_then(|t| t.as_str())
-            .map(|t| t.contains("FlexContainer"))
-            .unwrap_or(false)
-    });
-
-    if let Some(flex) = flex_policy {
+    if let Some(flex) = flex_container_policy(node) {
         // FlexContainer FLOW order is the AUTHORED child order with each
         // item's `layoutItemCommon.order` override (CSS flex `order`) — layer
         // is a draw-order concern only (the power item authors its pip list
@@ -1020,75 +1037,147 @@ fn layout_flex_children(
         (main, resolve_value_for_node(node, cross_v, cross_dim, main_dim, cross_scale, !is_row))
     };
 
-    let n = flow.len();
-    let total_spacing = item_spacing * (n as f32 - 1.0).max(0.0);
-    let total_grow: f32 = flex_children.iter().map(|c| c.grow).sum();
-    let non_grow_main: f32 = flow_non_grow.iter().map(|id| fixed_main(*id).0).sum();
+    if !flow_non_grow.is_empty() {
+        let n = flow.len();
+        let total_spacing = item_spacing * (n as f32 - 1.0).max(0.0);
+        let total_grow: f32 = flex_children.iter().map(|c| c.grow).sum();
+        let non_grow_main: f32 = flow_non_grow.iter().map(|id| fixed_main(*id).0).sum();
 
-    // Main axis: the space the non-grow items leave, divided by grow proportions.
-    let main_available = if is_row {
-        (container.w - total_spacing - non_grow_main).max(0.0)
+        // Main axis: the space the non-grow items leave, divided by grow proportions.
+        let main_available = if is_row {
+            (container.w - total_spacing - non_grow_main).max(0.0)
+        } else {
+            (container.h - total_spacing - non_grow_main).max(0.0)
+        };
+
+        let mut cursor = if is_row { container.x } else { container.y };
+
+        for id in flow {
+            let Some(grow) = grow_of(id) else {
+                let (main, cross) = fixed_main(id);
+                let (cross_start, cross_len) = if is_row { (container.y, container.h) } else { (container.x, container.w) };
+                let cross = if cross_just == "stretch" { cross_len } else { cross };
+                // The item's authored cross-axis position offset still moves it.
+                let cross_offset = scene.nodes.get(&id).map_or(0.0, |node| {
+                    if is_row {
+                        (node.position.y + node.position_offset.y) * csy
+                    } else {
+                        (node.position.x + node.position_offset.x) * csx
+                    }
+                });
+                let cross_at = cross_offset + match cross_just.as_str() {
+                    "center" => cross_start + (cross_len - cross) * 0.5,
+                    "end" | "right" | "bottom" => cross_start + cross_len - cross,
+                    _ => cross_start,
+                };
+                let rect = if is_row {
+                    Rect { x: cursor, y: cross_at, w: main, h: cross }
+                } else {
+                    Rect { x: cross_at, y: cursor, w: cross, h: main }
+                };
+                cursor += main + item_spacing;
+                layout_node_with_rect(id, flex_item_rect(scene, id, rect, container, csx, csy), scene, csx, csy, animation_sample_percent, rects, draw_order);
+                continue;
+            };
+            let main_size = (grow / total_grow) * main_available;
+            // Cross axis: stretch to fill container (BB default: itemAlignment=Stretch).
+            let child_rect = if is_row {
+                Rect {
+                    x: cursor,
+                    y: container.y,
+                    w: main_size,
+                    h: container.h,
+                }
+            } else {
+                Rect {
+                    x: container.x,
+                    y: cursor,
+                    w: container.w,
+                    h: main_size,
+                }
+            };
+            cursor += main_size + item_spacing;
+            layout_node_with_rect(
+                id,
+                flex_item_rect(scene, id, child_rect, container, csx, csy),
+                scene,
+                csx,
+                csy,
+                animation_sample_percent,
+                rects,
+                draw_order,
+            );
+        }
+        return;
+    }
+
+    // Main axis: each line's space is shared by grow proportion and clamped to
+    // the item's authored min/max (max wins). With `wrap` (rows, as in the
+    // no-grow path) the items break into lines first (`flex_lines`, WOR-2029).
+    let (main_extent, cross_extent, main_scale) =
+        if is_row { (container.w, container.h, csx) } else { (container.h, container.w, csy) };
+    let wrap = is_row
+        && flex.get("wrap").and_then(|v| v.as_str()).is_some_and(|w| w.eq_ignore_ascii_case("Wrap"));
+    let items: Vec<GrowItem> = flex_children
+        .iter()
+        .map(|c| {
+            let (min, max) = scene
+                .nodes
+                .get(&c.id)
+                .map_or((None, None), |node| main_limits(node, is_row, main_extent, main_scale));
+            GrowItem { grow: c.grow, min, max }
+        })
+        .collect();
+    let lines = grow_lines(&items, main_extent, item_spacing, wrap);
+
+    // Cross axis: one line fills the container (items stretch, the BB default
+    // `itemAlignment=Stretch`). Wrapped lines take their natural cross size
+    // (the tallest item) and are placed by `crossAxisJustification`.
+    let slots = if lines.len() == 1 {
+        vec![(0.0, cross_extent)]
     } else {
-        (container.h - total_spacing - non_grow_main).max(0.0)
+        let cross_scale = if is_row { csy } else { csx };
+        let natural: Vec<f32> = lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .filter_map(|&(i, _)| scene.nodes.get(&flex_children[i].id))
+                    .map(|node| {
+                        let v = if is_row { &node.sizing.height } else { &node.sizing.width };
+                        resolve_value_for_node(node, v, cross_extent, main_extent, cross_scale, !is_row)
+                    })
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let cross_spacing = if is_row {
+            flex.get("rowSpacing").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32 * csy
+        } else {
+            flex.get("columnSpacing").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32 * csx
+        };
+        let cross_just = flex.get("crossAxisJustification").and_then(|v| v.as_str()).unwrap_or("Stretch");
+        line_cross_slots(&natural, cross_extent, cross_spacing, cross_just)
     };
 
-    let mut cursor = if is_row { container.x } else { container.y };
-
-    for id in flow {
-        let Some(grow) = grow_of(id) else {
-            let (main, cross) = fixed_main(id);
-            let (cross_start, cross_len) = if is_row { (container.y, container.h) } else { (container.x, container.w) };
-            let cross = if cross_just == "stretch" { cross_len } else { cross };
-            // The item's authored cross-axis position offset still moves it.
-            let cross_offset = scene.nodes.get(&id).map_or(0.0, |node| {
-                if is_row {
-                    (node.position.y + node.position_offset.y) * csy
-                } else {
-                    (node.position.x + node.position_offset.x) * csx
-                }
-            });
-            let cross_at = cross_offset + match cross_just.as_str() {
-                "center" => cross_start + (cross_len - cross) * 0.5,
-                "end" | "right" | "bottom" => cross_start + cross_len - cross,
-                _ => cross_start,
-            };
-            let rect = if is_row {
-                Rect { x: cursor, y: cross_at, w: main, h: cross }
+    for (line, (cross_offset, cross_size)) in lines.into_iter().zip(slots) {
+        let mut cursor = if is_row { container.x } else { container.y };
+        for (i, main_size) in line {
+            let child_rect = if is_row {
+                Rect { x: cursor, y: container.y + cross_offset, w: main_size, h: cross_size }
             } else {
-                Rect { x: cross_at, y: cursor, w: cross, h: main }
+                Rect { x: container.x + cross_offset, y: cursor, w: cross_size, h: main_size }
             };
-            cursor += main + item_spacing;
-            layout_node_with_rect(id, flex_item_rect(scene, id, rect, container, csx, csy), scene, csx, csy, animation_sample_percent, rects, draw_order);
-            continue;
-        };
-        let main_size = (grow / total_grow) * main_available;
-        // Cross axis: stretch to fill container (BB default: itemAlignment=Stretch).
-        let child_rect = if is_row {
-            Rect {
-                x: cursor,
-                y: container.y,
-                w: main_size,
-                h: container.h,
-            }
-        } else {
-            Rect {
-                x: container.x,
-                y: cursor,
-                w: container.w,
-                h: main_size,
-            }
-        };
-        cursor += main_size + item_spacing;
-        layout_node_with_rect(
-            id,
-            flex_item_rect(scene, id, child_rect, container, csx, csy),
-            scene,
-            csx,
-            csy,
-            animation_sample_percent,
-            rects,
-            draw_order,
-        );
+            cursor += main_size + item_spacing;
+            layout_node_with_rect(
+                flex_children[i].id,
+                child_rect,
+                scene,
+                csx,
+                csy,
+                animation_sample_percent,
+                rects,
+                draw_order,
+            );
+        }
     }
 }
 
@@ -1592,6 +1681,19 @@ fn layout_flex_no_grow_children(
             extra_between = slack / (item_count as f32 + 1.0);
             main_offset = extra_between;
         }
+        // `Stretch` (7th `BB_FlexAxisJustification` value) gives the free
+        // main-axis space to the items in equal shares, like `flex-grow: 1` on
+        // each: the two 1 px annunciator rows of a combined column become two
+        // half-height rows (WOR-2029; CSS has no main-axis stretch).
+        "stretch" if !wrap_enabled => {
+            let stretchable = sizes.iter().filter(|s| !s.3).count();
+            if stretchable > 0 {
+                let share = slack / stretchable as f32;
+                for s in sizes.iter_mut().filter(|s| !s.3) {
+                    if is_row { s.1 += share } else { s.2 += share }
+                }
+            }
+        }
         _ => {}
     }
     let mut cursor = if is_row { container.x + main_offset } else { container.y + main_offset };
@@ -1809,15 +1911,35 @@ fn layout_flex_wrap_children(
             lines.push(current);
         }
 
+        // Line cross sizes: the tallest item, or under `crossAxisJustification:
+        // Stretch` (align-content stretch) an equal share of the container's
+        // cross space (`line_cross_slots`, WOR-2029). Lines stay packed from the
+        // cross start otherwise, as before.
+        let natural_cross: Vec<f32> = lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .filter(|item| !item.3)
+                    .map(|&(_, w, h, _)| if is_row { h } else { w })
+                    .fold(0.0f32, f32::max)
+            })
+            .collect();
+        let line_crosses: Vec<f32> = if cross_just.eq_ignore_ascii_case("stretch") {
+            let avail_cross = if is_row { container.h } else { container.w };
+            line_cross_slots(&natural_cross, avail_cross, cross_spacing, cross_just)
+                .into_iter()
+                .map(|(_, size)| size)
+                .collect()
+        } else {
+            natural_cross
+        };
         let mut line_cross_cursor = if is_row { container.y } else { container.x };
-        for line in lines {
+        for (line, line_cross) in lines.into_iter().zip(line_crosses) {
             let mut line_main = 0.0f32;
-            let mut line_cross = 0.0f32;
             let mut line_items = 0usize;
             for &(_, w, h, auto_main) in &line {
                 if auto_main { continue; }
                 line_main += if is_row { w } else { h };
-                line_cross = line_cross.max(if is_row { h } else { w });
                 line_items += 1;
             }
             if line_items > 1 {
@@ -2088,6 +2210,16 @@ fn is_tiny_fixed_value(v: &BbValue, primary_dim: f32, canvas_scale: f32) -> bool
     }
 }
 
+/// The node's `layoutPolicy` when it is a FlexContainer (its children flow),
+/// else `None` (its children are overlay-placed by anchor/pivot).
+pub(crate) fn flex_container_policy(node: &crate::bb_scene::BbNode) -> Option<&serde_json::Value> {
+    node.raw.get("layoutPolicy").filter(|v| {
+        v.get("_Type_")
+            .and_then(|t| t.as_str())
+            .is_some_and(|t| t.contains("FlexContainer"))
+    })
+}
+
 /// A node's extent on one axis, clamped to its enabled size bounds (`size_bounds`).
 fn resolve_value_for_node(node: &crate::bb_scene::BbNode, v: &BbValue, primary_dim: f32, cross_dim: f32, canvas_scale: f32, is_width: bool) -> f32 {
     let extent = resolve_value_for_node_unbounded(node, v, primary_dim, cross_dim, canvas_scale, is_width);
@@ -2198,7 +2330,7 @@ fn component_button_auto_intrinsic_override(
     Some(value * canvas_scale)
 }
 
-fn textfield_auto_intrinsic_override(
+pub(crate) fn textfield_auto_intrinsic_override(
     node: &crate::bb_scene::BbNode,
     v: &BbValue,
     primary_dim: f32,
@@ -2325,661 +2457,5 @@ fn type_name_str(ty: &BbNodeType) -> &str {
 // ─────────────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
-mod tests {
-    #![allow(unused_imports, dead_code)]
-
-    use super::*;
-    use crate::bb_scene::parse_bb_canvas;
-
-    fn load_fixture(name: &str) -> serde_json::Value {
-        let path = format!(
-            "{}/tests/fixtures/canvas/{name}",
-            env!("CARGO_MANIFEST_DIR")
-        );
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|e| panic!("cannot read fixture {name}: {e}"));
-        serde_json::from_str(&text)
-            .unwrap_or_else(|e| panic!("cannot parse fixture {name}: {e}"))
-    }
-
-    /// R5.I-A: `PercentOfX` height (and `PercentOfY` width) must be evaluated
-    /// against THIS NODE's OWN other-axis dimension, not the parent's other
-    /// dimension.
-    #[test]
-    fn percent_of_x_uses_own_width_not_parent() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let parent = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![2, 3],
-            ty: BbNodeType::DisplayWidget, name: "parent".into(),
-            style_tag_uuids: vec![], is_active: true, layer: 0, alpha: 1.0,
-            position: Vec3::default(), position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(200.0), height: BbValue::Fixed(400.0) },
-            padding: BbTrbl::default(), margin: BbTrbl::default(),
-            pivot: Vec2::default(), anchor: Vec2::default(),
-            background: None, border: None, radial: None, text: None, icon: None,
-            raw: serde_json::Value::Null,
-        };
-        let child = BbNode {
-            id: 2, parent: Some(1), children: vec![],
-            ty: BbNodeType::WidgetIcon, name: "icon".into(),
-            style_tag_uuids: vec![], is_active: true, layer: 0, alpha: 1.0,
-            position: Vec3::default(), position_offset: Vec3::default(),
-            sizing: BbSizing {
-                width: BbValue::Percent(0.8),
-                height: BbValue::Other { value: 1.0, behavior: "PercentOfX".into() },
-            },
-            padding: BbTrbl::default(), margin: BbTrbl::default(),
-            pivot: Vec2::default(), anchor: Vec2::default(),
-            background: None, border: None, radial: None, text: None, icon: None,
-            raw: serde_json::Value::Null,
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, parent);
-        nodes.insert(2, child);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (200.0, 400.0), roots: vec![1], nodes, operations: vec![] };
-
-        let result = layout(&scene, 200, 400);
-        let r = result.rects[&2];
-        // width = 0.8 × parent_w(200) = 160
-        // height = 1.0 × own_w(160)   = 160   (NOT 1.0 × parent_w(200) = 200 or × parent_h(400))
-        assert!((r.w - 160.0).abs() < 0.5, "expected width ≈ 160, got {}", r.w);
-        assert!((r.h - 160.0).abs() < 0.5, "expected height ≈ 160 (square), got {}", r.h);
-    }
-
-    #[test]
-    fn texture_body_background_fills_canvas_surface() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let background = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![],
-            ty: BbNodeType::WidgetBodyBackground,
-            name: "body background".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(64.0), height: BbValue::Fixed(64.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2 { x: 0.5, y: 0.5 },
-            anchor: Vec2 { x: 0.5, y: 0.5 },
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::json!({
-                "backgroundType": "Texture",
-                "textureProperties": {
-                    "_Type_": "BuildingBlocks_ComponentTextureProperties",
-                    "orientation": "Landscape"
-                }
-            }),
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, background);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (800.0, 450.0), roots: vec![1], nodes, operations: vec![] };
-
-        let result = layout(&scene, 800, 450);
-        let rect = result.rects[&1];
-        assert_eq!(rect, Rect { x: 0.0, y: 0.0, w: 800.0, h: 450.0 });
-    }
-
-    /// A `useRaw` 16:9 canvas in a SQUARE target LETTERBOXES (uniform contain +
-    /// centre → 1920×1080 at y=420), while the same canvas under
-    /// `AspectOverridesWidth` FILLS the target (root rect = full target; content
-    /// reflows and any overflow crops). The g-force / velocity ball gauges are
-    /// authored `useRaw` but their cockpit screen MESH is square, so the pipeline
-    /// forces `AspectOverridesWidth` when the per-screen mesh aspect is applied —
-    /// the ball fills the square instead of letterboxing and the readouts overflow
-    /// off-screen. This guards both branches of the canvas-rect rule.
-    #[test]
-    fn aspect_overrides_fills_square_target_where_useraw_letterboxes() {
-        use crate::bb_scene::{BbCoordinateMethod, BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-        let mk_scene = |method: BbCoordinateMethod| {
-            let root = BbNode {
-                id: 1, parent: None, children: vec![],
-                ty: BbNodeType::WidgetCanvas, name: "root".into(),
-                style_tag_uuids: vec![], is_active: true, layer: 0, alpha: 1.0,
-                position: Vec3::default(), position_offset: Vec3::default(),
-                sizing: BbSizing { width: BbValue::Percent(1.0), height: BbValue::Percent(1.0) },
-                padding: BbTrbl::default(), margin: BbTrbl::default(),
-                pivot: Vec2::default(), anchor: Vec2::default(),
-                background: None, border: None, radial: None, text: None, icon: None,
-                raw: serde_json::Value::Null,
-            };
-            let mut nodes = BTreeMap::new();
-            nodes.insert(1, root);
-            BbScene { coordinate_method: method, canvas_size: (1920.0, 1080.0), roots: vec![1], nodes, operations: vec![] }
-        };
-        let raw = layout(&mk_scene(BbCoordinateMethod::UseRaw), 1920, 1920).rects[&1];
-        assert!(
-            (raw.h - 1080.0).abs() < 1.0 && (raw.y - 420.0).abs() < 1.0,
-            "useRaw must letterbox the 16:9 canvas in a square target, got {raw:?}"
-        );
-        let fill = layout(&mk_scene(BbCoordinateMethod::AspectOverridesWidth), 1920, 1920).rects[&1];
-        assert_eq!(
-            fill,
-            Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1920.0 },
-            "AspectOverrides must fill the square target"
-        );
-    }
-
-    /// `coordinateMethod: "auto"` FILLS the target (non-uniform, like
-    /// `aspectOverrides*`), NOT the uniform contain/cover of `useRaw`. The Clipper
-    /// compass authors `auto` on a WIDE (3.27) screen with a 16:9 canvas; under the
-    /// `useRaw` uniform fit the 1080-tall canvas overflows the 587 target and its
-    /// bottom-anchored tick band falls off-screen, whereas `auto` fills the target
-    /// so the ticks span the width and fit the height. No frozen cockpit screen is
-    /// `auto` (they are `useRaw` / `aspectOverridesWidth`), so this is compass-only.
-    #[test]
-    fn auto_coordinate_method_fills_target_unlike_useraw() {
-        use crate::bb_scene::{BbCoordinateMethod, BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-        let mk_scene = |method: BbCoordinateMethod| {
-            let root = BbNode {
-                id: 1, parent: None, children: vec![],
-                ty: BbNodeType::WidgetCanvas, name: "root".into(),
-                style_tag_uuids: vec![], is_active: true, layer: 0, alpha: 1.0,
-                position: Vec3::default(), position_offset: Vec3::default(),
-                sizing: BbSizing { width: BbValue::Percent(1.0), height: BbValue::Percent(1.0) },
-                padding: BbTrbl::default(), margin: BbTrbl::default(),
-                pivot: Vec2::default(), anchor: Vec2::default(),
-                background: None, border: None, radial: None, text: None, icon: None,
-                raw: serde_json::Value::Null,
-            };
-            let mut nodes = BTreeMap::new();
-            nodes.insert(1, root);
-            BbScene { coordinate_method: method, canvas_size: (1920.0, 1080.0), roots: vec![1], nodes, operations: vec![] }
-        };
-        // Compass strip: a 16:9 canvas in a wide 1920×587 target.
-        let auto = layout(&mk_scene(BbCoordinateMethod::Auto), 1920, 587).rects[&1];
-        assert_eq!(
-            auto,
-            Rect { x: 0.0, y: 0.0, w: 1920.0, h: 587.0 },
-            "auto must FILL the wide target, got {auto:?}"
-        );
-        let raw = layout(&mk_scene(BbCoordinateMethod::UseRaw), 1920, 587).rects[&1];
-        assert!(
-            raw.w < 1100.0 && raw.x > 1.0,
-            "useRaw must letterbox (uniform contain), not fill, got {raw:?}"
-        );
-    }
-
-    /// `cover_fit_recentre` centres the gauge BALL-AREA — the largest LOCALISED
-    /// node (excludes the full-bleed background/root) — clamped to keep coverage.
-    /// Models the VELOCITY ball: a cover-scaled 3413×1920 canvas with the ball-area
-    /// (1920², larger than the readouts panel) at canvas-RIGHT. The ball must move
-    /// to screen centre; the full-canvas background must NOT be chosen; the leading
-    /// edge must not gap (dx ≤ 0).
-    #[test]
-    fn cover_fit_recentre_centres_ball_area_velocity_mirror() {
-        let mut rects: BTreeMap<BbNodeId, Rect> = BTreeMap::new();
-        // node 1: full-bleed background/root 3413×1920 — must be EXCLUDED.
-        rects.insert(1, Rect { x: 0.0, y: 0.0, w: 3413.0, h: 1920.0 });
-        // node 2: ball-area at canvas-RIGHT (centre x = 2453), the largest localised.
-        rects.insert(2, Rect { x: 1493.0, y: 0.0, w: 1920.0, h: 1920.0 });
-        // node 3: readouts panel (smaller) at canvas-LEFT.
-        rects.insert(3, Rect { x: 0.0, y: 384.0, w: 1615.0, h: 1152.0 });
-        cover_fit_recentre(&mut rects, |_| true, 1920.0, 1920.0, 3413.0, 1920.0);
-        let ball = rects[&2];
-        assert!((ball.x + ball.w * 0.5 - 960.0).abs() <= 1.0, "ball-area must centre, got {ball:?}");
-        assert!(rects[&1].x <= 0.0 && rects[&1].x + 3413.0 >= 1920.0, "canvas must still cover target");
-    }
-
-    /// The MIRROR — g-force: a ball-area at canvas-LEFT (and NOT square —
-    /// 1795×1920, the horizontal layout constrains its width) wants a POSITIVE
-    /// shift toward centre. The full-bleed background (snapped to the viewport by
-    /// `cover_fit_full_bleed_to_viewport`, applied right after) fills the screen
-    /// independently, so centring the ball-area exposes no gap — it CENTRES
-    /// (the in-game g-force ball is centred; it rendered ~63px left before this).
-    /// Clamped only to keep the ball-area on-screen. Proves the rule is size-based
-    /// (not square-based, which previously mis-picked the coincidentally-square
-    /// readouts container) and generic for both mirrored layouts.
-    #[test]
-    fn cover_fit_recentre_left_ball_centres() {
-        let mut rects: BTreeMap<BbNodeId, Rect> = BTreeMap::new();
-        rects.insert(1, Rect { x: 0.0, y: 0.0, w: 3413.0, h: 1920.0 });
-        // non-square ball-area at canvas-left (centre x = 897.5), largest localised.
-        rects.insert(2, Rect { x: 0.0, y: 0.0, w: 1795.0, h: 1920.0 });
-        rects.insert(3, Rect { x: 1795.0, y: 384.0, w: 1615.0, h: 1152.0 });
-        cover_fit_recentre(&mut rects, |_| true, 1920.0, 1920.0, 3413.0, 1920.0);
-        let ball = rects[&2];
-        assert!(
-            (ball.x + ball.w * 0.5 - 960.0).abs() <= 1.0,
-            "left ball-area must centre, got {ball:?}"
-        );
-    }
-
-    /// An aspectOverrides screen (door / annunciator) lays its canvas out at the
-    /// FULL target (canvas == target on both axes), so there is no overflow to
-    /// re-frame: cover_fit_recentre must be a NO-OP. Centring its largest content
-    /// node would push the door/annunciator content off-place (a regression the
-    /// whole-image visual guard caught). Only an axis whose cover-scaled canvas
-    /// exceeds the target shifts.
-    #[test]
-    fn cover_fit_recentre_full_target_canvas_does_not_shift() {
-        let mut rects: BTreeMap<BbNodeId, Rect> = BTreeMap::new();
-        // canvas == target (aspectOverrides fill): no overflow on either axis.
-        rects.insert(1, Rect { x: 0.0, y: 0.0, w: 1920.0, h: 1132.0 });
-        // a localised content node, NOT centred (a header strip near the top).
-        rects.insert(2, Rect { x: 0.0, y: 0.0, w: 1920.0, h: 200.0 });
-        cover_fit_recentre(&mut rects, |_| true, 1920.0, 1132.0, 1920.0, 1132.0);
-        assert_eq!(
-            rects[&2].y, 0.0,
-            "full-target (aspectOverrides) canvas must not be re-centred vertically"
-        );
-        assert_eq!(rects[&2].x, 0.0, "nor horizontally");
-    }
-
-    /// An OFF-CANVAS animation overlay must never be chosen as the ball-area.
-    /// Models the COUNTERMEASURES screen: a cover-scaled 3413×1920 canvas whose
-    /// largest localised rect by area is the hold-to-fire circle overlay
-    /// (`card_CountermeasureFireHoldCirlce`, 2304²), parked far off-canvas
-    /// (centre x ≈ −2922) by an authored pivot of x=22 — at rest it sits outside
-    /// the canvas and slides in only while firing. Centring on it shoves all the
-    /// real content (the two countermeasure panels) +3882px off the right edge,
-    /// blanking the screen. The recentre must instead ignore it and centre the
-    /// on-canvas content, so the canvas keeps covering the target.
-    #[test]
-    fn cover_fit_recentre_ignores_off_canvas_overlay() {
-        let mut rects: BTreeMap<BbNodeId, Rect> = BTreeMap::new();
-        // node 1: full-canvas background/root 3413×1920 — must keep covering target.
-        rects.insert(1, Rect { x: 0.0, y: 0.0, w: 3413.0, h: 1920.0 });
-        // node 2: real content (countermeasure list), localised, centred in canvas
-        // (centre x = 1706.5) — the largest ON-canvas localised node.
-        rects.insert(2, Rect { x: 341.5, y: 0.0, w: 2730.0, h: 1920.0 });
-        // node 3: hold-to-fire overlay — LARGER (2304² > 2730×1920) but off-canvas
-        // (centre x = −2922), parked there by the authored pivot.x=22.
-        rects.insert(3, Rect { x: -4074.0, y: -192.0, w: 2304.0, h: 2304.0 });
-        cover_fit_recentre(&mut rects, |_| true, 1920.0, 1920.0, 3413.0, 1920.0);
-        assert!(
-            rects[&1].x <= 0.0 && rects[&1].x + 3413.0 >= 1920.0,
-            "off-canvas overlay must not be centred; canvas must cover target, got {:?}",
-            rects[&1]
-        );
-        let content = rects[&2];
-        assert!(
-            (content.x + content.w * 0.5 - 960.0).abs() <= 1.0,
-            "on-canvas content must centre, got {content:?}"
-        );
-    }
-
-    #[test]
-    fn sampled_size_animation_overrides_sizing_value() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let parent = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![2, 3],
-            ty: BbNodeType::DisplayWidget,
-            name: "parent".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(400.0), height: BbValue::Fixed(300.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2::default(),
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::Value::Null,
-        };
-        let child = BbNode {
-            id: 2,
-            parent: Some(1),
-            children: vec![],
-            ty: BbNodeType::WidgetCustomShape,
-            name: "animated shape".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Percent(0.85), height: BbValue::Percent(0.85) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2::default(),
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::json!({
-                "animation": {
-                    "animationTimeline": {
-                        "keyframes": [
-                            {
-                                "percent": 0.0,
-                                "modifiers": [
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "SizeX", "value": 0.77}},
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "SizeY", "value": 0.77}}
-                                ]
-                            },
-                            {
-                                "percent": 1.0,
-                                "modifiers": [
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "SizeX", "value": 0.9}},
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "SizeY", "value": 0.9}}
-                                ]
-                            }
-                        ]
-                    }
-                }
-            }),
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, parent);
-        nodes.insert(2, child);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (400.0, 300.0), roots: vec![1], nodes, operations: vec![] };
-
-        let static_result = layout(&scene, 400, 300);
-        let sampled_result = layout_with_animation_sample(&scene, 400, 300, Some(50.0), false, false);
-        assert!((static_result.rects[&2].w - 340.0).abs() < 0.5);
-        assert!((sampled_result.rects[&2].w - 334.0).abs() < 0.5);
-        assert!((sampled_result.rects[&2].h - 250.5).abs() < 0.5);
-    }
-
-    #[test]
-    fn sampled_position_offset_animation_moves_rect() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let node = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![],
-            ty: BbNodeType::WidgetImage,
-            name: "animated image".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(100.0), height: BbValue::Fixed(50.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2::default(),
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::json!({
-                "animation": {
-                    "animationTimeline": {
-                        "keyframes": [
-                            {
-                                "percent": 0.0,
-                                "modifiers": [
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "PosXOffset", "value": 50.0}}
-                                ]
-                            },
-                            {
-                                "percent": 1.0,
-                                "modifiers": [
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "PosXOffset", "value": 0.0}}
-                                ]
-                            }
-                        ]
-                    }
-                }
-            }),
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, node);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (200.0, 100.0), roots: vec![1], nodes, operations: vec![] };
-
-        let result = layout_with_animation_sample(&scene, 200, 100, Some(50.0), false, false);
-        let rect = result.rects[&1];
-        assert!((rect.x - 25.0).abs() < 0.5, "expected sampled PosXOffset x 25, got {}", rect.x);
-    }
-
-    #[test]
-    fn alternate_reverse_position_animation_samples_at_midpoint() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let node = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![],
-            ty: BbNodeType::WidgetImage,
-            name: "looping slide image".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(100.0), height: BbValue::Fixed(50.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2::default(),
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::json!({
-                "animation": {
-                    "animationTimeline": {
-                        "keyframes": [
-                            {
-                                "percent": 0.0,
-                                "modifiers": [
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "PosXOffset", "value": 50.0}}
-                                ]
-                            },
-                            {
-                                "percent": 1.0,
-                                "modifiers": [
-                                    {"modifier": {"_Type_": "BuildingBlocks_FieldModifierNumber", "field": "PosXOffset", "value": 0.0}}
-                                ]
-                            }
-                        ]
-                    },
-                    "direction": "AlternateReverse",
-                    "loopIndefinitely": true,
-                    "additive": true
-                }
-            }),
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, node);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (200.0, 100.0), roots: vec![1], nodes, operations: vec![] };
-
-        let result = layout_with_animation_sample(&scene, 200, 100, Some(50.0), false, false);
-        let rect = result.rects[&1];
-        // The hand-tuned 2/3 phase ratio was deleted (remediation plan
-        // Phase 4 audit: no frozen pin referenced it) — additive
-        // AlternateReverse loops sample at the requested midpoint like
-        // every other animation.
-        assert!((rect.x - 25.0).abs() < 0.5, "expected midpoint-sampled PosXOffset x 25, got {}", rect.x);
-    }
-
-    #[test]
-    fn full_fill_flex_container_preserves_authored_pivot() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let root = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![2],
-            ty: BbNodeType::DisplayWidget,
-            name: "root".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Percent(1.0), height: BbValue::Percent(1.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2 { x: 0.0, y: 0.03 },
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::json!({
-                "layoutPolicy": {
-                    "_Type_": "BuildingBlocks_FlexContainer",
-                    "direction": "Row",
-                    "wrap": "Wrap",
-                    "axisJustification": "Start",
-                    "crossAxisJustification": "Start"
-                }
-            }),
-        };
-        let child = BbNode {
-            id: 2,
-            parent: Some(1),
-            children: vec![],
-            ty: BbNodeType::DisplayWidget,
-            name: "child".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(50.0), height: BbValue::Fixed(20.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2::default(),
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::Value::Null,
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, root);
-        nodes.insert(2, child);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (200.0, 100.0), roots: vec![1], nodes, operations: vec![] };
-
-        let result = layout(&scene, 200, 100);
-        let root_rect = result.rects[&1];
-        let child_rect = result.rects[&2];
-        assert!((root_rect.y + 3.0).abs() < 0.5, "expected root y -3, got {}", root_rect.y);
-        assert!((child_rect.y + 3.0).abs() < 0.5, "expected child y -3, got {}", child_rect.y);
-    }
-
-    #[test]
-    fn child_canvas_surface_root_uses_host_origin() {
-        use crate::bb_scene::{BbNode, BbNodeType, BbSizing, BbTrbl, BbValue, Vec2, Vec3};
-
-        let host = BbNode {
-            id: 1,
-            parent: None,
-            children: vec![2],
-            ty: BbNodeType::WidgetCanvas,
-            name: "host_canvas".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Percent(1.0), height: BbValue::Percent(0.94) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2 { x: 0.5, y: 0.45 },
-            anchor: Vec2 { x: 0.5, y: 0.5 },
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::Value::Null,
-        };
-        let child_root = BbNode {
-            id: 2,
-            parent: Some(1),
-            children: vec![3],
-            ty: BbNodeType::DisplayWidget,
-            name: "root".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Percent(1.0), height: BbValue::Percent(1.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2 { x: 0.5, y: 0.5 },
-            anchor: Vec2 { x: 0.5, y: 0.4 },
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::Value::Null,
-        };
-        let child = BbNode {
-            id: 3,
-            parent: Some(2),
-            children: vec![],
-            ty: BbNodeType::DisplayWidget,
-            name: "child".into(),
-            style_tag_uuids: vec![],
-            is_active: true,
-            layer: 0,
-            alpha: 1.0,
-            position: Vec3::default(),
-            position_offset: Vec3::default(),
-            sizing: BbSizing { width: BbValue::Fixed(50.0), height: BbValue::Fixed(20.0) },
-            padding: BbTrbl::default(),
-            margin: BbTrbl::default(),
-            pivot: Vec2::default(),
-            anchor: Vec2::default(),
-            background: None,
-            border: None,
-            radial: None,
-            text: None,
-            icon: None,
-            raw: serde_json::Value::Null,
-        };
-
-        let mut nodes = BTreeMap::new();
-        nodes.insert(1, host);
-        nodes.insert(2, child_root);
-        nodes.insert(3, child);
-        let scene = BbScene { coordinate_method: crate::bb_scene::BbCoordinateMethod::UseRaw, canvas_size: (200.0, 100.0), roots: vec![1], nodes, operations: vec![] };
-
-        let result = layout(&scene, 200, 100);
-        let host_rect = result.rects[&1];
-        let root_rect = result.rects[&2];
-        assert!((host_rect.y - 0.0).abs() < 0.5, "expected host y 0, got {}", host_rect.y);
-        assert!((root_rect.y - host_rect.y).abs() < 0.5, "expected child root y {}, got {}", host_rect.y, root_rect.y);
-    }
-}
+#[path = "engine_01_tests.rs"]
+mod tests;

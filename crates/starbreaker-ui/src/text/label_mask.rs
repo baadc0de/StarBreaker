@@ -77,15 +77,7 @@ mod tests {
     /// One square glyph 'A' (300 units on an 800 + 200 em, advance 360) and a space.
     fn square_font() -> FontGlyphSet {
         let edge = |x, y| ShapeRecord::StraightEdge { delta: PointDelta::new(Twips::new(x), Twips::new(y)) };
-        FontGlyphSet {
-            id: 1,
-            name: "Test".to_string(),
-            is_bold: false,
-            is_italic: false,
-            ascent: Some(800),
-            descent: Some(200),
-            leading: Some(0),
-            glyphs: vec![
+        let glyphs: Vec<_> = vec![
                 FontGlyph {
                     code: Some('A' as u16),
                     advance: Some(360),
@@ -104,7 +96,17 @@ mod tests {
                     ],
                 },
                 FontGlyph { code: Some(' ' as u16), advance: Some(250), shape_records: vec![] },
-            ],
+            ];
+        FontGlyphSet {
+            id: 1,
+            name: "Test".to_string(),
+            is_bold: false,
+            is_italic: false,
+            ascent: Some(800),
+            descent: Some(200),
+            leading: Some(0),
+            glyph_index: crate::swf_assets::build_glyph_index(&glyphs),
+            glyphs,
         }
     }
 

@@ -234,6 +234,10 @@ fn trace_for_canvas(
         texture_aspect_w_over_h: None,
         binding_values: &[],
         hovered: None,
+        rtt_stage: None,
+        owner_style: None,
+        mfd_background_enabled: None,
+        mfd_holographic: None,
     };
 
     let inputs = PipelineInputs {

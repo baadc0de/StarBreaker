@@ -34,6 +34,7 @@ pub fn resolve_material_slots(
     if !materials.material_set.sub_materials {
         for submesh in &mut mesh.submeshes {
             submesh.material_id = 0;
+            submesh.source_material_id = Some(0);
         }
         return Ok(());
     }
@@ -49,6 +50,7 @@ pub fn resolve_material_slots(
             materials.source_path.as_deref().unwrap_or("<unknown material>"),
         );
         submesh.material_id = count;
+        submesh.source_material_id = Some(count);
         submesh.material_name = None;
     }
     Ok(())
@@ -75,6 +77,7 @@ mod tests {
 
     fn material(name: &str) -> SubMaterial {
         SubMaterial {
+            editable: Default::default(),
             name: name.to_owned(),
             shader: "Illum".to_owned(),
             diffuse: [1.0; 3],
@@ -112,10 +115,10 @@ mod tests {
         let mut mesh = Mesh::empty();
         mesh.submeshes = slots
             .iter()
-            .map(|&material_id| SubMesh {
+            .map(|&material_id| SubMesh { zone: None,
                 material_name: Some(format!("slot{material_id}")),
                 material_id,
-                source_material_id: None,
+                source_material_id: Some(material_id),
                 first_index: 0,
                 num_indices: 3,
                 first_vertex: 0,
@@ -130,6 +133,10 @@ mod tests {
         mesh.submeshes.iter().map(|s| s.material_id).collect()
     }
 
+    fn source_slots(mesh: &Mesh) -> Vec<Option<u32>> {
+        mesh.submeshes.iter().map(|s| s.source_material_id).collect()
+    }
+
     /// A slot past a multi-material's submaterials draws with the engine
     /// default, appended once; valid slots are untouched.
     #[test]
@@ -138,6 +145,7 @@ mod tests {
         let mut materials = mtl(&["a", "b"], true);
         resolve_material_slots(&mut m, &mut materials, || Ok(material("material_default"))).unwrap();
         assert_eq!(slots(&m), [0, 1, 2, 2]);
+        assert_eq!(source_slots(&m), [Some(0), Some(1), Some(2), Some(2)]);
         assert_eq!(materials.materials.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["a", "b", "material_default"]);
         assert_eq!(m.submeshes[0].material_name.as_deref(), Some("slot0"));
     }
@@ -148,6 +156,7 @@ mod tests {
         let mut materials = mtl(&["a", "b"], true);
         resolve_material_slots(&mut m, &mut materials, || panic!("not needed")).unwrap();
         assert_eq!(slots(&m), [0, 1]);
+        assert_eq!(source_slots(&m), [Some(0), Some(1)]);
         assert_eq!(materials.materials.len(), 2);
     }
 
@@ -158,6 +167,7 @@ mod tests {
         let mut materials = mtl(&["only"], false);
         resolve_material_slots(&mut m, &mut materials, || panic!("not needed")).unwrap();
         assert_eq!(slots(&m), [0, 0]);
+        assert_eq!(source_slots(&m), [Some(0), Some(0)]);
         assert_eq!(materials.materials.len(), 1);
     }
 }

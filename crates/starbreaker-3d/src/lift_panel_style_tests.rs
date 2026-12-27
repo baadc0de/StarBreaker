@@ -130,6 +130,10 @@ fn the_style_source_is_the_canvas_selected_style() {
 
 /// A synthetic font with a (shapeless) glyph for each of `chars`: spelling checks codes only.
 fn font_of(chars: &str) -> starbreaker_ui::swf_assets::FontGlyphSet {
+    let glyphs: Vec<_> = chars
+            .chars()
+            .map(|c| starbreaker_ui::swf_assets::FontGlyph { code: Some(c as u16), advance: Some(360), shape_records: vec![] })
+            .collect();
     starbreaker_ui::swf_assets::FontGlyphSet {
         id: 1,
         name: "Test".into(),
@@ -138,10 +142,8 @@ fn font_of(chars: &str) -> starbreaker_ui::swf_assets::FontGlyphSet {
         ascent: Some(800),
         descent: Some(200),
         leading: Some(0),
-        glyphs: chars
-            .chars()
-            .map(|c| starbreaker_ui::swf_assets::FontGlyph { code: Some(c as u16), advance: Some(360), shape_records: vec![] })
-            .collect(),
+        glyph_index: starbreaker_ui::swf_assets::build_glyph_index(&glyphs),
+        glyphs,
     }
 }
 
@@ -271,7 +273,7 @@ fn c2_lift_panel_style_from_game_data() {
         .iter()
         .find_map(|p| p.ui_bindings.iter().find(|b| is_door_pad(b)).map(|b| (p, b)))
         .expect("a door pad on the top deck");
-    let manufacturer = crate::ui_pipeline::root_manufacturer_id("CRUS_Starlifter_C2");
+    let manufacturer = crate::ui_pipeline::root_manufacturer_id(&db, "CRUS_Starlifter_C2");
     let loc = crate::ui_pipeline::UiLocData::load(&p4k);
     let ship = crate::ui_pipeline::UiShipData::derive(&db, "CRUS_Starlifter_C2");
     let ir = crate::ui_pipeline::compile_ui_binding_ir_json(binding, &[], None, &db, &p4k, 0, manufacturer.as_deref(), &loc, &ship)

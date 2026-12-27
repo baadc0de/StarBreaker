@@ -1,5 +1,5 @@
 //! GLB player package assembly with nested item packages, body clip sidecars and item flashlights.
-use super::super::{Gender, body, clips::CharacterAnimation, loadout};
+use super::super::{Gender, body, loadout};
 use super::{
     flashlight,
     loadouts::{self, Item, PlayerRequest, read},
@@ -22,6 +22,16 @@ use starbreaker_p4k::MappedP4k;
 const PLAYER_CAMERA_BONE: &str = "HeadCam";
 
 pub fn export_player(p4k: &MappedP4k, db: &Database, request: &PlayerRequest) -> Result<DecomposedExport> {
+    export_player_with_shader_graphs(p4k, db, request, true)
+}
+
+/// Export a player kit with explicit control of the decomposer's shader graph option.
+pub fn export_player_with_shader_graphs(
+    p4k: &MappedP4k,
+    db: &Database,
+    request: &PlayerRequest,
+    shader_graphs: bool,
+) -> Result<DecomposedExport> {
     let gender: Gender = request.gender.parse().map_err(error)?;
     let loadout = match &request.loadout {
         Some(path) => path.clone(),
@@ -59,18 +69,11 @@ pub fn export_player(p4k: &MappedP4k, db: &Database, request: &PlayerRequest) ->
         texture_mip: 2,
         apply_default_animation_pose: false,
         include_animations: true,
+        shader_graphs,
         ..Default::default()
     };
     let name = format!("player_{}", request.gender.to_ascii_lowercase());
-    let mut export = super::super::package::export_character_package(
-        p4k,
-        db,
-        &bytes,
-        &name,
-        &opts,
-        &CharacterAnimation::default(),
-        &entries,
-    )?;
+    let mut export = super::super::package::export_player_body(p4k, db, &bytes, &name, &opts, &entries)?;
     let scene_index = export
         .files
         .iter()
@@ -228,6 +231,7 @@ fn override_children(node: &mut LoadoutNode, item: &Item, idx: &EntityIndex) -> 
             replacement.helper_bone_name = old.helper_bone_name;
             replacement.offset_position = old.offset_position;
             replacement.offset_rotation = old.offset_rotation;
+            replacement.offset_in_owner_frame = old.offset_in_owner_frame;
             replacement.port_flags = old.port_flags;
         } else if let Some(p) = port {
             replacement.item_port_name = name.into();
@@ -364,8 +368,12 @@ fn attached_records<'a>(node: &'a LoadoutNode, out: &mut Vec<&'a Record>) {
         attached_records(child, out);
     }
 }
+/// Move a nested export's UI stamp (in its own package, or at the legacy
+/// shared `Data/UI/Generated/` root) into the player package.
 pub(super) fn relocate_provenance(file: &mut ExportedFile, package: &str) {
-    if file.relative_path == "Data/UI/Generated/.export_stamp.json" {
+    let path = file.relative_path.as_str();
+    let nested_package_stamp = path.starts_with("Packages/") && path.ends_with("/.export_stamp.json");
+    if nested_package_stamp || path == "Data/UI/Generated/.export_stamp.json" {
         file.relative_path = format!("{package}/.export_stamp.json");
     }
 }

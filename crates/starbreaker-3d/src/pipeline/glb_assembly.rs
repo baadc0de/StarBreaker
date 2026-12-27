@@ -254,6 +254,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                     no_rotation: false,
                     offset_position: [0.0; 3],
                     offset_rotation: [0.0; 3],
+                    offset_in_owner_frame: false,
                     detach_direction: [0.0; 3],
                     port_flags: String::new(),
                     port_path: None,
@@ -527,6 +528,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             physics_grid,
             inventory_containers,
             root_item,
+            landing: crate::landing::query_landing(db, record),
         };
 
         let phase_start = Instant::now();
