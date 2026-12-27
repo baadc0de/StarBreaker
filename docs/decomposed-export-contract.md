@@ -1722,6 +1722,9 @@ Current retained compatibility aliases and fallbacks:
 
 ## Material Sidecars
 
+A palette-only `SubGeometry` paint uses the material named in its geometry
+file. A palette-only `materialVariants` entry keeps the hull's material.
+
 An entity's `SGeometryResourceParams.Material` can override its geometry's
 material. The Material node supplies the palette when it names either a
 material or a palette. Otherwise the geometry supplies the palette. A

@@ -3355,7 +3355,7 @@ fn canonical_sidecar_materials_from_source(
 /// whole parsed `MtlFile` on every cache hit.
 pub(crate) type MtlCache = HashMap<String, Option<Arc<MtlFile>>>;
 
-fn load_mtl_cached(
+pub(crate) fn load_mtl_cached(
     p4k: &MappedP4k,
     cache: &mut MtlCache,
     material_path: &str,
@@ -6175,11 +6175,11 @@ pub(crate) fn prewarm_decomposed_textures(
     texture_mip: u32,
     texture_container: TextureContainer,
     existing_asset_paths: Option<&HashSet<String>>,
+    mut mtl_cache: MtlCache,
 ) -> (PngCache, MtlCache, Vec<String>) {
     // Resolve source materials + collect keys serially (cheap .mtl parses,
     // deduped via a local mtl cache). Texture DECODE is the expensive part and
     // is parallelized below.
-    let mut mtl_cache: MtlCache = HashMap::new();
     let mut requests: HashSet<(String, TextureFlavor)> = HashSet::new();
     // DDNA→roughness sources, enumerated from the SAME canonical sidecar
     // materials the writer walks — including layer submaterials via

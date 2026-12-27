@@ -144,8 +144,9 @@ pub fn assemble_glb_with_loadout_with_progress(
 
     // Check for equipped paint item and resolve its SubGeometry palette/material override.
     let phase_start = Instant::now();
+    let mut paint_materials = super::paint_variants::PaintMaterials::default();
     let (mut root_palette, mut root_mtl) =
-        resolve_paint_override(db, p4k, record, &tree.root, root_palette, root_mtl);
+        resolve_paint_override(db, p4k, record, &tree.root, root_palette, root_mtl, &mut paint_materials);
     if root_palette.is_none() {
         root_palette = super::material_palette::material_default(db, root_mtl.as_ref());
     }
@@ -477,7 +478,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             populate_palette_display_name(palette, &paint_display_names);
         }
         let paint_variants =
-            enumerate_paint_variants_for_entity(db, p4k, record, &tree.root, &paint_display_names);
+            super::paint_variants::enumerate_with_materials(db, p4k, record, &tree.root, &paint_display_names, &mut paint_materials);
         let decomposed_progress =
             progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
 

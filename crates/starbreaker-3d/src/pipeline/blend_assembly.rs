@@ -1092,6 +1092,11 @@ pub fn write_decomposed_export_blend(
             opts.texture_mip,
             opts.texture_container,
             existing_asset_paths,
+            input.paint_variants.iter().filter_map(|variant| {
+                let material = variant.materials.as_ref()?;
+                let path = super::datacore_path_to_p4k(material.source_path.as_deref()?).to_ascii_lowercase();
+                Some((path, Some(std::sync::Arc::new(material.clone()))))
+            }).collect(),
         );
     log::info!(
         "[timing][blend] prewarm_textures: {:.2}s ({} assets, {} cached, {} mtl)",

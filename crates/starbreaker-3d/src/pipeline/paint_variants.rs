@@ -6,6 +6,7 @@
 //!
 //! - [`tagged_paint_nodes`] / [`find_tagged_paint_node`]: the tagged nodes of
 //!   one `SGeometryResourceParams` component Value.
+//! - [`node_material_path`] / [`PaintMaterials`]: material choice and reuse.
 //! - [`resolve_paint_override`]: the palette and material of the paint the
 //!   default loadout equips.
 //! - [`enumerate_paint_variants_for_entity`]: every paint variant of a hull
@@ -23,7 +24,7 @@ use starbreaker_p4k::MappedP4k;
 use crate::mtl;
 
 use super::datacore_path_to_p4k;
-use super::palette::{extract_subgeometry_palette, get_value_array, get_value_field, get_value_string, try_load_mtl};
+use super::palette::{extract_subgeometry_palette, get_value_array, get_value_field, get_value_string};
 
 /// One tagged node: the `@Tag` that selects it, its position in its list, its
 /// material path (DataCore form) and the node carrying its `Palette`.
@@ -33,6 +34,61 @@ pub(crate) struct PaintNode<'v, 'a> {
     pub index: usize,
     pub material_path: Option<String>,
     pub palette_holder: Option<&'v Value<'a>>,
+    pub geometry_path: Option<String>,
+    from_sub_geometry: bool,
+}
+
+/// Use the explicit material, or the mesh metadata's material for a
+/// palette-only Geometry node. A materialVariants node keeps the root material.
+fn node_material_path(node: &PaintNode<'_, '_>, own: impl FnOnce() -> Option<String>) -> Option<String> {
+    if let Some(path) = node.material_path.as_deref() {
+        return Some(datacore_path_to_p4k(path).replace('\\', "/"));
+    }
+    if node.from_sub_geometry && node.palette_holder
+        .and_then(|holder| get_value_field(holder, "Palette"))
+        .and_then(|palette| get_value_field(palette, "RootRecord"))
+        .is_some_and(|root| !matches!(root, Value::Null))
+    {
+        return own();
+    }
+    None
+}
+
+fn geometry_path_of<'a>(data: &Value<'a>) -> Option<&'a str> {
+    get_value_string(get_value_field(data, "Geometry")?, "path").filter(|p| !p.is_empty())
+}
+
+fn component_geometry_path<'a>(component: &Value<'a>) -> Option<&'a str> {
+    get_value_field(get_value_field(component, "Geometry")?, "Geometry").and_then(geometry_path_of)
+}
+
+fn own_geometry_path(component: &Value, node: &Value) -> Option<String> {
+    let path = geometry_path_of(node)?;
+    let base = component_geometry_path(component).unwrap_or("");
+    (!datacore_path_to_p4k(path).eq_ignore_ascii_case(&datacore_path_to_p4k(base))).then(|| path.to_owned())
+}
+
+/// One parse per paint material, shared by the root override and the variant list.
+#[derive(Default)]
+pub(crate) struct PaintMaterials {
+    geometries: HashMap<String, Option<String>>,
+    materials: crate::decomposed::MtlCache,
+}
+
+impl PaintMaterials {
+    fn own_material(&mut self, p4k: &MappedP4k, geometry: &str) -> Option<String> {
+        let geometry = datacore_path_to_p4k(geometry);
+        self.geometries.entry(geometry.to_ascii_lowercase()).or_insert_with(|| {
+            let bytes = crate::socpak::read_geometry_file(p4k, &geometry)?;
+            let name = mtl::extract_mtl_name(&bytes)?;
+            let material = super::palette::resolve_mtl_p4k_path(&name, &geometry);
+            p4k.entry_case_insensitive(&material).map(|_| material.replace('\\', "/"))
+        }).clone()
+    }
+
+    fn load(&mut self, p4k: &MappedP4k, path: &str) -> Option<mtl::MtlFile> {
+        crate::decomposed::load_mtl_cached(p4k, &mut self.materials, path).map(|mtl| (*mtl).clone())
+    }
 }
 
 /// The tagged paint nodes of one `SGeometryResourceParams` component, in
@@ -53,7 +109,7 @@ pub(crate) fn tagged_paint_nodes<'v, 'a>(component: &'v Value<'a>) -> Vec<PaintN
             .resolve(&[tag.to_owned()])
             .filter(|p| !p.is_empty())
             .map(str::to_owned);
-        nodes.push(PaintNode { tag, index, material_path, palette_holder: Some(variant) });
+        nodes.push(PaintNode { tag, index, material_path, palette_holder: Some(variant), geometry_path: None, from_sub_geometry: false });
     }
     nodes
 }
@@ -72,7 +128,8 @@ fn sub_geometry_paint_nodes<'v, 'a>(component: &'v Value<'a>) -> Vec<PaintNode<'
             .and_then(|m| get_value_string(m, "path"))
             .filter(|p| !p.is_empty())
             .map(str::to_owned);
-        nodes.push(PaintNode { tag, index, material_path, palette_holder: geometry });
+        let geometry_path = geometry.and_then(|data| own_geometry_path(component, data));
+        nodes.push(PaintNode { tag, index, material_path, palette_holder: geometry, geometry_path, from_sub_geometry: true });
     }
     nodes
 }
@@ -102,6 +159,7 @@ pub(crate) fn resolve_paint_override(
     root_node: &starbreaker_datacore::loadout::LoadoutNode,
     default_palette: Option<mtl::TintPalette>,
     default_mtl: Option<mtl::MtlFile>,
+    materials: &mut PaintMaterials,
 ) -> (Option<mtl::TintPalette>, Option<mtl::MtlFile>) {
     let paint_node = root_node
         .children
@@ -128,7 +186,8 @@ pub(crate) fn resolve_paint_override(
     log::info!("  paint '{}' selects tag '{paint_tag}'", paint_node.entity_name);
 
     let components = geometry_components(db, entity_record);
-    let Some(node) = components.iter().find_map(|c| find_tagged_paint_node(c, paint_tag)) else {
+    let Some((component, node)) = components.iter()
+        .find_map(|component| Some((component, find_tagged_paint_node(component, paint_tag)?))) else {
         log::warn!("  paint tag '{paint_tag}' not found in the hull's tagged paint nodes");
         return (default_palette, default_mtl);
     };
@@ -144,16 +203,20 @@ pub(crate) fn resolve_paint_override(
         );
     }
 
+    let material_path = node_material_path(&node, || {
+        let geometry = node.geometry_path.as_deref().or_else(|| component_geometry_path(component))?;
+        materials.own_material(p4k, geometry)
+    });
     let override_info = mtl::PaintOverrideInfo {
         paint_item_name: paint_node.entity_name.clone(),
         subgeometry_tag: node.tag.to_string(),
         subgeometry_index: node.index,
-        material_path: node.material_path.as_deref().map(|path| datacore_path_to_p4k(path).replace('\\', "/")),
+        material_path: material_path.clone(),
     };
-    let mut mtl = match node.material_path.as_deref() {
+    let mut mtl = match material_path.as_deref() {
         Some(mtl_path) => {
             log::info!("  paint material override: {mtl_path}");
-            try_load_mtl(p4k, &datacore_path_to_p4k(mtl_path)).or_else(|| default_mtl.clone())
+            materials.load(p4k, mtl_path).or_else(|| default_mtl.clone())
         }
         None => default_mtl.clone(),
     };
@@ -185,9 +248,10 @@ fn paint_variant_ids(tag: &str) -> (String, String) {
 pub(crate) fn paint_variants_from_components(
     components: &[Value],
     display_names: &HashMap<String, String>,
+    mut own_material: impl FnMut(&str) -> Option<String>,
 ) -> Vec<mtl::PaintVariant> {
     let mut variants: Vec<mtl::PaintVariant> = Vec::new();
-    for node in components.iter().flat_map(tagged_paint_nodes) {
+    for (component, node) in components.iter().flat_map(|c| tagged_paint_nodes(c).into_iter().map(move |node| (c, node))) {
         if variants.iter().any(|v| v.subgeometry_tag.eq_ignore_ascii_case(node.tag)) {
             continue;
         }
@@ -208,7 +272,10 @@ pub(crate) fn paint_variants_from_components(
             palette,
             display_name,
             // P4K-relative, stored with forward slashes for the output JSON.
-            material_path: node.material_path.as_deref().map(|p| datacore_path_to_p4k(p).replace('\\', "/")),
+            material_path: node_material_path(&node, || {
+                let geometry = node.geometry_path.as_deref().or_else(|| component_geometry_path(component))?;
+                own_material(geometry)
+            }),
             materials: None,
         });
     }
@@ -232,8 +299,19 @@ pub fn enumerate_paint_variants_for_entity(
     root_node: &starbreaker_datacore::loadout::LoadoutNode,
     display_names: &HashMap<String, String>,
 ) -> Vec<mtl::PaintVariant> {
+    enumerate_with_materials(db, p4k, entity_record, root_node, display_names, &mut PaintMaterials::default())
+}
+
+pub(crate) fn enumerate_with_materials(
+    db: &Database,
+    p4k: &MappedP4k,
+    entity_record: &Record,
+    root_node: &starbreaker_datacore::loadout::LoadoutNode,
+    display_names: &HashMap<String, String>,
+    materials: &mut PaintMaterials,
+) -> Vec<mtl::PaintVariant> {
     let components = geometry_components(db, entity_record);
-    let mut variants = paint_variants_from_components(&components, display_names);
+    let mut variants = paint_variants_from_components(&components, display_names, |path| materials.own_material(p4k, path));
     let accepted = super::paint_port::accepted_paint_tags(db, p4k, entity_record, root_node);
     let before = variants.len();
     retain_accepted_paints(&mut variants, accepted.as_ref());
@@ -241,7 +319,7 @@ pub fn enumerate_paint_variants_for_entity(
         log::info!("  paint port accepts {} of {before} tagged paint nodes", variants.len());
     }
     for variant in &mut variants {
-        variant.materials = variant.material_path.as_deref().and_then(|p| try_load_mtl(p4k, &p.replace('/', "\\")));
+        variant.materials = variant.material_path.as_deref().and_then(|p| materials.load(p4k, p));
         log::info!(
             "  paint variant: tag={:?}, material={:?}, palette_id={:?}, display={:?}",
             variant.subgeometry_tag, variant.material_path, variant.palette_id, variant.display_name,
@@ -323,12 +401,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_palette_only_geometry_node_uses_its_geometry_material() {
+        let c = component(
+            vec![sub_geometry("Plain", "", Some("plain")), sub_geometry("Own", "example/own.mtl", Some("own"))],
+            vec![material_variant("Variant", "", Some("variant"))],
+        );
+        let find = |tag| find_tagged_paint_node(&c, tag).unwrap();
+        let geometry_material = || Some("Data/example/base.mtl".into());
+        assert_eq!(node_material_path(&find("Plain"), geometry_material).as_deref(), Some("Data/example/base.mtl"));
+        assert_eq!(node_material_path(&find("Own"), || panic!("explicit material wins")).as_deref(), Some("Data/example/own.mtl"));
+        assert_eq!(node_material_path(&find("Variant"), || panic!("variant keeps its material")), None);
+    }
+
+    #[test]
     fn sub_geometry_entries_are_paint_variants() {
         let c = component(
             vec![sub_geometry("", "", None), sub_geometry("HullPaint_Red", "hull/red.mtl", Some("synthetic_red")), sub_geometry("HullPaint_Red", "hull/dup.mtl", None)],
             vec![],
         );
-        let variants = paint_variants_from_components(&[c], &HashMap::new());
+        let variants = paint_variants_from_components(&[c], &HashMap::new(), |_| None);
         assert_eq!(tags(&variants), ["HullPaint_Red"], "untagged and repeated entries are skipped");
         assert_eq!(variants[0].material_path.as_deref(), Some("Data/hull/red.mtl"));
         assert!(variants[0].palette.is_some());
@@ -342,7 +433,7 @@ mod tests {
             vec![],
             vec![material_variant("HullPaint_Blue", "hull/blue.mtl", None), material_variant("HullPaint_Gold", "hull/gold.mtl", Some("synthetic_gold"))],
         );
-        let variants = paint_variants_from_components(&[c], &HashMap::new());
+        let variants = paint_variants_from_components(&[c], &HashMap::new(), |_| None);
         assert_eq!(tags(&variants), ["HullPaint_Blue", "HullPaint_Gold"]);
         assert_eq!(variants[0].material_path.as_deref(), Some("Data/hull/blue.mtl"));
         assert!(variants[0].palette.is_none(), "an unset RootRecord is no palette");
@@ -364,7 +455,7 @@ mod tests {
     #[test]
     fn a_palette_only_material_variant_has_no_material() {
         let c = component(vec![], vec![material_variant("HullPaint_Plain", "", Some("synthetic_plain"))]);
-        let variants = paint_variants_from_components(&[c], &HashMap::new());
+        let variants = paint_variants_from_components(&[c], &HashMap::new(), |_| None);
         assert_eq!(variants[0].material_path, None);
         assert!(variants[0].palette.is_some());
     }
@@ -383,7 +474,7 @@ mod tests {
                 material_variant("HullA_Paint", "a.mtl", None),
             ],
         );
-        let all = paint_variants_from_components(&[c], &HashMap::new());
+        let all = paint_variants_from_components(&[c], &HashMap::new(), |_| None);
         let accepted: std::collections::HashSet<String> = ["hulla_red", "family_blue"].iter().map(|t| t.to_string()).collect();
 
         let mut kept = all.clone();
