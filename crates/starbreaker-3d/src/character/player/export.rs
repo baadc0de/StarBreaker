@@ -107,6 +107,7 @@ pub fn export_player(p4k: &MappedP4k, db: &Database, request: &PlayerRequest) ->
         .find_record(body::PLAYER_ACTOR)
         .ok_or_else(|| error("Player record missing"))?;
     let controller = ports::query(db, player, "Components[SAnimatedCharacterComponentParams]")?;
+    super::handling::add_sounds(p4k, &controller, &mut weapons)?;
     let (motion, spaces, clips, diagnostics) = motion::build(
         p4k,
         text(&controller["animDatabase3P"]),
@@ -326,7 +327,7 @@ fn attach_items(
                 }
                 let tags = ports::words(text(&attach["Tags"]));
                 let (fire_actions, fire_fragments) = super::fire::actions(p4k, idx.db, r, &tags)?;
-                weapons.push(json!({"entity":child.entity,"child_id":id,"stow_port":child.port,"mannequin_tags":tags,"grip_data":grip,"size":attach["Size"],"subtype":attach["SubType"],
+                weapons.push(json!({"entity":child.entity,"child_id":id,"stow_port":child.port,"class_tags":super::handling::class_tags(&attach, &tags),"mannequin_tags":tags,"grip_data":grip,"size":attach["Size"],"subtype":attach["SubType"],
                     "fire_actions":fire_actions,"fire_fragments":fire_fragments}));
             }
             let package_dir = text(&node["package_dir"]).to_owned();

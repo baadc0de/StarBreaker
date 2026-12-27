@@ -14,6 +14,7 @@ mod export;
 mod action_clips;
 mod fire;
 mod flashlight;
+mod handling;
 mod loadouts;
 mod sources;
 mod seat_motion;

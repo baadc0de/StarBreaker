@@ -1647,13 +1647,14 @@ The additive top-level `player` object is:
   gender, loadout, skeleton, camera_bone, root_motion_bone,
   hand_ports: [port],
   weapon_selection: [string]|null, spare_attachments: bool,
-  weapons: [{entity, child_id, stow_port: port, mannequin_tags: [string],
+  weapons: [{entity, child_id, stow_port: port, mannequin_tags: [string], class_tags: [string],
              grip_data: SGripContainer, size, subtype,
              fire_actions: [{kind, fire_rate, fire_fragment, stop_fragment, one_shot_fragment,
                              fire_helper, muzzle_helper, effect_helpers: [string]}],
              fire_fragments: [{fragment, guid, source, tags, frag_tags,
                                layers: [{animation, layer, loop, speed, blend_in, blend_out,
-                                         exit_time, start_time, weight, joint_mask}]}]}],
+                                         exit_time, start_time, weight, joint_mask}]}],
+             sounds: [{fragment: "select" | "deselect", trigger}]}],
   flashlights: [{entity, port, params: SCItemFlashlightParams,
                  projector_textures: {<lightCookie.path>: <package path>}}],
   motion: {unavailable_tag_definitions: [string],
@@ -1684,6 +1685,12 @@ the weapon's `SEntityComponentCarryableParams.enslavementAnimationDatabase` (the
 the game runs on the held item's own rig) with the weapon's `mannequin_tags` plus
 `ADS`; options keep their authored `tags` / `frag_tags` for the consumer's state.
 Layer `animation` names are the weapon's own clips (its `animations`).
+`class_tags` are the weapon's own Mannequin tags (`AttachDef.mannequinTags`: class, type
+and base) that `mannequin_tags` (`AttachDef.Tags`) does not name; `motion` is not asked
+with them. `sounds` are the ATL triggers of drawing the weapon (`select`) and of putting
+it away (`deselect`), from the player's `SAnimatedCharacterComponentParams.soundDatabase`
+with the weapon's `mannequin_tags` and `class_tags` and the tags of the audio scopes that the action
+controller gives the fragment; a fragment without a sound for the weapon is left out.
 
 `flashlights` lists every loadout item that carries the game's personal light, the
 `SCItemFlashlightParams` item component (in LIVE 4.10.2 the worn helmet): `entity` is
@@ -1794,7 +1801,8 @@ The writer collects every ATL trigger the package references:
 - the sound effects of every entity class the scene places (`placements[]`, `entities[]`, `lifts[]`, the root entity,
   `children[]` whose `entity_name` names a class record);
 - the audio-trigger fields of the item components the viewer plays on the item's own actions (`SCItemFlashlightParams`,
-  `SCItemWeaponComponentParams`).
+  `SCItemWeaponComponentParams`), of the classes above and of the items in `player.flashlights[]`;
+- the `sounds` of a player's weapons (`player.weapons[]`).
 
 Every trigger is resolved, playable or not; an unresolvable one keeps a `status` and `reason`.
 
@@ -1868,6 +1876,9 @@ Recognised by DataCore component type (`AudioTriggerSpotParams`, `AudioAreaAmbie
   "entity_classes": { "<class GUID>": { "name",
       "effects": [ { "on": "trigger | tag", "tag", "tag_path", "label", "trigger", "bone", "offset", "multi_position" } ],
       "actions": [ { "path", "trigger" } ],
+      // path: the DataCore field that names the trigger, each component and list entry by its type
+      //       ("Components[SCItemWeaponComponentParams].fireActions[SWeaponActionFireRapidParams].startFireAudioTrigger"),
+      //       or "soundDatabase.<fragment>" for a sound of player.weapons[].sounds
       "door": { "events": { "<open | close | opened | closed | opening | closing | override_* | locked | unlocked>":
                               { "group", "tag", "tag_path" } },
                 "sounds": [ { "group", "trigger", "helper", "offset", "looped" } ] } } },

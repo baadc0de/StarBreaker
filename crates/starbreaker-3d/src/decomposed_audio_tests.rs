@@ -82,6 +82,31 @@ fn c2_lift_sound_effects_from_datacore() {
     assert!(envs.iter().any(|(n, e)| n.starts_with("VERB_SYS_INT") && e.interiority.1 == 1.0));
 }
 
+/// Game data (skips without a Data.p4k): an item's triggers are named by their field, from the component on, each
+/// component and list entry by its type: a rifle has a fire action for bursts and one for single shots, a helmet its
+/// light's two. The `GlobalResourceAudio` that wraps a trigger is no part of the name.
+#[test]
+fn item_triggers_are_named_by_their_field() {
+    let Some(p4k) = crate::test_p4k::p4k() else { return };
+    let dcb = p4k.read_file(r"Data\Game2.dcb").or_else(|_| p4k.read_file(r"Data\Game.dcb")).unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let atl = AudioLibrary::open(p4k).unwrap().atl;
+    let triggers = |name: &str| -> BTreeMap<String, String> {
+        let name = format!("EntityClassDefinition.{name}");
+        let record = db.records_by_type_name("EntityClassDefinition").find(|r| db.resolve_string2(r.name_offset) == name).unwrap();
+        dce::audio_strings(&db, record, &HOOKED_ITEM_COMPONENTS, &atl).into_iter().map(|a| (a.path, a.trigger)).collect()
+    };
+    let rifle = triggers("behr_rifle_ballistic_01");
+    let fire = |action: &str, field: &str| rifle[&format!("Components[SCItemWeaponComponentParams].fireActions[{action}].{field}")].as_str();
+    assert_eq!(fire("SWeaponActionFireRapidParams", "startFireAudioTrigger"), "Play_WPFA_BEHR_Rifle_P4AR_Fire_Auto");
+    assert_eq!(fire("SWeaponActionFireRapidParams", "stopFireAudioTrigger"), "Stop_WPFA_BEHR_Rifle_P4AR_Fire_Auto");
+    assert_eq!(fire("SWeaponActionFireSingleParams", "fireAudioTrigger"), "Play_WPFA_BEHR_Rifle_P4AR_Fire_Single");
+    let helmet = triggers("cds_armor_light_helmet_01_01_01");
+    let light = |field: &str| helmet[&format!("Components[SCItemFlashlightParams].{field}")].as_str();
+    assert_eq!(light("Light_On_SFX"), "Play_CGHL_Spacesuit_Helmet_Light_On");
+    assert_eq!(light("Light_Off_SFX"), "Play_CGHL_Spacesuit_Helmet_Light_Off");
+}
+
 /// Game data (skips without a Data.p4k): a door's events name effect groups (`SCItemDoorParams.*EffectGroup`) whose
 /// effect-core sound nodes (`SEntityEffectCoreParams`, enabled or not) play on them, and entity-effect tags
 /// (`SCItemDoorEffectParams`); placeholder nodes without a trigger are left out. The hangar loading platform's gate.

@@ -251,15 +251,17 @@ pub fn door_effects(db: &Database<'_>, record: &Record, tags: &HashMap<String, S
     Some(out)
 }
 
-/// An ATL trigger named by a record field.
+/// An ATL trigger named by a record field. `path` is that field from its component, each component and list entry by
+/// its type: `Components[SCItemFlashlightParams].Light_On_SFX`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct AudioString {
     pub path: String,
     pub trigger: String,
 }
 
-/// Every string of `record`'s components that names an ATL trigger (references are not followed).
-pub fn audio_strings(db: &Database<'_>, record: &Record, atl: &AtlIndex) -> Vec<AudioString> {
+/// Every string of `record`'s components of the types `components` that names an ATL trigger (references are not
+/// followed).
+pub fn audio_strings(db: &Database<'_>, record: &Record, components: &[&str], atl: &AtlIndex) -> Vec<AudioString> {
     fn walk(value: &Value<'_>, path: &str, atl: &AtlIndex, out: &mut Vec<AudioString>) {
         match value {
             Value::String(s) if !s.is_empty() && atl.get_trigger(s).is_some() => {
@@ -267,10 +269,13 @@ pub fn audio_strings(db: &Database<'_>, record: &Record, atl: &AtlIndex) -> Vec<
             }
             Value::Object { type_name, fields, .. } => {
                 for (name, v) in fields {
-                    let p = if path.is_empty() { (*name).to_owned() } else { format!("{path}.{name}") };
-                    walk(v, &p, atl, out);
+                    // A trigger is authored as a `GlobalResourceAudio`: the field that holds it is the one that names it.
+                    if *type_name == "GlobalResourceAudio" && *name == "audioTrigger" {
+                        walk(v, path, atl, out);
+                    } else {
+                        walk(v, &format!("{path}.{name}"), atl, out);
+                    }
                 }
-                let _ = type_name;
             }
             Value::Array(items) => {
                 for (i, v) in items.iter().enumerate() {
@@ -285,9 +290,13 @@ pub fn audio_strings(db: &Database<'_>, record: &Record, atl: &AtlIndex) -> Vec<
         }
     }
     let mut out = Vec::new();
-    if let Ok(path) = db.compile_path::<Value>(record.struct_id(), "Components") {
-        for value in db.query_no_references(&path, record).unwrap_or_default() {
-            walk(&value, "Components", atl, &mut out);
+    for component in components {
+        // A list of pointers is only read by the type of its entries.
+        let name = format!("Components[{component}]");
+        let values = db.compile_path::<Value>(record.struct_id(), &name).and_then(|path| db.query_no_references(&path, record));
+        match values {
+            Ok(values) => values.iter().for_each(|value| walk(value, &name, atl, &mut out)),
+            Err(e) => log::warn!("[audio] {name} of {}: {e}", db.resolve_string2(record.name_offset)),
         }
     }
     out

@@ -32,6 +32,20 @@ pub(crate) const AUDIO_DIR: &str = "Audio";
 /// flashlight toggle, weapon fire and aim). Their triggers are resolved into the manifest.
 const HOOKED_ITEM_COMPONENTS: [&str; 2] = ["SCItemFlashlightParams", "SCItemWeaponComponentParams"];
 
+/// The sounds that a player's sound database has for its weapon of this class record (`player.weapons[].sounds`), as
+/// actions of the class: `soundDatabase.<fragment>`.
+fn weapon_sounds(scene: &Json, record: &str) -> Vec<dce::AudioString> {
+    let entity = record.strip_prefix("EntityClassDefinition.").unwrap_or(record);
+    let weapon = scene["player"]["weapons"].as_array().into_iter().flatten().find(|w| w["entity"] == entity);
+    let sounds = weapon.and_then(|w| w["sounds"].as_array()).into_iter().flatten();
+    sounds
+        .filter_map(|s| {
+            let (fragment, trigger) = (s["fragment"].as_str()?, s["trigger"].as_str()?);
+            Some(dce::AudioString { path: format!("soundDatabase.{fragment}"), trigger: trigger.to_owned() })
+        })
+        .collect()
+}
+
 /// Class-default cache for placed audio.
 #[derive(Default)]
 pub(crate) struct AudioClasses {
@@ -288,6 +302,10 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
         classes.insert(root.clone());
     }
     let mut child_names: BTreeSet<&str> = BTreeSet::new();
+    // The item with a player's torch (a helmet) is a part of the body, not a child: the scene lists it on its own.
+    for light in scene["player"]["flashlights"].as_array().into_iter().flatten() {
+        child_names.extend(light["entity"].as_str());
+    }
     for child in scene["children"].as_array().into_iter().flatten() {
         if let Some(name) = child["entity_name"].as_str() {
             child_names.insert(name);
@@ -315,10 +333,8 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
     for class in &classes {
         let Some(record) = CigGuid::from_str(class).ok().and_then(|g| db.record_by_id(&g)) else { continue };
         let effects = dce::sound_effects(db, record, &tags);
-        let actions: Vec<_> = dce::audio_strings(db, record, &lib.atl)
-            .into_iter()
-            .filter(|a| HOOKED_ITEM_COMPONENTS.iter().any(|c| a.path.contains(&format!("[{c}]"))))
-            .collect();
+        let mut actions = dce::audio_strings(db, record, &HOOKED_ITEM_COMPONENTS, &lib.atl);
+        actions.extend(weapon_sounds(&scene, db.resolve_string2(record.name_offset)));
         // A door's events: its effect groups' sounds and its entity-effect tags (the tags play through `effects`).
         let door = dce::door_effects(db, record, &tags).filter(|d| !d.events.is_empty());
         // A door with events but no sound of its own is kept: its events still name tags that play the class's effects.
