@@ -44,6 +44,9 @@ Run `starbreaker <command> --help` for details.
 # List files matching a pattern
 starbreaker p4k list --filter '**/*.mtl'
 
+# Add the stored CRC-32C of the uncompressed content as a third column
+starbreaker p4k list --filter '**/*.mtl' --crc
+
 # Extract everything under a ship's directory
 starbreaker p4k extract -o ./out --filter '**/AEGS/Gladius/**'
 ```

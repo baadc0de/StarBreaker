@@ -139,6 +139,9 @@ pub enum P4kCommand {
         /// Regex pattern filter
         #[arg(long, group = "filter_mode")]
         regex: Option<String>,
+        /// Add a third column with the CRC-32C of the uncompressed content (eight hex digits).
+        #[arg(long)]
+        crc: bool,
     },
 }
 
@@ -156,7 +159,7 @@ impl P4kCommand {
                 let flags = ConvertFlags::from_list(&convert);
                 extract(p4k, output, filter, regex, max_threads, flags)
             }
-            Self::List { p4k, filter, regex } => list(p4k, filter, regex),
+            Self::List { p4k, filter, regex, crc } => list(p4k, filter, regex, crc),
         }
     }
 }
@@ -469,6 +472,7 @@ fn list(
     p4k_path: Option<PathBuf>,
     filter: Option<String>,
     regex_pattern: Option<String>,
+    crc: bool,
 ) -> Result<()> {
     let p4k = load_p4k(p4k_path.as_deref())?;
     let re = regex_pattern
@@ -482,7 +486,7 @@ fn list(
 
     for entry in p4k.entries() {
         if matches_filter(&entry.name, glob.as_ref(), re.as_ref()) {
-            println!("{}\t{}", entry.name, entry.uncompressed_size);
+            println!("{}", list_line(entry, crc));
             count += 1;
         }
     }
@@ -546,4 +550,46 @@ fn suggest_filter(filter: Option<&str>, entries: &[P4kEntry]) {
     eprintln!("  --filter '**/*.xml'                       all .xml files");
     eprintln!("  --filter 'Data/Objects/ships/aurora/*.dds' .dds directly in aurora/");
     eprintln!("  --filter 'Data/Objects/ships/aurora/**'    everything under aurora/");
+}
+
+fn list_line(entry: &P4kEntry, crc: bool) -> String {
+    if crc {
+        format!("{}\t{}\t{:08x}", entry.name, entry.uncompressed_size, entry.crc32)
+    } else {
+        format!("{}\t{}", entry.name, entry.uncompressed_size)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[test]
+    fn list_accepts_the_crc_flag() {
+        #[derive(Parser)]
+        struct Args {
+            #[command(subcommand)]
+            cmd: P4kCommand,
+        }
+        let args = Args::try_parse_from(["test", "list", "--crc"]).unwrap();
+        assert!(matches!(args.cmd, P4kCommand::List { crc: true, .. }));
+    }
+
+    #[test]
+    fn list_prints_the_stored_crc_only_when_requested() {
+        let entry = P4kEntry {
+            name: "Data/test.bin".into(),
+            compressed_size: 8,
+            uncompressed_size: 32,
+            compression_method: 100,
+            is_encrypted: false,
+            offset: 0,
+            crc32: 0xbeef,
+            last_modified: 0,
+            has_local_header: true,
+        };
+        assert_eq!(list_line(&entry, false), "Data/test.bin\t32");
+        assert_eq!(list_line(&entry, true), "Data/test.bin\t32\t0000beef");
+    }
 }
