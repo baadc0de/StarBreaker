@@ -46,7 +46,9 @@ pub(super) fn actions(p4k: &MappedP4k, db: &Database, record: &Record, tags: &[S
             .flatten()
             .filter_map(|e| e["helper"].as_str().filter(|h| !h.is_empty()))
             .collect::<Vec<_>>();
-        out.push(json!({"kind":action["_Type_"],"fire_rate":action["fireRate"],"fire_fragment":fire,"stop_fragment":stop,
+        let rate_rtpc = Some(text(&action["fireRateRTPC"]["rtpc"])).filter(|name| !name.is_empty());
+        out.push(json!({"kind":action["_Type_"],"fire_rate":action["fireRate"],
+            "fire_rate_rtpc":rate_rtpc,"fire_fragment":fire,"stop_fragment":stop,
             "one_shot_fragment":one_shot,"fire_helper":action["launchParams"]["fireHelper"],
             "muzzle_helper":action["launchParams"]["muzzleHelper"],"effect_helpers":effects}));
     }

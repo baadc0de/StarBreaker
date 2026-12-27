@@ -1649,7 +1649,7 @@ The additive top-level `player` object is:
   weapon_selection: [string]|null, spare_attachments: bool,
   weapons: [{entity, child_id, stow_port: port, mannequin_tags: [string], class_tags: [string],
              grip_data: SGripContainer, size, subtype,
-             fire_actions: [{kind, fire_rate, fire_fragment, stop_fragment, one_shot_fragment,
+             fire_actions: [{kind, fire_rate, fire_rate_rtpc: string|null, fire_fragment, stop_fragment, one_shot_fragment,
                              fire_helper, muzzle_helper, effect_helpers: [string]}],
              fire_fragments: [{fragment, guid, source, tags, frag_tags,
                                layers: [{animation, layer, loop, speed, blend_in, blend_out,
@@ -1893,8 +1893,11 @@ Rules a player follows (all values are the game's; nothing is chosen per asset):
   `transition_s`) and loop `loop_count` times (0 forever); step containers play one item per play. Blends play every
   child at the gain its layers' curves give at the RTPC values (several layers multiply); switches their default
   branch. A sound plays `loop_count` times (0 forever). A `global` container keeps one sequence / avoid-repeat history;
-  otherwise each emitter keeps its own. `initial_delay_s` delays the node's start. Curve interpolation between two
-  points follows the left point's shape (`mix::evaluate`: Wwise's `AkInterpolation` forms) in the stored units.
+  otherwise each emitter keeps its own. A continuous container's `transition_s` follows its `transition_time` curves: a
+  weapon's container has 0 there and takes the seconds between two shots (60 / `fire_rate`) from the parameter its fire
+  action names, `fire_rate_rtpc` (`player.weapons`). `initial_delay_s` delays the node's start. Curve interpolation
+  between two points follows the left point's shape (`mix::evaluate`: Wwise's `AkInterpolation` forms) in the stored
+  units.
 - **Gains.** A voice's volume is the action `context` plus every node's own `volume_db` / `make_up_gain_db` /
   `output_bus_volume_db` from the root to the leaf, plus each node's `random` draw, plus its `rtpc` curves at the voice's
   RTPC values (ATL `default` unless the player drives the RTPC: a spot's `Volume` and `Pitch`, an area's and its spots'

@@ -137,7 +137,9 @@ pub mod prop_id {
     pub const LOOP: u8 = 0x4A;
     pub const ATTENUATION_ID: u8 = 0x4B;
 
-    /// The name of an RTPC parameter id (the additive and overridable props, 0..=0x38).
+    /// The name of an RTPC parameter id (the additive and overridable props, 0..=0x38). `transition_time` is a random or
+    /// sequence container's own transition (its trigger rate, delay or crossfade), in seconds: a weapon's shots follow its
+    /// rate of fire by it.
     pub fn rtpc_param_name(id: u32) -> Option<&'static str> {
         Some(match id {
             0x00 => "volume",
@@ -154,6 +156,7 @@ pub mod prop_id {
             0x18 => "game_aux_send_lpf",
             0x19 => "game_aux_send_hpf",
             0x22 => "initial_delay",
+            0x37 => "transition_time",
             0x38 => "attenuation_distance_scaling",
             _ => return None,
         })
