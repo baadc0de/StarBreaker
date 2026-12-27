@@ -146,6 +146,9 @@ pub fn assemble_glb_with_loadout_with_progress(
     let phase_start = Instant::now();
     let (mut root_palette, mut root_mtl) =
         resolve_paint_override(db, p4k, record, &tree.root, root_palette, root_mtl);
+    if root_palette.is_none() {
+        root_palette = super::material_palette::material_default(db, root_mtl.as_ref());
+    }
     // The paint's material set serves the mesh's slots the engine's way too.
     if let Some(mtl) = root_mtl.as_mut() {
         crate::material_slots::resolve_material_slots(&mut root_mesh, mtl, || {

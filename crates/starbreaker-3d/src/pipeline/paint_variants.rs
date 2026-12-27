@@ -160,7 +160,12 @@ pub(crate) fn resolve_paint_override(
     if let Some(materials) = mtl.as_mut() {
         materials.paint_override = Some(override_info);
     }
-    (palette.or(default_palette), mtl)
+    let palette = super::material_palette::paint_palette(
+        palette,
+        || super::material_palette::material_default(db, mtl.as_ref()),
+        || super::material_palette::resolve_default(db, super::material_palette::NO_PALETTE_RECORD),
+    ).map(|(palette, _)| palette);
+    (palette, mtl)
 }
 
 /// The `paints.json` ids of a tag: the sanitized tag (the display-name key)

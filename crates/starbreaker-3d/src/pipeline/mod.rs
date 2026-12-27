@@ -57,6 +57,7 @@ mod weapon_assembly;
 pub(crate) use self::weapon_assembly::*;
 
 pub(crate) mod palette;
+pub(crate) mod material_palette;
 mod paint_port;
 mod paint_variants;
 pub use self::paint_variants::enumerate_paint_variants_for_entity;

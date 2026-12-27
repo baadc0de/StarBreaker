@@ -390,7 +390,7 @@ fn scene_manifest_instances_use_material_sidecar_default_palette() {
             "attributes": [
                 {
                     "name": "DefaultPalette",
-                    "value": "Libs/Foundry/Records/TintPalettes/Brand/RSI/rsi_interior/rsi_interior_default"
+                    "value": "Synthetic/Palettes/Interior_Default.XML"
                 }
             ]
         }
@@ -413,7 +413,7 @@ fn scene_manifest_instances_use_material_sidecar_default_palette() {
     assert_eq!(instances.len(), 1);
     assert_eq!(
         instances[0].palette_id.as_deref(),
-        Some("palette/rsi_interior_default")
+        Some("palette/interior_default")
     );
 }
 

@@ -607,12 +607,11 @@ fn sidecar_default_palette_id(sidecar: &serde_json::Value) -> Option<String> {
         }
         attribute.get("value").and_then(|value| value.as_str())
     })?;
-    let source_name = default_palette_path
-        .replace('\\', "/")
+    let path = super::material_palette::normalize_default_palette_path(default_palette_path)?;
+    let source_name = path
         .rsplit('/')
         .next()
-        .filter(|name| !name.is_empty())?
-        .to_ascii_lowercase();
+        .filter(|name| !name.is_empty())?;
     Some(format!("palette/{source_name}"))
 }
 

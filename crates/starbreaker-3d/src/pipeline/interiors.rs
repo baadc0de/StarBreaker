@@ -696,7 +696,7 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
 /// previous `ends_with` match could resolve `default` to any `*_default` record.
 /// A `|<child>` suffix selects a `root.children` node and a `<PST>` suffix
 /// swizzles the entries (`tint_palette_path`).
-fn resolve_interior_palette(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
+pub(super) fn resolve_interior_palette(db: &Database, palette_path: &str) -> Option<mtl::TintPalette> {
     let Some(parsed) = super::tint_palette_path::parse_tint_palette_path(palette_path) else {
         log::warn!("tint palette path {palette_path:?} has an unrecognised suffix");
         return None;

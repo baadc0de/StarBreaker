@@ -640,6 +640,7 @@ struct InteriorContainerRecord {
 
 #[derive(Debug, Clone)]
 struct PaletteRecord {
+    role: Option<&'static str>,
     id: String,
     palette: TintPalette,
     decal_texture_export_path: Option<String>,
@@ -1522,10 +1523,19 @@ pub(crate) fn write_decomposed_export(
 
     // Export material sidecars for each paint variant and build the paints.json manifest.
     let mut paint_variant_json: Vec<serde_json::Value> = Vec::new();
+    let no_palette = crate::pipeline::material_palette::resolve_default(
+        db, crate::pipeline::material_palette::NO_PALETTE_RECORD,
+    );
     for variant in &input.paint_variants {
-        register_paint_variant_palette(&mut palette_records, variant);
-        let Some(palette_id) = variant.palette_id.as_ref() else {
-            continue;
+        let Some((palette_id, palette_source)) = register_paint_variant_palette(
+            &mut palette_records,
+            variant,
+            || crate::pipeline::material_palette::material_default(
+                db, variant.materials.as_ref().or(input.root_materials.as_ref()),
+            ),
+            no_palette.as_ref(),
+        ) else {
+            return Err(Error::Other(format!("paint {:?} has no resolvable palette", variant.subgeometry_tag)));
         };
         let sidecar_path = variant.materials.as_ref().map(|materials| {
             let variant_material_path = variant
@@ -1575,6 +1585,7 @@ pub(crate) fn write_decomposed_export(
         paint_variant_json.push(serde_json::json!({
             "subgeometry_tag": variant.subgeometry_tag,
             "palette_id": palette_id,
+            "palette_source": palette_source,
             "display_name": variant.display_name,
             "exterior_material_sidecar": sidecar_path,
         }));
@@ -2524,6 +2535,10 @@ pub(crate) fn write_decomposed_export(
     crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
+        register_material_default_palettes(&mut palette_records, &files.material_palette_defaults, |path| {
+            crate::pipeline::material_palette::resolve_default(db, path)
+        });
+        register_no_palette_default(&mut palette_records, no_palette.as_ref());
         finalize_palette_records(
             &mut palette_records,
             &mut files,
@@ -2704,7 +2719,7 @@ fn build_palette_manifest_value(records: &BTreeMap<String, PaletteRecord>) -> se
     serde_json::json!({
         "version": 1,
         "palettes": records.values().map(|record| {
-            serde_json::json!({
+            let mut value = serde_json::json!({
                 "id": record.id,
                 "source_name": record.palette.source_name,
                 "display_name": record.palette.display_name,
@@ -2720,7 +2735,11 @@ fn build_palette_manifest_value(records: &BTreeMap<String, PaletteRecord>) -> se
                     "export_path": record.decal_texture_export_path,
                 },
                 "finish": palette_finish_json(&record.palette.finish),
-            })
+            });
+            if let Some(role) = record.role {
+                value["role"] = role.into();
+            }
+            value
         }).collect::<Vec<_>>(),
     })
 }
@@ -3199,6 +3218,7 @@ fn write_material_sidecar_with(
         original_indices,
         mtl_cache,
     );
+    crate::pipeline::material_palette::collect_default_palette_paths(&sidecar_materials, &mut files.material_palette_defaults);
     // Every mesh of a source .mtl shares its sidecar, unless the mesh has
     // slots past it (engine default material): that content differs, and
     // `insert_canonical` gives it its own path.
@@ -4910,20 +4930,54 @@ fn register_palette_with_id(
     palette: &TintPalette,
 ) {
     records.entry(id.clone()).or_insert_with(|| PaletteRecord {
+        role: None,
         id,
         palette: palette.clone(),
         decal_texture_export_path: None,
     });
 }
 
-fn register_paint_variant_palette(
+fn register_paint_variant_palette<'a>(
     records: &mut BTreeMap<String, PaletteRecord>,
-    variant: &crate::mtl::PaintVariant,
-) -> Option<String> {
-    let palette_id = variant.palette_id.as_ref()?;
-    let palette = variant.palette.as_ref()?;
-    register_palette_with_id(records, palette_id.clone(), palette);
-    Some(palette_id.clone())
+    variant: &'a crate::mtl::PaintVariant,
+    material_default: impl FnOnce() -> Option<TintPalette>,
+    no_palette: Option<&TintPalette>,
+) -> Option<(&'a str, &'static str)> {
+    let id = variant.palette_id.as_deref()?;
+    let (palette, source) = crate::pipeline::material_palette::paint_palette(
+        variant.palette.clone(), material_default, || no_palette.cloned(),
+    )?;
+    records.insert(id.to_owned(), PaletteRecord {
+        role: None,
+        id: id.to_owned(),
+        palette,
+        decal_texture_export_path: None,
+    });
+    Some((id, source))
+}
+
+fn register_material_default_palettes(
+    records: &mut BTreeMap<String, PaletteRecord>,
+    paths: &BTreeSet<String>,
+    resolve: impl Fn(&str) -> Option<TintPalette>,
+) {
+    for path in paths {
+        if let Some(palette) = resolve(path) {
+            let id = register_palette(records, &palette);
+            records.get_mut(&id).expect("registered palette").role =
+                Some(crate::pipeline::material_palette::MATERIAL_DEFAULT_ROLE);
+        } else {
+            log::warn!("material default palette {path:?} did not resolve");
+        }
+    }
+}
+
+/// Register one copy of the game's no-palette record independent of the root look.
+fn register_no_palette_default(records: &mut BTreeMap<String, PaletteRecord>, palette: Option<&TintPalette>) {
+    if let Some(palette) = palette {
+        let id = register_palette(records, palette);
+        records.get_mut(&id).expect("registered palette").role = Some(crate::pipeline::material_palette::NO_PALETTE_ROLE);
+    }
 }
 
 fn finalize_palette_records(
@@ -5437,6 +5491,7 @@ pub(crate) enum StoredBytes {
 pub(crate) struct OutputFiles {
     files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
+    material_palette_defaults: BTreeSet<String>,
     /// When set, binary payloads inserted via [`Self::insert_canonical_streamed`]
     /// are written straight to `<stream_root>/<canonical path>` and dropped from
     /// memory. This is what keeps a capital-ship export from holding its whole
@@ -5452,6 +5507,7 @@ impl OutputFiles {
         Self {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
+            material_palette_defaults: BTreeSet::new(),
             stream_root,
         }
     }
@@ -8492,6 +8548,26 @@ mod tests {
     }
 
     #[test]
+    fn uncoloured_paint_keeps_its_id_and_uses_the_no_palette_record() {
+        let fallback = TintPalette { source_name: Some("default".into()), primary: [0.25; 3], ..Default::default() };
+        let mut records = BTreeMap::new();
+        register_palette(&mut records, &fallback);
+        let variant = crate::mtl::PaintVariant {
+            subgeometry_tag: "HullPaint_Uncoloured".into(),
+            palette_id: Some("palette/hullpaint_uncoloured".into()),
+            palette: None,
+            display_name: None,
+            material_path: None,
+            materials: None,
+        };
+        assert_eq!(
+            register_paint_variant_palette(&mut records, &variant, || None, Some(&fallback)),
+            Some(("palette/hullpaint_uncoloured", "no_palette_default")),
+        );
+        assert_eq!(records["palette/hullpaint_uncoloured"].palette.primary, [0.25; 3]);
+    }
+
+    #[test]
     fn paint_variant_palette_manifest_uses_variant_palette_id() {
         let mut records = BTreeMap::new();
         let variant = crate::mtl::PaintVariant {
@@ -8515,8 +8591,9 @@ mod tests {
             materials: None,
         };
 
-        let palette_id = register_paint_variant_palette(&mut records, &variant)
+        let (palette_id, source) = register_paint_variant_palette(&mut records, &variant, || None, None)
             .expect("paint variant palette should register");
+        assert_eq!(source, "paint");
 
         let value = build_palette_manifest_value(&records);
         assert_eq!(
