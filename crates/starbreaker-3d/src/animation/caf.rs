@@ -40,7 +40,7 @@ pub(super) fn parse_anim_info(data: &[u8]) -> AnimInfo {
     }
 }
 
-/// Parse a `.caf` file from raw bytes.
+/// Parse a `.caf` or an `.aim` file from raw bytes.
 pub fn parse_caf(data: &[u8]) -> Result<AnimationDatabase, Error> {
     parse_caf_mode(data, false)
 }
@@ -55,14 +55,14 @@ pub(super) fn parse_caf_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
     let anim_info = ivo
         .chunks()
         .iter()
-        .find(|c| c.chunk_type == chunk_types::ANIM_INFO)
+        .find(|c| matches!(c.chunk_type, chunk_types::ANIM_INFO | chunk_types::AIM_INFO))
         .map(|c| parse_anim_info(ivo.chunk_data(c)));
     let fps = anim_info.filter(|i| i.fps != 0).map(|i| i.fps as f32).unwrap_or(30.0);
 
     let caf_chunk = ivo
         .chunks()
         .iter()
-        .find(|c| c.chunk_type == chunk_types::CAF_DATA)
+        .find(|c| matches!(c.chunk_type, chunk_types::CAF_DATA | chunk_types::AIM_DATA))
         .ok_or_else(|| Error::Other("No CAF data chunk found".into()))?;
 
     let data_bytes = ivo.chunk_data(caf_chunk);

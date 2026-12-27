@@ -1659,9 +1659,15 @@ The additive top-level `player` object is:
                  projector_textures: {<lightCookie.path>: <package path>}}],
   motion: {unavailable_tag_definitions: [string],
     states: [{weapon_child_id: string|null, stance, move_speed_tag: string|null, first_person, tags,
-    fragments: [{fragment, guid, source, tags, frag_tags, query_frag_tags, scopes: [string],
+    fragments: [{fragment, guid, source, tags, frag_tags, query_frag_tags, scopes: [string], first_layer,
       layers: [{clip OR blend_space, layer, additive: bool|null, missing?: true, loop, speed,
-                blend_in, blend_out, exit_time, start_time, weight, joint_mask}]}]}]},
+                blend_in, blend_out, exit_time, start_time, weight, joint_mask}]}],
+    overlays: [index into motion.overlays]}],
+    overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
+    rig: {aim_poses: {direction_joint, head_joints, layer,
+                      joints: [{joint, rotation, position, primary, skip_in_look}]},
+          ik_targets: [{handle, solver, root, end_effector, target, weight}],
+          grips: [{weapon_joint, helpers: [string], targets: [string]}]}},
   blend_spaces: [{id, source, dimensions: [{name, min, max, authored_min,
     authored_max, cells}], examples: [{clip, alias, params, authored_params,
     playback_scale, direct_delta_motion, component?, missing?: true}], faces: [[example_index, ...]],
@@ -1686,8 +1692,8 @@ the game runs on the held item's own rig) with the weapon's `mannequin_tags` plu
 `ADS`; options keep their authored `tags` / `frag_tags` for the consumer's state.
 Layer `animation` names are the weapon's own clips (its `animations`).
 `class_tags` are the weapon's own Mannequin tags (`AttachDef.mannequinTags`: class, type
-and base) that `mannequin_tags` (`AttachDef.Tags`) does not name; `motion` is not asked
-with them. `sounds` are the ATL triggers of drawing the weapon (`select`) and of putting
+and base) that `mannequin_tags` (`AttachDef.Tags`) does not name; `motion` is asked with
+both. `sounds` are the ATL triggers of drawing the weapon (`select`) and of putting
 it away (`deselect`), from the player's `SAnimatedCharacterComponentParams.soundDatabase`
 with the weapon's `mannequin_tags` and `class_tags` and the tags of the audio scopes that the action
 controller gives the fragment; a fragment without a sound for the weapon is left out.
@@ -1706,6 +1712,39 @@ The camera binding is the `HeadCam` literal in StarCitizen.exe; the Player entit
 DataCore audio-listener bones corroborate the joint but do not define a camera
 binding. The exporter keeps this in one named constant and validates the joint.
 Root motion uses the skeleton's parentless joint, not a copied bone name.
+
+`motion.overlays` are what the other scopes of a fragment play at the same time as its
+base: the aim poses, the hands' and the arms' poses of a held weapon, each from its own
+animation database entry. A scope takes part when the action controller gives it tags of
+its own (`scope_LookAimPose`), the fragment's definition lists it, and the entry chosen
+for the state's tags and the scope's tags names a tag of the scope; without such an entry the scope
+plays nothing. `first_layer` is the scope's first animation layer in the actor's stack:
+an entry's `layers[].layer` counts from it, for overlays and for `fragments[]` alike, and
+layers are applied in that order, the body's own (0) first. Entries of equal content are one
+overlay; one may hold `procedurals` alone. These are kept verbatim; the one that decides a pose is `IKLayerWeight`:
+the weight of the scope's layer `ScopeLayer` is read each frame from the joint
+`ControlJoint` (`Invert`: one minus it).
+
+`motion.rig` is what the wearer's skeleton parameters (`.chrparams`) and the player's
+DataCore actor component say about these poses. `aim_poses.joints` lists how a directional
+clip moves each joint: `rotation` and `position` are `additive` (the clip's pose relative
+to its middle one, on top of the pose below), `override` or `excluded`; `skip_in_look`
+joints are left alone by a look pose. `direction_joint` is the joint whose forward axis is
+the direction a pose of the clip stands for; the last `head_joints` joints up to it share what is still
+missing to the wanted direction. `aim_poses.layer` is the component's `aimIKLayer`.
+`ik_targets` are the animation-driven limb solutions in their order of evaluation: the
+limb from `root` to `end_effector` goes to the joint `target` by the weight that the joint
+`weight` carries (its position's native X). `grips` name the targets that a held weapon
+moves: the first of `helpers` that the weapon on `weapon_joint` has, in the
+space of the actor, replaces the place of each joint of `targets`. That binding and its
+names are in StarCitizen.exe, not in the data; `rig.rs` keeps them in one constant.
+
+A directional clip (`.aim`) is exported as a loose clip whose frames are poses, not
+moments: its sidecar has `directional: "aim"` or `"look"` (from the path tokens of the
+skeleton parameters). The poses are frames 0 to `frames`, in three rows (up, level, down)
+of equally many, 15 or 21 in LIVE 4.10.2; the middle one looks straight ahead. The
+direction of each pose is that of the direction joint in it, because not every set has
+regular angles.
 
 Body animation sidecars retain the existing `bones`, CRC keys, time arrays and
 Blender-axis sample convention. New fields are `additive`, `cyclic`, `asset_flags`,

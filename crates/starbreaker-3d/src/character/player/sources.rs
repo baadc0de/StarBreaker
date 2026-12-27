@@ -3,10 +3,11 @@
 use super::{
     clips,
     loadouts::read,
+    rig,
     xml::{self, Result, error},
 };
 use crate::animation::{AnimationClip, parse_caf, parse_dba};
-use serde_json::Value;
+use serde_json::{Value, json};
 use starbreaker_chunks::ChunkFile;
 use starbreaker_p4k::MappedP4k;
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,6 +49,8 @@ fn matches(pattern: &str, path: &str) -> bool {
 pub(super) struct Sources<'a> {
     pub p4k: &'a MappedP4k,
     pub files: BTreeMap<String, String>,
+    /// The skeleton's own parameters.
+    pub params: xml::Node,
     dbas: Vec<String>,
     index: BTreeMap<String, (String, u32)>,
     decoded: BTreeMap<String, (AnimationClip, u32)>,
@@ -90,6 +93,7 @@ impl<'a> Sources<'a> {
         Ok(Self {
             p4k,
             files,
+            params: doc,
             dbas,
             index: BTreeMap::new(),
             decoded: BTreeMap::new(),
@@ -120,11 +124,7 @@ impl<'a> Sources<'a> {
     pub fn clip(&mut self, name: &str) -> Result<&(AnimationClip, u32)> {
         let key = name.to_ascii_lowercase();
         if !self.decoded.contains_key(&key) {
-            if let Some(path) = self
-                .files
-                .get(&key)
-                .filter(|p| p.to_ascii_lowercase().ends_with(".caf"))
-            {
+            if let Some(path) = self.files.get(&key).filter(|p| is_clip(p)) {
                 let bytes = read(self.p4k, path)?;
                 let flags = caf_flags(&bytes)?;
                 let mut clip = parse_caf(&bytes)
@@ -172,19 +172,27 @@ impl<'a> Sources<'a> {
         for name in names {
             // Registered DBA names may refer to another rig's asset directory.
             // Registration, not the gender in a path, determines availability.
-            let loose = self
-                .files
-                .get(name)
-                .is_some_and(|p| p.to_ascii_lowercase().ends_with(".caf"));
-            if !loose && !self.index.contains_key(name) {
+            let loose = self.files.get(name).filter(|p| is_clip(p)).cloned();
+            if loose.is_none() && !self.index.contains_key(name) {
                 missing.insert(name.clone());
                 continue;
             }
             let (clip, flags) = self.clip(name)?;
-            out.insert(name.clone(), clips::sidecar(clip, *flags, skeleton, bones)?);
+            let mut body = clips::sidecar(clip, *flags, skeleton, bones)?;
+            if let Some(kind) = loose.filter(|p| is_aim(p)).and_then(|p| rig::directional_kind(&self.params, &p)) {
+                body["directional"] = json!(kind);
+            }
+            out.insert(name.clone(), body);
         }
         Ok((out, missing))
     }
+}
+fn is_aim(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".aim")
+}
+/// A clip in a file of its own: `.caf`, or `.aim` for a set of poses by direction.
+fn is_clip(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".caf") || is_aim(path)
 }
 fn caf_flags(bytes: &[u8]) -> Result<u32> {
     let ChunkFile::Ivo(f) = ChunkFile::from_bytes(bytes).map_err(|e| error(e.to_string()))? else {
@@ -193,7 +201,7 @@ fn caf_flags(bytes: &[u8]) -> Result<u32> {
     let c = f
         .chunks()
         .iter()
-        .find(|c| c.chunk_type == 0x4733C6ED)
+        .find(|c| matches!(c.chunk_type, 0x4733C6ED | 0x1BBC4103))
         .ok_or_else(|| error("CAF has no IvoAnimInfo"))?;
     let b = f.chunk_data(c);
     Ok(u32::from_le_bytes(

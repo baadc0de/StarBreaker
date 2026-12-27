@@ -127,6 +127,9 @@ pub(super) mod chunk_types {
     pub const DBA_META: u32 = 0xF7351608; // IvoDBAMetadata
     pub const CAF_DATA: u32 = 0xA9496CB5; // IvoCAFData
     pub const ANIM_INFO: u32 = 0x4733C6ED; // IvoAnimInfo
+    // An aim pose file (.aim) has the same two chunks under other types.
+    pub const AIM_DATA: u32 = 0xF5C6EB5B;
+    pub const AIM_INFO: u32 = 0x1BBC4103;
 }
 
 

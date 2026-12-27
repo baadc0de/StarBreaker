@@ -42,6 +42,15 @@ pub(super) fn class_tags(attach: &Value, tags: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// All tags a weapon entry asks the player's databases with: its `mannequin_tags` and its `class_tags`.
+pub(super) fn weapon_tags(weapon: &Value) -> Vec<String> {
+    ["mannequin_tags", "class_tags"]
+        .iter()
+        .flat_map(|field| weapon[field].as_array().into_iter().flatten())
+        .filter_map(|t| t.as_str().map(str::to_owned))
+        .collect()
+}
+
 /// Gives every weapon entry its `sounds`: `{fragment, trigger}` for each of [`FRAGMENTS`] that has one for the
 /// weapon's `mannequin_tags` and `class_tags`. `character` is the player's `SAnimatedCharacterComponentParams`.
 pub(super) fn add_sounds(p4k: &MappedP4k, character: &Value, weapons: &mut [Value]) -> Result<()> {
@@ -52,11 +61,7 @@ pub(super) fn add_sounds(p4k: &MappedP4k, character: &Value, weapons: &mut [Valu
         let mut sounds = Vec::new();
         for name in FRAGMENTS.into_iter().filter(|_| !database.is_empty()) {
             let Some(scope) = audio_scope_tags(&controller, name) else { continue };
-            let mut tags: Vec<String> = ["mannequin_tags", "class_tags"]
-                .iter()
-                .flat_map(|field| weapon[field].as_array().into_iter().flatten())
-                .filter_map(|t| t.as_str().map(str::to_owned))
-                .collect();
+            let mut tags = weapon_tags(weapon);
             tags.extend(scope);
             let mut fragments = Vec::new();
             motion::adb(p4k, database, &BTreeSet::from([name.to_owned()]), &tags, &mut BTreeSet::new(), &mut fragments, &mut docs)?;

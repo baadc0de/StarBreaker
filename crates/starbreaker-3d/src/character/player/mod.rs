@@ -5,6 +5,8 @@ mod diagnostics;
 mod motion;
 mod ports;
 mod queries;
+mod rig;
+mod scopes;
 mod xml;
 
 #[cfg(test)]

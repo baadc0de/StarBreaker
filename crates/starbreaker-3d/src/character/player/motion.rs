@@ -222,8 +222,10 @@ pub(super) fn build(
     let mut sources = Sources::new(p4k, skeleton)?;
     let mut spaces = BTreeMap::new();
     let mut docs = BTreeMap::new();
+    let scopes = super::scopes::tagged(&controller)?;
+    let mut overlays: Vec<Value> = Vec::new();
     for weapon in std::iter::once(None).chain(weapons.iter().map(Some)) {
-        let weapon_tags = weapon.map(|w| strings(&w["mannequin_tags"])).unwrap_or_default();
+        let weapon_tags = weapon.map(super::handling::weapon_tags).unwrap_or_default();
         for stance in global_groups
             .get("stance")
             .into_iter()
@@ -278,6 +280,11 @@ pub(super) fn build(
                         )?;
                         bases = super::queries::bases(&associations, &schemas, &context, &weapon_tags);
                     }
+                    let mut scoped = Vec::new();
+                    let scoped_tags: Vec<String> =
+                        tags.iter().chain(scopes.iter().flat_map(|s| &s.tags)).cloned().collect();
+                    adb(p4k, database, &allowed, &scoped_tags, &mut BTreeSet::new(), &mut scoped, &mut docs)?;
+                    let mut state_overlays = Vec::new();
                     let mut resolved = Vec::new();
                     for (name, schema) in &schemas {
                         let base = bases[name].clone();
@@ -310,6 +317,18 @@ pub(super) fn build(
                                 continue;
                             }
                         }
+                        let played = super::scopes::names(&controller, name, &tags, &basic).unwrap_or_default();
+                        for scope in scopes.iter().filter(|s| played.contains(&s.name)) {
+                            let Some(mut entry) = super::scopes::entry(&scoped, scope, name, &tags, &basic) else {
+                                continue;
+                            };
+                            name_clips(&mut entry, &mut sources, &mut spaces, &mut references)?;
+                            let index = overlays.iter().position(|o| *o == entry).unwrap_or_else(|| {
+                                overlays.push(entry);
+                                overlays.len() - 1
+                            });
+                            state_overlays.push(index);
+                        }
                         queries.insert(basic.clone());
                         for f in &fragments {
                             if f["fragment"] != *name || !subset(&strings(&f["tags"]), &tags) {
@@ -331,27 +350,11 @@ pub(super) fn build(
                                 }
                                 let mut f = f.clone();
                                 f["query_frag_tags"] = json!(query);
-                                if let Some(def) = controller.child("FragmentDefs").and_then(|d| d.child(name)) {
-                                    let matched = def
-                                        .children
-                                        .iter()
-                                        .find(|d| {
-                                            subset(&words(d.attr("tags")), &tags)
-                                                && subset(&words(d.attr("fragTags")), &query)
-                                        })
-                                        .unwrap_or(def);
-                                    f["scopes"] = json!(words(matched.attr("scopes")));
+                                if let Some(names) = super::scopes::names(&controller, name, &tags, &query) {
+                                    f["first_layer"] = json!(super::scopes::first_layer(&controller, &names));
+                                    f["scopes"] = json!(names);
                                 }
-                                for layer in f["layers"].as_array_mut().unwrap() {
-                                    let id = text(&layer["animation"]).to_owned();
-                                    layer.as_object_mut().unwrap().remove("animation");
-                                    expand(&id, &mut sources, &mut spaces, &mut references)?;
-                                    if spaces.contains_key(&id) {
-                                        layer["blend_space"] = json!(id);
-                                    } else {
-                                        layer["clip"] = json!(id);
-                                    }
-                                }
+                                name_clips(&mut f, &mut sources, &mut spaces, &mut references)?;
                                 if !resolved.iter().any(|x: &Value| {
                                     x["guid"] == f["guid"] && x["query_frag_tags"] == f["query_frag_tags"]
                                 }) {
@@ -360,11 +363,22 @@ pub(super) fn build(
                             }
                         }
                     }
-                    states.push(json!({"weapon_child_id":weapon.map(|w|w["child_id"].clone()),"stance":stance,"move_speed_tag":speed,"first_person":fp,"tags":tags,"fragments":resolved}));
+                    states.push(json!({"weapon_child_id":weapon.map(|w|w["child_id"].clone()),"stance":stance,"move_speed_tag":speed,"first_person":fp,"tags":tags,"fragments":resolved,"overlays":state_overlays}));
                 }
             }
         }
     }
+    let labels: Vec<String> = global_groups
+        .get("skeleton")
+        .into_iter()
+        .flatten()
+        .filter(|s| super::ports::gender_variant(s, gender))
+        .cloned()
+        .chain([gender.to_owned()])
+        .collect();
+    let rig = super::rig::block(&sources.params, &labels)?;
+    // The overlays' layers are completed with the states' (missing clips, additive clips).
+    states.push(json!({"fragments":overlays}));
     let (clips, missing) = sources.export(&references, skeleton, bones).map_err(|e| {
         let message = e.to_string();
         let failed = references.iter().find(|name| message.contains(name.as_str()));
@@ -411,6 +425,7 @@ pub(super) fn build(
             }
         }
     }
+    let overlays = states.pop().map(|mut s| s["fragments"].take());
     for space in spaces.values_mut() {
         let dims = space["dimensions"].as_array().unwrap().clone();
         for e in space["examples"].as_array_mut().unwrap() {
@@ -443,7 +458,7 @@ pub(super) fn build(
         }
     }
     Ok((
-        json!({"states":states,"unavailable_tag_definitions":unavailable}),
+        json!({"states":states,"overlays":overlays,"rig":rig,"unavailable_tag_definitions":unavailable}),
         spaces.into_values().collect(),
         clips,
         diagnostics,
@@ -455,6 +470,20 @@ fn strings(v: &Value) -> Vec<String> {
         .flatten()
         .filter_map(|s| s.as_str().map(str::to_owned))
         .collect()
+}
+/// Replaces the `animation` of an entry's layers with the `clip` or the `blend_space` that it names.
+fn name_clips(
+    entry: &mut Value,
+    sources: &mut Sources,
+    spaces: &mut BTreeMap<String, Value>,
+    clips: &mut BTreeSet<String>,
+) -> Result<()> {
+    for layer in entry["layers"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+        let id = layer.remove("animation").as_ref().map(text).unwrap_or_default().to_owned();
+        expand(&id, sources, spaces, clips)?;
+        layer.insert(if spaces.contains_key(&id) { "blend_space" } else { "clip" }.into(), json!(id));
+    }
+    Ok(())
 }
 fn expand(
     id: &str,
