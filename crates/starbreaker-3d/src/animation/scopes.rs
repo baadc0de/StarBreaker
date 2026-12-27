@@ -5,7 +5,7 @@
 //! the most specific first. A ship's landing gear is one fragment with the legs in the tagged option and the hull doors
 //! in the untagged one, and both play. A scope also names the character it animates (its context: the entity itself, or
 //! a leg), so the hull's clip does not move the legs that have one of the same name. [`ControllerScopes`] reads the
-//! controller, [`assign_option_scopes`] writes the result as each option's `scopes` and `contexts`.
+//! controller, [`assign_option_scopes`] writes the result as each option's `scopes`, `contexts` and `when_tags`.
 
 use std::collections::HashMap;
 
@@ -25,7 +25,8 @@ struct Definition {
     scopes: Vec<String>,
 }
 
-/// The scopes of a controller: which a fragment takes, and the tags each asks with.
+/// The scopes of a controller: which a fragment takes, and the tags each asks with. A name is not always written in one
+/// case (the Freelancer MAX lists `LandingGearRight` and defines `LandingGearright`), so all keys are lower-case.
 #[derive(Debug, Default)]
 pub(super) struct ControllerScopes {
     /// By fragment: its overrides in the controller's order, its own definition last.
@@ -51,7 +52,7 @@ impl ControllerScopes {
         let mut result = Self::default();
         for section in xml.node_children(xml.root()) {
             for node in xml.node_children(section) {
-                let name = xml.node_tag(node).to_string();
+                let name = xml.node_tag(node).to_ascii_lowercase();
                 match xml.node_tag(section) {
                     "FragmentDefs" => {
                         let own = Definition { tags: Vec::new(), frag_tags: Vec::new(), scopes: words(node, "scopes") };
@@ -72,9 +73,13 @@ impl ControllerScopes {
     /// The scopes that `fragment` takes with these tags; `None` when the controller names none for it.
     fn of(&self, fragment: &str, frag_tags: &[String], entity_tags: &[String]) -> Option<&[String]> {
         let within = |tags: &[String], all: &[String]| tags.iter().all(|tag| all.contains(tag));
-        let mut definitions = self.fragments.get(fragment)?.iter();
+        let mut definitions = self.fragments.get(&fragment.to_ascii_lowercase())?.iter();
         let fits = definitions.find(|d| within(&d.tags, entity_tags) && within(&d.frag_tags, frag_tags))?;
         Some(fits.scopes.as_slice()).filter(|scopes| !scopes.is_empty())
+    }
+
+    fn tags_of(&self, scope: &str) -> &[String] {
+        self.tags.get(&scope.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or_default()
     }
 }
 
@@ -91,15 +96,17 @@ fn option_tags(option: &Value, key: &str) -> Vec<String> {
 
 /// Write each option's `scopes`: those of its fragment's scopes in which it is chosen among the options with the same
 /// `frag_tags`. Several options stay in one scope when their tags are the same (the game draws one by weight). Where
-/// none matches, those that want a tag no scope has stay (only the running game sets such a tag). An option that no
-/// scope chooses gets an empty list; one whose fragment the controller names no scopes for gets no list.
+/// none matches, those that want a tag no scope has stay (only the running game sets such a tag: a weapon's fire mode, a
+/// ship's state). Where one matches, such an option is chosen only once its tags are set: `scopes` are then the scopes
+/// that would choose it, and `when_tags` the tags it waits for. An option that no scope can choose gets an empty list;
+/// one whose fragment the controller names no scopes for gets no list.
 ///
 /// For an entity with children of their own contexts, also `contexts`: the characters those scopes animate, `Self` and
 /// the children's. Without any that is known the field is left out.
 pub(super) fn assign_option_scopes(options: &mut [Value], controller: &ControllerScopes, source: &AnimationControllerSource) {
     let entity_tags = lower_tags(source.tags.iter().cloned());
     let context_of = |scope: &&str| {
-        let context = controller.contexts.get(*scope)?;
+        let context = controller.contexts.get(&scope.to_ascii_lowercase())?;
         let named = |contexts: &[String]| contexts.iter().find(|c| c.eq_ignore_ascii_case(context)).cloned();
         named(&source.child_contexts).or_else(|| named(&source.own_contexts).map(|_| OWN.to_string()))
     };
@@ -111,23 +118,35 @@ pub(super) fn assign_option_scopes(options: &mut [Value], controller: &Controlle
     for ((fragment, frag_tags), members) in groups {
         let Some(scopes) = controller.of(&fragment, &frag_tags, &entity_tags) else { continue };
         let tags: Vec<Vec<String>> = members.iter().map(|&index| option_tags(&options[index], "tags")).collect();
-        let mut chosen: Vec<Vec<&str>> = vec![Vec::new(); members.len()];
+        // For each option the scopes that choose it, and those that would with more tags set.
+        let mut chosen: Vec<(Vec<&str>, Vec<&str>)> = vec![Default::default(); members.len()];
         for scope in scopes {
-            let scope_tags = controller.tags.get(scope).map(Vec::as_slice).unwrap_or_default();
+            let scope_tags = controller.tags_of(scope);
             let matches = |tags: &Vec<String>| tags.iter().all(|tag| scope_tags.contains(tag) || entity_tags.contains(tag));
             // Whether a tag that is missing here is the running game's to set, and not another scope's.
             let open = |tags: &Vec<String>| {
                 tags.iter().all(|tag| scope_tags.contains(tag) || !controller.tags.values().any(|tags| tags.contains(tag)))
             };
             let most = tags.iter().filter(|tags| matches(tags)).map(Vec::len).max();
-            for (option, tags) in chosen.iter_mut().zip(&tags) {
+            for ((now, later), tags) in chosen.iter_mut().zip(&tags) {
                 if most.map_or_else(|| open(tags), |most| tags.len() == most && matches(tags)) {
-                    option.push(scope);
+                    now.push(scope);
+                } else if most.is_some_and(|most| tags.len() >= most && !matches(tags) && open(tags)) {
+                    later.push(scope);
                 }
             }
         }
-        for (&index, chosen) in members.iter().zip(&chosen) {
+        for (&index, (now, later)) in members.iter().zip(&chosen) {
+            let waits = now.is_empty() && !later.is_empty();
+            let chosen = if waits { later } else { now };
             options[index]["scopes"] = serde_json::json!(chosen);
+            if waits {
+                let missing = |tag: &&Value| {
+                    let tag = tag.as_str().unwrap_or_default().to_ascii_lowercase();
+                    !tag.is_empty() && !entity_tags.contains(&tag) && !chosen.iter().any(|scope| controller.tags_of(scope).contains(&tag))
+                };
+                options[index]["when_tags"] = options[index]["tags"].as_array().into_iter().flatten().filter(missing).cloned().collect();
+            }
             let mut contexts: Vec<String> = Vec::new();
             for context in chosen.iter().filter_map(context_of) {
                 if !contexts.contains(&context) {
@@ -153,7 +172,7 @@ mod tests {
     /// The shape of a ship's controller: three gear scopes with a tag of their own, one for the ship itself.
     const GEAR: &str = r#"<ControllerDef>
         <Tags filename="tags.xml"/><Fragments filename="fragments.xml"/>
-        <FragmentDefs><Gear scopes="Front+Left+Whole"/>
+        <FragmentDefs><Gear scopes="front+Left+Whole"/>
             <Turret scopes="Turret"><Override tags="" fragTags="Stow" scopes="Turret+Whole"/></Turret></FragmentDefs>
         <ScopeDefs>
             <Front layer="0" context="Front" Tags="Gear_Leg"/><Left layer="0" context="Left" tags="gear_leg"/>
@@ -177,7 +196,8 @@ mod tests {
     fn each_scope_takes_the_option_with_its_own_tag_and_the_rest_the_untagged_one() {
         assert_eq!(
             scopes(vec![option("Gear", &[], &["Deploy"]), option("Gear", &["Gear_Leg"], &["Deploy"])], &[]),
-            [json!(["Whole"]), json!(["Front", "Left"])]
+            [json!(["Whole"]), json!(["front", "Left"])],
+            "also where the fragment writes a scope's name in another case"
         );
     }
 
@@ -199,7 +219,7 @@ mod tests {
     fn frag_tags_are_chosen_by_the_caller_and_do_not_compete() {
         assert_eq!(
             scopes(vec![option("Gear", &[], &["Deploy"]), option("Gear", &["Gear_Leg"], &["Retract"])], &[]),
-            [json!(["Front", "Left", "Whole"]), json!(["Front", "Left"])],
+            [json!(["front", "Left", "Whole"]), json!(["front", "Left"])],
             "nothing plays on the ship's own scope for a fragment that only has the legs"
         );
     }
@@ -207,8 +227,32 @@ mod tests {
     #[test]
     fn the_entity_s_own_tag_is_the_more_specific_one() {
         let options = || vec![option("Turret", &[], &[]), option("Turret", &["Ship_A"], &[]), option("Turret", &["Ship_B"], &[])];
-        assert_eq!(scopes(options(), &["ship_a"]), [json!([]), json!(["Turret"]), json!([])]);
-        assert_eq!(scopes(options(), &[""]), [json!(["Turret"]), json!([]), json!([])]);
+        assert_eq!(scopes(options(), &["ship_a"])[..2], [json!([]), json!(["Turret"])]);
+        assert_eq!(scopes(options(), &[""])[0], json!(["Turret"]));
+        let mut foreign = vec![option("Turret", &[], &[]), option("Turret", &["Gear_Leg"], &[])];
+        assign_option_scopes(&mut foreign, &controller(GEAR), &AnimationControllerSource::default());
+        assert_eq!(foreign[1]["scopes"], json!([]), "a tag of another scope is never set here");
+        assert!(foreign[1].get("when_tags").is_none());
+    }
+
+    #[test]
+    fn an_option_for_a_state_of_the_running_game_waits_for_its_tags() {
+        let mut options = vec![
+            option("Turret", &["ship_a"], &[]),
+            option("Turret", &["Ship_A", "Single"], &[]),
+            option("Turret", &["Fast"], &[]),
+            option("Gear", &["Gear_Leg", "Damaged"], &[]),
+            option("Gear", &["Gear_Leg"], &[]),
+            option("Gear", &["Damaged"], &["Fold"]),
+        ];
+        assign_option_scopes(&mut options, &controller(GEAR), &AnimationControllerSource { tags: strings(&["Ship_A"]), ..Default::default() });
+        let result = |index: usize| (options[index]["scopes"].clone(), options[index]["when_tags"].clone());
+        assert_eq!(result(0), (json!(["Turret"]), Value::Null));
+        assert_eq!(result(1), (json!(["Turret"]), json!(["Single"])), "only what the entity has not");
+        assert_eq!(result(2), (json!(["Turret"]), json!(["Fast"])));
+        assert_eq!(result(3), (json!(["front", "Left"]), json!(["Damaged"])));
+        assert_eq!(result(4), (json!(["front", "Left"]), Value::Null));
+        assert_eq!(result(5), (json!(["front", "Left", "Whole"]), Value::Null), "nothing else to play: it does not wait");
     }
 
     #[test]
