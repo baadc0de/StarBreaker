@@ -224,6 +224,8 @@ pub(super) fn build(
     let mut docs = BTreeMap::new();
     let scopes = super::scopes::tagged(&controller)?;
     let mut overlays: Vec<Value> = Vec::new();
+    // The hold of a weapon at the hip, and with the tag of aiming down its sights.
+    let holds: [(&str, &[String]); 2] = [("overlays", &[]), ("overlays_aimed", &["ADS".to_owned()])];
     for weapon in std::iter::once(None).chain(weapons.iter().map(Some)) {
         let weapon_tags = weapon.map(super::handling::weapon_tags).unwrap_or_default();
         for stance in global_groups
@@ -281,10 +283,11 @@ pub(super) fn build(
                         bases = super::queries::bases(&associations, &schemas, &context, &weapon_tags);
                     }
                     let mut scoped = Vec::new();
+                    let holds = &holds[..if weapon.is_some() { 2 } else { 1 }];
                     let scoped_tags: Vec<String> =
-                        tags.iter().chain(scopes.iter().flat_map(|s| &s.tags)).cloned().collect();
+                        tags.iter().chain(scopes.iter().flat_map(|s| &s.tags)).chain(holds.iter().flat_map(|h| h.1)).cloned().collect();
                     adb(p4k, database, &allowed, &scoped_tags, &mut BTreeSet::new(), &mut scoped, &mut docs)?;
-                    let mut state_overlays = Vec::new();
+                    let mut state_overlays = vec![Vec::new(); holds.len()];
                     let mut resolved = Vec::new();
                     for (name, schema) in &schemas {
                         let base = bases[name].clone();
@@ -317,17 +320,20 @@ pub(super) fn build(
                                 continue;
                             }
                         }
-                        let played = super::scopes::names(&controller, name, &tags, &basic).unwrap_or_default();
-                        for scope in scopes.iter().filter(|s| played.contains(&s.name)) {
-                            let Some(mut entry) = super::scopes::entry(&scoped, scope, name, &tags, &basic) else {
-                                continue;
-                            };
-                            name_clips(&mut entry, &mut sources, &mut spaces, &mut references)?;
-                            let index = overlays.iter().position(|o| *o == entry).unwrap_or_else(|| {
-                                overlays.push(entry);
-                                overlays.len() - 1
-                            });
-                            state_overlays.push(index);
+                        for ((_, more), found) in holds.iter().zip(&mut state_overlays) {
+                            let tags = [&tags[..], more].concat();
+                            let played = super::scopes::names(&controller, name, &tags, &basic).unwrap_or_default();
+                            for scope in scopes.iter().filter(|s| played.contains(&s.name)) {
+                                let Some(mut entry) = super::scopes::entry(&scoped, scope, name, &tags, &basic) else {
+                                    continue;
+                                };
+                                name_clips(&mut entry, &mut sources, &mut spaces, &mut references)?;
+                                let index = overlays.iter().position(|o| *o == entry).unwrap_or_else(|| {
+                                    overlays.push(entry);
+                                    overlays.len() - 1
+                                });
+                                found.push(index);
+                            }
                         }
                         queries.insert(basic.clone());
                         for f in &fragments {
@@ -363,7 +369,11 @@ pub(super) fn build(
                             }
                         }
                     }
-                    states.push(json!({"weapon_child_id":weapon.map(|w|w["child_id"].clone()),"stance":stance,"move_speed_tag":speed,"first_person":fp,"tags":tags,"fragments":resolved,"overlays":state_overlays}));
+                    let mut state = json!({"weapon_child_id":weapon.map(|w|w["child_id"].clone()),"stance":stance,"move_speed_tag":speed,"first_person":fp,"tags":tags,"fragments":resolved});
+                    for ((field, _), found) in holds.iter().zip(state_overlays) {
+                        state[*field] = json!(found);
+                    }
+                    states.push(state);
                 }
             }
         }

@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use starbreaker_datacore::{
     Database,
     loadout::{EntityIndex, LoadoutNode, resolve_loadout_indexed},
+    types::Record,
 };
 use starbreaker_p4k::MappedP4k;
 
@@ -329,8 +330,10 @@ fn attach_items(
                 let tags = ports::words(text(&attach["Tags"]));
                 let class_tags = super::handling::class_tags(&attach, &tags);
                 let (fire_actions, fire_fragments) = super::fire::actions(p4k, idx.db, r, &[&tags[..], &class_tags[..]].concat())?;
+                let mut attached = Vec::new();
+                attached_records(&tree.root, &mut attached);
                 weapons.push(json!({"entity":child.entity,"child_id":id,"stow_port":child.port,"class_tags":class_tags,"mannequin_tags":tags,"grip_data":grip,"size":attach["Size"],"subtype":attach["SubType"],
-                    "fire_actions":fire_actions,"fire_fragments":fire_fragments}));
+                    "fire_actions":fire_actions,"fire_fragments":fire_fragments,"motion":super::weapon_motion::of(idx.db, r, &attached)?}));
             }
             let package_dir = text(&node["package_dir"]).to_owned();
             scene["children"].as_array_mut().unwrap().push(node);
@@ -352,6 +355,13 @@ fn attach_items(
         }
     }
     Ok(())
+}
+/// The records of everything on `node`, at any depth.
+fn attached_records<'a>(node: &'a LoadoutNode, out: &mut Vec<&'a Record>) {
+    for child in &node.children {
+        out.push(&child.record);
+        attached_records(child, out);
+    }
 }
 pub(super) fn relocate_provenance(file: &mut ExportedFile, package: &str) {
     if file.relative_path == "Data/UI/Generated/.export_stamp.json" {

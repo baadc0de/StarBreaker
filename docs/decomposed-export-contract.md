@@ -1654,7 +1654,9 @@ The additive top-level `player` object is:
              fire_fragments: [{fragment, guid, source, tags, frag_tags,
                                layers: [{animation, layer, loop, speed, blend_in, blend_out,
                                          exit_time, start_time, weight, joint_mask}]}],
-             sounds: [{fragment: "select" | "deselect", trigger}]}],
+             sounds: [{fragment: "select" | "deselect", trigger}],
+             motion: {aim_seconds: number|null, eye_offset: {x, y, z},
+                      setups: [{filters: {<kind of state>: value}, clips: [WeaponProceduralClipBase]}]}|null}],
   flashlights: [{entity, port, params: SCItemFlashlightParams,
                  projector_textures: {<lightCookie.path>: <package path>}}],
   motion: {unavailable_tag_definitions: [string],
@@ -1662,12 +1664,12 @@ The additive top-level `player` object is:
     fragments: [{fragment, guid, source, tags, frag_tags, query_frag_tags, scopes: [string], first_layer,
       layers: [{clip OR blend_space, layer, additive: bool|null, missing?: true, loop, speed,
                 blend_in, blend_out, exit_time, start_time, weight, joint_mask}]}],
-    overlays: [index into motion.overlays]}],
+    overlays: [index into motion.overlays], overlays_aimed: [index into motion.overlays]}],
     overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
-          grips: [{weapon_joint, helpers: [string], targets: [string]}]}},
+          grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint}},
   blend_spaces: [{id, source, dimensions: [{name, min, max, authored_min,
     authored_max, cells}], examples: [{clip, alias, params, authored_params,
     playback_scale, direct_delta_motion, component?, missing?: true}], faces: [[example_index, ...]],
@@ -1697,6 +1699,16 @@ both. `sounds` are the ATL triggers of drawing the weapon (`select`) and of putt
 it away (`deselect`), from the player's `SAnimatedCharacterComponentParams.soundDatabase`
 with the weapon's `mannequin_tags` and `class_tags` and the tags of the audio scopes that the action
 controller gives the fragment; a fragment without a sound for the weapon is left out.
+`weapons[].motion` is how the weapon moves before its holder, from the record that
+`SCItemWeaponComponentParams.proceduralAnimationRecord` names (null: the weapon has none).
+`setups` are its set-ups in their order, each with the clips verbatim (`__type`:
+`WeaponProceduralClipPose`, `…Sway`, `…HandsOverlay`, `…Lean`, `…Raise`); for each type the first
+set-up counts whose `filters` the holder's state meets, `filterByMotionSpeed` being
+`MotionSpeed` and `Any` left out. The clips' axes are the game's (X right, Y forward, Z up),
+their angles degrees; a pose's `position` is in metres, the offsets of the others in centimetres.
+`aim_seconds` is `aimAction.zoomTime` (null: the weapon's aiming action has none), `eye_offset` how far
+from the weapon's sight the eye is when aiming, metres in the weapon's axes: `adsCameraOffset` of an attached item, else
+the weapon's `defaultAdsCameraOffset`.
 
 `flashlights` lists every loadout item that carries the game's personal light, the
 `SCItemFlashlightParams` item component (in LIVE 4.10.2 the worn helmet): `entity` is
@@ -1721,7 +1733,8 @@ for the state's tags and the scope's tags names a tag of the scope; without such
 plays nothing. `first_layer` is the scope's first animation layer in the actor's stack:
 an entry's `layers[].layer` counts from it, for overlays and for `fragments[]` alike, and
 layers are applied in that order, the body's own (0) first. Entries of equal content are one
-overlay; one may hold `procedurals` alone. These are kept verbatim; the one that decides a pose is `IKLayerWeight`:
+overlay; one may hold `procedurals` alone. `overlays_aimed` is the same list asked with the tag of
+the raised weapon (`ADS`), while its holder aims. These are kept verbatim; the one that decides a pose is `IKLayerWeight`:
 the weight of the scope's layer `ScopeLayer` is read each frame from the joint
 `ControlJoint` (`Invert`: one minus it).
 
@@ -1738,6 +1751,8 @@ limb from `root` to `end_effector` goes to the joint `target` by the weight that
 moves: the first of `helpers` that the weapon on `weapon_joint` has, in the
 space of the actor, replaces the place of each joint of `targets`. That binding and its
 names are in StarCitizen.exe, not in the data; `rig.rs` keeps them in one constant.
+`weapon_motion_joint`, also from there, is the joint that `weapons[].motion` moves, in its
+parent's axes: it carries the weapon and the hands' targets.
 
 A directional clip (`.aim`) is exported as a loose clip whose frames are poses, not
 moments: its sidecar has `directional: "aim"` or `"look"` (from the path tokens of the

@@ -12,6 +12,10 @@ const GRIPS: [Grip; 2] = [
     ("LeftWeaponBone", "R_IkGripTarget", None, ["RHand2Aim_IKTarget", "LWeapon_IKTarget"]),
 ];
 
+/// The joint that carries the held weapon and the hands' targets before the eye; the weapon's procedural clips move it,
+/// in the axes of its parent (StarCitizen.exe 4.10.201.48085 sub_1440866d0).
+const WEAPON_JOINT: &str = "CustomAim";
+
 /// The kind of an aim clip, from the token in its path that the parameters name: `aim`, `look`, or `None`.
 pub(super) fn directional_kind(params: &Node, path: &str) -> Option<&'static str> {
     let tokens = params.child("IK_Definition")?.child("DirectionalIK_Definition")?.child("Tokens")?;
@@ -52,7 +56,7 @@ pub(super) fn block(params: &Node, labels: &[String]) -> Result<Value> {
             json!({"weapon_joint":bone,"helpers":named,"targets":to})
         })
         .collect();
-    Ok(json!({"aim_poses":{"direction_joint":direction,"head_joints":head as u32,"joints":joints},"ik_targets":targets,"grips":grips}))
+    Ok(json!({"aim_poses":{"direction_joint":direction,"head_joints":head as u32,"joints":joints},"ik_targets":targets,"grips":grips,"weapon_motion_joint":WEAPON_JOINT}))
 }
 
 fn children<'a>(node: &'a Node, list: &str) -> impl Iterator<Item = &'a Node> {
