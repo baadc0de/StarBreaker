@@ -5,6 +5,47 @@
 
 use starbreaker_shadercache::{ShaderPak, Stage};
 
+#[test]
+fn nested_shader_pak_opens_at_the_v2_payload_offset() {
+    let shader = shcb(9);
+    let name = "Shaders/Vulkan/PShaders/Fam@FamPS(GL1)(RT0).shcb";
+    let pak = stored_zip(&[(name, &shader)]);
+    let mut archive = b"prefix".to_vec();
+    let payload_start = archive.len() as u64;
+    archive.extend_from_slice(&pak);
+    let directory_start = archive.len() as u64;
+    let mut entry = [0; 204];
+    let size = (pak.len() as u64).to_le_bytes();
+    entry[10..18].copy_from_slice(&size);
+    entry[18..26].copy_from_slice(&size);
+    entry[26..34].copy_from_slice(&payload_start.to_le_bytes());
+    archive.extend(entry);
+    let names = b"Engine/ShaderCache_Vulkan.pak\0";
+    let names_start = archive.len() as u64;
+    archive.extend(names);
+    let mut footer = [0; 175];
+    footer[..8].copy_from_slice(&1u64.to_le_bytes());
+    footer[16..24].copy_from_slice(&directory_start.to_le_bytes());
+    footer[24..32].copy_from_slice(&204u64.to_le_bytes());
+    footer[40..48].copy_from_slice(&names_start.to_le_bytes());
+    footer[48..56].copy_from_slice(&(names.len() as u64).to_le_bytes());
+    footer[169..].copy_from_slice(&[2, 0, 0x4a, 0x69, 0x6a, 0x69]);
+    archive.extend(footer);
+    let path = std::env::temp_dir().join(format!("shader-pak-v2-{}.p4k", std::process::id()));
+    std::fs::write(&path, archive).unwrap();
+    let read = {
+        let p4k = starbreaker_p4k::MappedP4k::open(&path).unwrap();
+        let lazy = ShaderPak::open_in_mapped(&p4k).map(|pak| pak.permutations().len());
+        let entries = starbreaker_shadercache::pak::read_pak_entries_in(
+            &p4k, starbreaker_shadercache::pak::VULKAN_PAK,
+        );
+        (lazy, entries)
+    };
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(read.0.unwrap(), 1);
+    assert_eq!(read.1.unwrap(), vec![(name.replace('/', "\\"), shader)]);
+}
+
 /// Minimal stored-ZIP writer: local headers, central directory, end record.
 fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut out = Vec::new();

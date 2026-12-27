@@ -180,7 +180,7 @@ impl<'a> P4kArchive<'a> {
     pub fn read_from_file_at(file: &std::fs::File, entry: &P4kEntry) -> Result<Vec<u8>, P4kError> {
         use crate::posread::pread_exact;
 
-        let data_offset = Self::file_data_offset(file, entry)?;
+        let data_offset = Self::data_offset_in_file(file, entry)?;
         let mut raw = vec![0u8; entry.compressed_size as usize];
         pread_exact(file, &mut raw, data_offset)?;
 
@@ -198,7 +198,9 @@ impl<'a> P4kArchive<'a> {
         }
     }
 
-    pub(crate) fn file_data_offset(file: &std::fs::File, entry: &P4kEntry) -> Result<u64, P4kError> {
+    /// Absolute offset of an entry's stored bytes, skipping a v1 local header.
+    /// A v2 directory points directly at the payload.
+    pub fn data_offset_in_file(file: &std::fs::File, entry: &P4kEntry) -> Result<u64, P4kError> {
         use crate::posread::pread_exact;
         if entry.has_local_header {
             let mut header_buf = [0u8; size_of::<LocalFileHeader>()];

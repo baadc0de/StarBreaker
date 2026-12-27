@@ -19,7 +19,7 @@ impl MappedP4k {
             return Err(P4kError::UnsupportedCompression(outer.compression_method));
         }
         let mut file = File::open(self.path())?;
-        let start = P4kArchive::file_data_offset(&file, outer)?;
+        let start = P4kArchive::data_offset_in_file(&file, outer)?;
         let file_size = file.metadata()?.len();
         if start
             .checked_add(outer.uncompressed_size)
