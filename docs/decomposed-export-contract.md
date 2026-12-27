@@ -1706,9 +1706,9 @@ controller gives the fragment; a fragment without a sound for the weapon is left
 set-up counts whose `filters` the holder's state meets, `filterByMotionSpeed` being
 `MotionSpeed` and `Any` left out. The clips' axes are the game's (X right, Y forward, Z up),
 their angles degrees; a pose's `position` is in metres, the offsets of the others in centimetres.
-`aim_seconds` is `aimAction.zoomTime` (null: the weapon's aiming action has none), `eye_offset` how far
-from the weapon's sight the eye is when aiming, metres in the weapon's axes: `adsCameraOffset` of an attached item, else
-the weapon's `defaultAdsCameraOffset`.
+`aim_seconds` is `aimAction.zoomTime` (null: the weapon's aiming action has none), `eye_offset`
+(metres, the weapon's axes) what is added to the way of the eye when aiming, which goes ahead by the place of the
+sight's helper on the weapon: `adsCameraOffset` of an attached item, else the weapon's `defaultAdsCameraOffset`.
 
 `flashlights` lists every loadout item that carries the game's personal light, the
 `SCItemFlashlightParams` item component (in LIVE 4.10.2 the worn helmet): `entity` is

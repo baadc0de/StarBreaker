@@ -29,8 +29,8 @@ pub(super) fn of(db: &Database, weapon: &Record, attached: &[&Record]) -> Result
     Ok(json!({"aim_seconds":component["aimAction"]["zoomTime"],"eye_offset":eye_offset,"setups":setups}))
 }
 
-/// Where the eye is from the weapon's sight when aiming (metres, the weapon's axes): the weapon's own value, unless an
-/// attached item has one.
+/// What is added to the way of the eye towards the weapon's sight when aiming (metres, the weapon's axes): the weapon's
+/// own value, unless an attached item has one.
 fn eye_offset(weapon: &Value, attached: &[Value]) -> Value {
     let offset = attached.iter().rev().find(|value| value["y"].is_number()).unwrap_or(weapon);
     json!({"x":offset["x"],"y":offset["y"],"z":offset["z"]})
