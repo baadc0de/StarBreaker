@@ -699,6 +699,12 @@ pub(crate) fn load_single_mesh_with(
     }
     // Every submesh draws with the material the engine resolves for its slot.
     if let Some(mtl) = mtl_file.as_mut() {
+        if let Some(block_size) = metadata_bytes.as_deref().and_then(mtl_name_material_count) {
+            let shifted = offset_restarted_material_blocks(&mut mesh.submeshes, block_size, mtl.materials.len() as u32);
+            if shifted > 0 {
+                log::debug!("{geometry_path}: offset {shifted} submesh material ids by {block_size}");
+            }
+        }
         crate::material_slots::resolve_material_slots(&mut mesh, mtl, || {
             crate::material_slots::load_default_material(p4k)
         })?;
@@ -749,6 +755,44 @@ fn mesh_material_ids_fit_material_count(mesh: &crate::Mesh, material_count: u32)
         .all(|submesh| submesh.material_id < material_count)
 }
 
+/// Number of material slots declared after the fixed-size name in MtlName.
+fn mtl_name_material_count(metadata: &[u8]) -> Option<u32> {
+    let starbreaker_chunks::ChunkFile::Ivo(ivo) = starbreaker_chunks::ChunkFile::from_bytes(metadata).ok()? else {
+        return None;
+    };
+    let entry = ivo.chunks().iter().find(|chunk| {
+        chunk.chunk_type == starbreaker_chunks::known_types::ivo::MTL_NAME_IVO320
+    })?;
+    let count = u32::from_le_bytes(ivo.chunk_data(entry).get(128..132)?.try_into().ok()?);
+    (count != 0).then_some(count)
+}
+
+/// Two sorted material blocks can restart their local slots at zero. Shift
+/// the second only if both blocks and every resulting slot fit their tables.
+fn offset_restarted_material_blocks(submeshes: &mut [crate::types::SubMesh], block_size: u32, material_count: u32) -> usize {
+    if block_size >= material_count {
+        return 0;
+    }
+    fn id(submesh: &crate::types::SubMesh) -> u32 {
+        submesh.source_material_id.unwrap_or(submesh.material_id)
+    }
+    let mut descents = submeshes.windows(2).enumerate().filter(|(_, pair)| id(&pair[1]) < id(&pair[0]));
+    let Some((before, pair)) = descents.next() else { return 0 };
+    if id(&pair[1]) != 0 || descents.next().is_some() || submeshes.iter().any(|submesh| id(submesh) >= block_size) {
+        return 0;
+    }
+    let later = &mut submeshes[before + 1..];
+    if later.iter().any(|submesh| id(submesh) >= material_count - block_size) {
+        return 0;
+    }
+    for submesh in later.iter_mut() {
+        let shifted = id(submesh) + block_size;
+        submesh.material_id = shifted;
+        submesh.source_material_id = Some(shifted);
+    }
+    later.len()
+}
+
 fn nmc_covers_mesh_submesh_nodes(nmc: Option<&nmc::NodeMeshCombo>, mesh: &crate::Mesh) -> bool {
     let Some(nmc) = nmc.filter(|nmc| !nmc.nodes.is_empty()) else {
         return false;
@@ -763,6 +807,32 @@ mod tests {
     use super::*;
     use crate::nmc::{NmcNode, NodeMeshCombo};
     use crate::types::SubMesh;
+
+    #[test]
+    fn restarted_material_block_continues_after_the_first() {
+        for (ids, block, count, expected) in [
+            (&[1, 2, 4, 0, 0, 1][..], 5, 7, &[1, 2, 4, 5, 5, 6][..]),
+            (&[1, 2, 4, 0, 0, 1], 5, 6, &[1, 2, 4, 0, 0, 1]),
+            (&[3, 4, 0, 1, 0, 2], 5, 11, &[3, 4, 0, 1, 0, 2]),
+            (&[3, 5, 0, 1], 5, 11, &[3, 5, 0, 1]),
+            (&[3, 4, 1, 2], 5, 11, &[3, 4, 1, 2]),
+        ] {
+            let mut subs: Vec<_> = ids.iter().map(|&id| SubMesh {
+                material_name: None,
+                material_id: id,
+                source_material_id: Some(id),
+                first_index: 0,
+                num_indices: 3,
+                first_vertex: 0,
+                num_vertices: 3,
+                node_parent_index: 0,
+                zone: None,
+            }).collect();
+            offset_restarted_material_blocks(&mut subs, block, count);
+            assert_eq!(subs.iter().map(|s| s.material_id).collect::<Vec<_>>(), expected);
+            assert!(subs.iter().all(|s| s.source_material_id == Some(s.material_id)));
+        }
+    }
 
     /// WOR-1914: a `.cdf` whose `<Model File>` is a `.cga` (the LMG) has its
     /// mesh in that file: it is the first part, before the `CA_BONE`
