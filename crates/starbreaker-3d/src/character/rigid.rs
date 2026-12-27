@@ -82,7 +82,7 @@ pub fn port_mount(db: &Database, record: &Record, name: &str, tags: &[String]) -
         return Ok(None);
     };
     let values = db
-        .query::<Value>(&path, record)
+        .query_no_references(&path, record)
         .map_err(|e| CharacterError::Loadout(format!("item ports of {}: {e}", record.id)))?;
     Ok(values
         .iter()

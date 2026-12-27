@@ -338,25 +338,23 @@ fn offset_in_owner_frame(attach_impl: Option<&Value>) -> bool {
     *type_name == "SItemPortDefAttachmentImplementationEntity" && helper_name.is_empty()
 }
 
+/// Item port containers with references left as GUIDs. An item's referenced
+/// graph can exceed the query budget even when its own ports are small.
+fn item_port_containers<'a>(db: &'a Database<'_>, record: &Record) -> Vec<Value<'a>> {
+    db.compile_path::<Value>(record.struct_id(), "Components[SItemPortContainerComponentParams]")
+        .and_then(|path| db.query_no_references(&path, record))
+        .unwrap_or_else(|error| {
+            log::warn!("item ports of {}: {error}", db.resolve_string2(record.name_offset));
+            Vec::new()
+        })
+}
+
 /// Build a mapping from item port name → port metadata.
 /// Walks: Components[SItemPortContainerComponentParams].Ports[]
 fn build_port_info_map(db: &Database, record: &Record) -> HashMap<String, PortInfo> {
     let mut map = HashMap::new();
 
-    let compiled = match db.compile_path::<Value>(
-        record.struct_id(),
-        "Components[SItemPortContainerComponentParams]",
-    ) {
-        Ok(c) => c,
-        Err(_) => return map,
-    };
-
-    let components = match db.query::<Value>(&compiled, record) {
-        Ok(c) => c,
-        Err(_) => return map,
-    };
-
-    for component in &components {
+    for component in &item_port_containers(db, record) {
         if let Some(ports) = get_array_field(component, "Ports") {
             for port in ports {
                 let port_name = match get_string_field(port, "Name") {

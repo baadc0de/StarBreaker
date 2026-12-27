@@ -82,20 +82,11 @@ impl MaterialNode {
     }
 }
 
-fn component<'a>(db: &'a Database, record: &Record, path: &str) -> Vec<Value<'a>> {
-    db.compile_path::<Value>(record.struct_id(), path)
-        .ok()
-        .and_then(|compiled| db.query::<Value>(&compiled, record).ok())
-        .unwrap_or_default()
-}
-
 /// `SAttachableComponentParams.AttachDef.Tags` of an item record.
 pub fn item_tags(db: &Database, record: &Record) -> String {
-    component(db, record, "Components[SAttachableComponentParams]")
-        .iter()
-        .filter_map(|c| field(c, "AttachDef"))
-        .map(|d| string(d, "Tags"))
-        .find(|t| !t.is_empty())
+    db.compile_path::<String>(record.struct_id(), "Components[SAttachableComponentParams].AttachDef.Tags")
+        .ok()
+        .and_then(|path| db.query_single::<String>(&path, record).ok().flatten())
         .unwrap_or_default()
 }
 

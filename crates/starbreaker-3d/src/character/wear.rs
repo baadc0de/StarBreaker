@@ -234,7 +234,7 @@ fn ports(db: &Database, record: &Record) -> Result<Vec<PortDef>, CharacterError>
         return Ok(Vec::new());
     };
     let values = db
-        .query::<Value>(&path, record)
+        .query_no_references(&path, record)
         .map_err(|e| CharacterError::Loadout(format!("item ports of {}: {e}", record.id)))?;
     Ok(values
         .iter()

@@ -215,7 +215,7 @@ pub fn port_infos(db: &Database, record: &Record) -> Result<Vec<PortInfo>, Chara
         return Ok(Vec::new());
     };
     let values = db
-        .query::<Value>(&path, record)
+        .query_no_references(&path, record)
         .map_err(|e| CharacterError::Loadout(format!("item ports of {}: {e}", record.id)))?;
     Ok(values
         .iter()
