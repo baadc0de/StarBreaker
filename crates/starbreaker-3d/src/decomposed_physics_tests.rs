@@ -32,10 +32,10 @@ fn tri() -> PhysicsGeometry {
 #[test]
 fn records_land_on_their_nodes_in_their_frames() {
     let entries = vec![
-        PhysicsEntry { node: Some(1), part: 0, geometry: tri() },
-        PhysicsEntry { node: Some(0), part: 1, geometry: PhysicsGeometry::Sphere { center: [0.0, 0.0, 1.0], radius: 0.5 } },
-        PhysicsEntry { node: None, part: 1, geometry: PhysicsGeometry::Box { axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], center: [0.0; 3], half_size: [1.0; 3] } },
-        PhysicsEntry { node: Some(0), part: 1, geometry: PhysicsGeometry::Sdf { bytes: 12 } },
+        PhysicsEntry { node: Some(1), part: 0, surface: Some(0), geometry: tri() },
+        PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: PhysicsGeometry::Sphere { center: [0.0, 0.0, 1.0], radius: 0.5 } },
+        PhysicsEntry { node: None, part: 1, surface: Some(0), geometry: PhysicsGeometry::Box { axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], center: [0.0; 3], half_size: [1.0; 3] } },
+        PhysicsEntry { node: Some(0), part: 1, surface: None, geometry: PhysicsGeometry::Sdf { bytes: 12 } },
     ];
     let out = attach_physics(glb(), &entries, None, Some(&nmc(&["A", "B"]))).unwrap();
     let (root, bin) = split_glb(&out).unwrap();
@@ -60,9 +60,9 @@ fn records_land_on_their_nodes_in_their_frames() {
 
 #[test]
 fn rejects_nodes_that_do_not_match_the_nmc() {
-    let entries = vec![PhysicsEntry { node: Some(0), part: 1, geometry: tri() }];
+    let entries = vec![PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: tri() }];
     assert!(attach_physics(glb(), &entries, None, Some(&nmc(&["B", "A"]))).is_err(), "glTF node 0 is A, not B");
-    let far = vec![PhysicsEntry { node: Some(5), part: 1, geometry: tri() }];
+    let far = vec![PhysicsEntry { node: Some(5), part: 1, surface: Some(0), geometry: tri() }];
     assert!(attach_physics(glb(), &far, None, Some(&nmc(&["A", "B"]))).is_err(), "node outside the NMC");
     let source = nmc(&["A", "X", "C"]).nodes;
     assert!(attach_physics(glb(), &entries, Some(&source), Some(&nmc(&["A", "B"]))).is_err(), "B is not in the source NMC");
@@ -86,8 +86,8 @@ fn dropped_proxy_nodes_are_recreated_in_their_frames() {
     source[1].bone_to_world = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 5.0]];
     source[2].parent_index = Some(0);
     let entries = vec![
-        PhysicsEntry { node: Some(1), part: 1, geometry: tri() },
-        PhysicsEntry { node: Some(2), part: 1, geometry: PhysicsGeometry::Sphere { center: [0.0; 3], radius: 1.0 } },
+        PhysicsEntry { node: Some(1), part: 1, surface: Some(0), geometry: tri() },
+        PhysicsEntry { node: Some(2), part: 1, surface: Some(0), geometry: PhysicsGeometry::Sphere { center: [0.0; 3], radius: 1.0 } },
     ];
     let out = attach_physics(glb(), &entries, Some(&source), Some(&nmc(&["A", "B"]))).unwrap();
     let (root, _) = split_glb(&out).unwrap();
@@ -103,7 +103,7 @@ fn whole_object_physics_rides_the_single_geometry_node() {
     // A (helper, type 3) and B (the only geometry node): whole-object physics belongs to B and moves with it.
     let mut kept = nmc(&["A", "B"]);
     kept.nodes[0].geometry_type = 3;
-    let entries = vec![PhysicsEntry { node: None, part: 1, geometry: PhysicsGeometry::Sphere { center: [0.0; 3], radius: 1.0 } }];
+    let entries = vec![PhysicsEntry { node: None, part: 1, surface: Some(0), geometry: PhysicsGeometry::Sphere { center: [0.0; 3], radius: 1.0 } }];
     let out = attach_physics(glb(), &entries, None, Some(&kept)).unwrap();
     let (root, _) = split_glb(&out).unwrap();
     assert_eq!(root["nodes"][1]["extras"]["sc_physics"][0]["kind"], "sphere");
@@ -113,8 +113,8 @@ fn whole_object_physics_rides_the_single_geometry_node() {
 #[test]
 fn records_carry_the_collision_class_of_their_node() {
     let entries = vec![
-        PhysicsEntry { node: Some(1), part: 0, geometry: tri() },
-        PhysicsEntry { node: Some(0), part: 0, geometry: tri() },
+        PhysicsEntry { node: Some(1), part: 0, surface: Some(0), geometry: tri() },
+        PhysicsEntry { node: Some(0), part: 0, surface: Some(0), geometry: tri() },
     ];
     let root_glb = {
         let (mut root, bin) = split_glb(&glb()).unwrap();
@@ -230,8 +230,8 @@ fn triangles_without_a_surface_become_a_no_surface_record() {
         material_ids: ids,
     };
     let entries = vec![
-        PhysicsEntry { node: Some(0), part: 1, geometry: quad(vec![0, 255]) },
-        PhysicsEntry { node: Some(1), part: 1, geometry: quad(vec![255, 255]) },
+        PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: quad(vec![0, 255]) },
+        PhysicsEntry { node: Some(1), part: 1, surface: Some(0), geometry: quad(vec![255, 255]) },
     ];
     let out = attach_physics(glb(), &entries, None, Some(&nmc(&["A", "B"]))).unwrap();
     let (root, _) = split_glb(&out).unwrap();

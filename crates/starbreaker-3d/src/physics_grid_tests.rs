@@ -19,6 +19,7 @@ fn trimesh(node: Option<u16>) -> PhysicsEntry {
     PhysicsEntry {
         node,
         part: 1,
+        surface: Some(0),
         geometry: PhysicsGeometry::Trimesh {
             vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             triangles: vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
@@ -49,6 +50,7 @@ fn per_node_box_is_moved_into_the_entity_frame() {
     let entry = PhysicsEntry {
         node: Some(0),
         part: 1,
+        surface: Some(0),
         geometry: PhysicsGeometry::Box {
             axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
             center: [1.0, 0.0, 0.0],
@@ -64,7 +66,7 @@ fn per_node_box_is_moved_into_the_entity_frame() {
 
 #[test]
 fn damage_data_is_not_a_volume_and_an_empty_volume_is_none() {
-    let entry = PhysicsEntry { node: None, part: 1, geometry: PhysicsGeometry::DamageMesh { bytes: 8 } };
+    let entry = PhysicsEntry { node: None, part: 1, surface: None, geometry: PhysicsGeometry::DamageMesh { bytes: 8 } };
     assert!(grid_json("g", &[entry], &[]).unwrap().is_none());
 }
 

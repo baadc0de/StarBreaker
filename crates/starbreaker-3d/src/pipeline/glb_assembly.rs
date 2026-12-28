@@ -514,6 +514,10 @@ pub fn assemble_glb_with_loadout_with_progress(
             Vec::new()
         };
         let mut root_item = super::item_occupancy::root_item_fields(db, record, &localization);
+        // `geometry_path` names a `.cdf`'s first part; the surface needs the authored file.
+        super::item_surface::add_root_item_surface(
+            &mut root_item, p4k, resolved.geometry_path.as_deref().unwrap_or(&geometry_path), root_mtl.as_ref(),
+        );
         if let Some(entrances) = super::entrances::entrances(db, record, &localization) {
             root_item.insert("entrances".into(), entrances);
         }

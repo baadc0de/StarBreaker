@@ -1124,6 +1124,17 @@ authored default):
   `global.ini` English text, `null` when unresolved)
 - `cargo_grid_occupant`: `StaticEntityClassData[CargoGridOccupantProperties]`
   verbatim (per-face `faceUpwardAllowed` / `stackingSupport`), `null` when absent
+- `surface`: what the item's colliders are made of, for contact effects:
+  `{"type": "metal_dense", "fx_group": "metal"}`, a surface type and its
+  `fxGroup` in `Libs/MaterialEffects/SurfaceTypes.xml`. Only on a root with
+  `standard_cargo_units` > 0, in every material mode; the key is absent when
+  the surface is unknown. The rule: each ordinary collider (part >= 1, no damage
+  physics) votes for the `SurfaceType` of the submaterial it names, which may be
+  a `NoDraw` one that no sidecar lists; a trimesh has one vote, for the surface
+  of most of its triangles. Most votes win, the lowest submaterial index a tie.
+  A material without submaterials serves every index; an empty, unknown or
+  out-of-range surface type is `mat_default`. An item without such a collider,
+  or whose geometry is a `.cdf`, has none
 - `inventory_container`: the root's own `container` when the root itself is an
   inventory container (e.g. an inventory box)
 

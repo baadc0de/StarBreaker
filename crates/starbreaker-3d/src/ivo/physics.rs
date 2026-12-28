@@ -3,8 +3,10 @@
 //! an 80-byte header with the entry count at 40, a table of (`u32` size, `u32` key) and the blobs back to back.
 //! `key & 0xFFFF` is the NMC node (`0xFFFF` = the whole object), `key >> 16` the physics part (0: filtered /
 //! raycast-only geometry, >= 1: the node's default colliders). Blobs starting `2` are CryPhysics
-//! `phys_geometry` (box, trimesh, sphere, cylinder, capsule); `0xCAFEBABE` / `0xDEADBEB5` are Star Engine damage
-//! physics (render-derived mesh, distance field), recorded by size only.
+//! `phys_geometry` (box, trimesh, sphere, cylinder, capsule): a 72-byte header with the surface index (`i32`
+//! `surface_idx`, a submaterial of the object's material) at 56 and the geometry type at 68, then the geometry.
+//! `0xCAFEBABE` / `0xDEADBEB5` are Star Engine damage physics (render-derived mesh, distance field), recorded by
+//! size only.
 //!
 //! Public: [`PhysicsEntry`], [`PhysicsGeometry`], [`parse_stat_obj_physics`], [`read_physics`].
 use crate::error::Error;
@@ -17,6 +19,9 @@ pub struct PhysicsEntry {
     pub node: Option<u16>,
     /// Physics part: 0 = filtered / raycast-only geometry, >= 1 = default colliders.
     pub part: u16,
+    /// The submaterial that gives the whole geometry its surface (`surface_idx`); a trimesh also names one per
+    /// triangle. `None` for damage physics and a negative index (no surface).
+    pub surface: Option<u32>,
     pub geometry: PhysicsGeometry,
 }
 
@@ -40,6 +45,7 @@ pub enum PhysicsGeometry {
 const PHYS_GEOM_VERSION: u32 = 2;
 const DAMAGE_MESH_MAGIC: u32 = 0xCAFE_BABE;
 const SDF_MAGIC: u32 = 0xDEAD_BEB5;
+const SURFACE_OFFSET: usize = 56;
 const GEOMETRY_OFFSET: usize = 72;
 
 struct Cursor<'a> {
@@ -87,27 +93,27 @@ pub fn parse_stat_obj_physics(chunk: &[u8]) -> Result<Vec<PhysicsEntry>, Error> 
         .map(|(size, key)| {
             let blob = blobs.take(size)?;
             let node = (key & 0xFFFF) as u16;
-            Ok(PhysicsEntry {
-                node: (node != 0xFFFF).then_some(node),
-                part: (key >> 16) as u16,
-                geometry: parse_blob(blob)?,
-            })
+            let (surface, geometry) = parse_blob(blob)?;
+            Ok(PhysicsEntry { node: (node != 0xFFFF).then_some(node), part: (key >> 16) as u16, surface, geometry })
         })
         .collect()
 }
 
-fn parse_blob(blob: &[u8]) -> Result<PhysicsGeometry, Error> {
+/// The surface index and geometry of one blob.
+fn parse_blob(blob: &[u8]) -> Result<(Option<u32>, PhysicsGeometry), Error> {
     let magic = blob.get(..4).map(|m| u32::from_le_bytes(m.try_into().unwrap()));
     match magic {
-        Some(DAMAGE_MESH_MAGIC) => return Ok(PhysicsGeometry::DamageMesh { bytes: blob.len() }),
-        Some(SDF_MAGIC) => return Ok(PhysicsGeometry::Sdf { bytes: blob.len() }),
+        Some(DAMAGE_MESH_MAGIC) => return Ok((None, PhysicsGeometry::DamageMesh { bytes: blob.len() })),
+        Some(SDF_MAGIC) => return Ok((None, PhysicsGeometry::Sdf { bytes: blob.len() })),
         Some(PHYS_GEOM_VERSION) => {}
         _ => return Err(Error::Other(format!("StatObjPhysics: unknown blob {magic:08x?}"))),
     }
-    let mut c = Cursor { data: blob, at: 68, what: "phys_geometry" };
+    let mut c = Cursor { data: blob, at: SURFACE_OFFSET, what: "phys_geometry" };
+    let surface = u32::try_from(c.i32()?).ok();
+    c.at = 68;
     let kind = c.i32()?;
     debug_assert_eq!(c.at, GEOMETRY_OFFSET);
-    Ok(match kind {
+    let geometry = match kind {
         0 => {
             let mut axes = [[0.0; 3]; 3];
             for row in &mut axes { *row = c.vec3()?; }
@@ -122,7 +128,8 @@ fn parse_blob(blob: &[u8]) -> Result<PhysicsGeometry, Error> {
             else { PhysicsGeometry::Capsule { center, axis, radius, half_height } }
         }
         _ => return Err(Error::Other(format!("StatObjPhysics: unknown geometry type {kind}"))),
-    })
+    };
+    Ok((surface, geometry))
 }
 
 /// Star Engine's CryPhysics trimesh: `nVerts, nTris, maxValency, flags, nA`; `u8 bVtxMap, u8 _`; `nA × u16`;

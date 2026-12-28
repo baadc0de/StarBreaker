@@ -1,5 +1,6 @@
 //! Synthetic coverage of the `StatObjPhysics` decoder: table/blob framing, every CryPhysics geometry type
-//! (with the volume identities real data satisfies), the trimesh vertex-map variant, damage kinds, rejection.
+//! (with the volume identities real data satisfies), the trimesh vertex-map variant, damage kinds, the surface
+//! index, rejection.
 use super::*;
 
 fn header(volume: f32, kind: i32) -> Vec<u8> {
@@ -94,6 +95,31 @@ fn decodes_entries_parts_and_every_geometry_type() {
     assert!(matches!(e[5].geometry, PhysicsGeometry::Capsule { axis, .. } if axis == [1.0, 0.0, 0.0]));
     assert!(matches!(e[6].geometry, PhysicsGeometry::DamageMesh { bytes: 16 }));
     assert!(matches!(e[7].geometry, PhysicsGeometry::Sdf { bytes: 12 }));
+}
+
+/// `surface_idx` is the `i32` at 56 of a `phys_geometry` header; a negative one and damage physics name no surface.
+#[test]
+fn a_collider_names_its_surface() {
+    let with_surface = |mut blob: Vec<u8>, index: i32| {
+        blob[56..60].copy_from_slice(&index.to_le_bytes());
+        blob
+    };
+    // The bytes a `phys_geometry` keeps its index in, set in a damage blob: not a surface there.
+    let damage = |magic: u32| {
+        let mut b = magic.to_le_bytes().to_vec();
+        b.resize(72, 3);
+        b
+    };
+    let c = chunk(&[
+        (0x0001_FFFF, with_surface(box_blob(), 0)),
+        (0x0002_FFFF, with_surface(box_blob(), 7)),
+        (0x0003_FFFF, with_surface(trimesh_blob(true), 16)),
+        (0x0004_FFFF, with_surface(box_blob(), -1)),
+        (0x0005_FFFF, damage(0xCAFE_BABE)),
+        (0x0006_FFFF, damage(0xDEAD_BEB5)),
+    ]);
+    let surfaces: Vec<_> = parse_stat_obj_physics(&c).unwrap().iter().map(|e| e.surface).collect();
+    assert_eq!(surfaces, [Some(0), Some(7), Some(16), None, None, None]);
 }
 
 #[test]
