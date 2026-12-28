@@ -95,10 +95,10 @@ Around the table above, per resolve level (`bb_resolve/standard_styles.rs`, `eng
 ### Pending-state filtering
 
 Entries gated on a PENDING state tag (producing chain unresolvable at this
-level — a parent-injected param) are filtered out of passes 4–7 and re-run
-later as pass 2 of the PARENT level, against the then-resolved tags. That holds
-for the containers the child's own passes 6 and 7 used, `defaultStyles` where no
-brand matches included (the light panel's selected row).
+level — a parent-injected param) are filtered out of passes 4–7. Those of the
+containers that the child's own passes 6 and 7 used, `defaultStyles` where no
+brand matches included (the light panel's selected row), are re-run later as
+pass 2 of the PARENT level, against the then-resolved tags.
 A late entry keeps its place among its canvas's entries (embedded, then brand or
 default) and takes its colours from the same palettes: the record of styled fields
 (`_HostStyledFields_`) names the place of the entry that set each, and a late entry
