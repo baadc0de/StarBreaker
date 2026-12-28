@@ -412,7 +412,7 @@ pub(super) fn prerender_ui_bindings(
                 super::report_progress(progress, 0.0, "Rendering package screens")?;
                 let pins: Vec<(&str, &str)> = states.iter().map(|(t, s)| (t.as_str(), s.as_str())).collect();
                 let hovered = key.hovered.as_deref().zip(hover_tag.as_deref());
-                let result = crate::ui_pipeline::render_ui_binding(
+                let result = crate::ui_pipeline::render_ui_binding_checked(
                     binding,
                     &pins,
                     hovered,
@@ -424,7 +424,12 @@ pub(super) fn prerender_ui_bindings(
                     ship_data,
                     Some(defaults_registry),
                     Some(root_entity_name),
+                    progress,
                 );
+                let result = match result {
+                    Err(starbreaker_ui::UiError::Cancelled(stop)) => return Err(stop.into()),
+                    result => result.map_err(|error| error.to_string()),
+                };
                 Ok((key.clone(), result))
             })
             .collect()

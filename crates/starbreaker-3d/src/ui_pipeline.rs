@@ -10,8 +10,10 @@
 use std::collections::HashMap;
 use std::str::FromStr;
 
+use starbreaker_common::Progress;
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
+use starbreaker_ui::UiError;
 use starbreaker_ui::pipeline::{CanvasFetcher, PipelineInputs, UiBindingView};
 
 use crate::types::UiBinding;
@@ -166,6 +168,28 @@ pub fn render_ui_binding(
     defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
     root_entity_name: Option<&str>,
 ) -> Result<UiRender, String> {
+    render_ui_binding_checked(
+        binding, states, hovered, db, p4k, texture_mip, root_manufacturer_id, loc_data,
+        ship_data, defaults_registry, root_entity_name, None,
+    )
+    .map_err(|error| error.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_ui_binding_checked(
+    binding: &UiBinding,
+    states: &[(&str, &str)],
+    hovered: Option<(&str, &str)>,
+    db: &Database<'_>,
+    p4k: &MappedP4k,
+    texture_mip: u32,
+    root_manufacturer_id: Option<&str>,
+    loc_data: &UiLocData,
+    ship_data: &UiShipData,
+    defaults_registry: Option<&starbreaker_ui::DefaultValueRegistry>,
+    root_entity_name: Option<&str>,
+    progress: Option<&Progress>,
+) -> Result<UiRender, UiError> {
     let t_ui = std::env::var("SB_UI_TIMING").ok().map(|_| std::time::Instant::now());
     let canvas_fetcher = DatacoreCanvasFetcher::new(db);
     let binding_values = ui_binding_values(binding, states, &loc_data.map);
@@ -252,7 +276,7 @@ pub fn render_ui_binding(
             &owned_registry
         }
     };
-    let result = starbreaker_ui::pipeline::render_for_binding_with_registry_output(&inputs, registry)
+    let result = starbreaker_ui::pipeline::render_for_binding_with_registry_output_checked(&inputs, registry, progress)
         .map(|output| UiRender {
             png: output.png,
             size_px: [output.size_px.0, output.size_px.1],
@@ -261,8 +285,7 @@ pub fn render_ui_binding(
                 .into_iter()
                 .map(|t| crate::types::UiButton { node: t.node, interaction: t.trigger, rect_px: t.rect_px, label: t.label })
                 .collect(),
-        })
-        .map_err(|e| e.to_string());
+        });
     if let Some(t) = t_ui {
         log::info!(
             "[timing][ui] binding={} kind={} total={:.3}s",

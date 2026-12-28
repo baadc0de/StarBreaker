@@ -8,6 +8,9 @@ use thiserror::Error;
 /// Unified error type for all `starbreaker-ui` operations.
 #[derive(Debug, Error)]
 pub enum UiError {
+    #[error(transparent)]
+    Cancelled(#[from] starbreaker_common::progress::Cancelled),
+
     /// The SWF byte stream could not be parsed (decompression or structural error).
     #[error("SWF parse error: {0}")]
     SwfParse(String),
