@@ -2406,14 +2406,16 @@ pub(crate) fn write_decomposed_export(
     let mut sound_only_fragments = Vec::new();
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
+        let mut borrowed = Vec::new();
         for source in &input.animation_sources {
-            let (clips, fragments) = crate::animation::rig_sources::read_source_clips(
+            let read = crate::animation::rig_sources::read_source_clips(
                 p4k, source, false, input.root_animation_controller.as_ref(),
             );
-            for clip in clips.into_iter().flatten() {
+            borrowed.extend(read.borrowed);
+            for clip in read.clips.into_iter().flatten() {
                 collection.append(source, clip);
             }
-            for fragment in fragments {
+            for fragment in read.sound_only_fragments {
                 if !sound_only_fragments.contains(&fragment) {
                     sound_only_fragments.push(fragment);
                 }
@@ -2451,6 +2453,8 @@ pub(crate) fn write_decomposed_export(
                 Err(error) => log::warn!("[anim] failed to annotate Mannequin fragments: {error}"),
             }
         }
+        let mut repeated = crate::animation::rig_sources::repeats_a_part_clip(&clips, &borrowed).into_iter();
+        clips.retain(|_| !repeated.next().unwrap_or(false));
         if clips.is_empty() {
             None
         } else {
@@ -4140,59 +4144,16 @@ fn generated_ui_binding_record(
     };
     match render_result {
         Ok(render) => {
-            let png_bytes = render.png;
             binding.image_size_px = Some(render.size_px);
-            binding.buttons = render.buttons;
+            binding.buttons = render.buttons.clone();
             let stem = render_cache.stem(&key, &binding);
             let export_path =
                 generated_ui_binding_path_for_stem(root_entity_name, root_geometry_path, root_manufacturer_id, &stem);
-            // The owner's other states the canvas shows (one state type away from the default; I1-3): a render that
-            // equals the default shows nothing the default does not, and is not written. Then the pairs of states
-            // (C2 fixes): a pair is written only when it shows something neither the default nor any single state
-            // render shows.
-            let mut file_record = Vec::new();
-            let mut single_pngs: Vec<Vec<u8>> = Vec::new();
-            let singles = render_cache.states.get(&key).into_iter().flatten().map(|state| vec![state.clone()]);
-            let pairs = render_cache.pairs.get(&key).into_iter().flatten().map(|pair| pair.to_vec());
-            for pins in singles.chain(pairs) {
-                let pin_refs: Vec<(&str, &str)> = pins.iter().map(|(t, s)| (t.as_str(), s.as_str())).collect();
-                let state_key = ui_render_key(&binding, &pin_refs);
-                let label = || pins.iter().map(|(t, s)| format!("{t}.{s}")).collect::<Vec<_>>().join("+");
-                match render_cache.render(&state_key) {
-                    Some(Ok(state_render)) => {
-                        let state_png = &state_render.png;
-                        let single = pins.len() == 1;
-                        if single {
-                            single_pngs.push(state_png.clone());
-                        }
-                        if *state_png == png_bytes || (!single && single_pngs.contains(state_png)) {
-                            continue;
-                        }
-                        let path = generated_ui_binding_path_for_stem(
-                            root_entity_name,
-                            root_geometry_path,
-                            root_manufacturer_id,
-                            &render_cache.state_stem(&state_key, &stem, &pins),
-                        );
-                        file_record.push((path.clone(), state_png.clone()));
-                        binding.state_images.push(crate::types::UiStateImage {
-                            state_type: single.then(|| pins[0].0.clone()),
-                            state: single.then(|| pins[0].1.clone()),
-                            states: pins
-                                .iter()
-                                .map(|(t, s)| crate::types::UiStatePin { state_type: t.clone(), state: s.clone() })
-                                .collect(),
-                            generated_image_path: path,
-                        });
-                    }
-                    Some(Err(e)) => log::warn!(
-                        "ui render failed for {:?} state {}: {e}",
-                        binding.helper_name.as_deref().unwrap_or(&binding.source_entity_name),
-                        label()
-                    ),
-                    None => {}
-                }
-            }
+            // The owner's other states the canvas shows (one state type away from the default; I1-3), then the pairs of
+            // states (C2 fixes).
+            let path_of = |stem: &str| generated_ui_binding_path_for_stem(root_entity_name, root_geometry_path, root_manufacturer_id, stem);
+            let (state_images, mut file_record) = render_cache.state_images(&key, &binding, &render, &export_path, path_of);
+            binding.state_images = state_images;
             // The renders with the cursor on each button of the default and of each state image written (a hover that
             // changes nothing on that image is not written).
             let mut written: Vec<(Vec<(String, String)>, UiRenderKey)> = vec![(Vec::new(), key.clone())];
@@ -4207,8 +4168,7 @@ fn generated_ui_binding_record(
                     match render_cache.render(hover_key) {
                         Some(Ok(hover)) if hover.png != base.png => {
                             let Some(stem) = render_cache.hover_stem(hover_key) else { continue };
-                            let path =
-                                generated_ui_binding_path_for_stem(root_entity_name, root_geometry_path, root_manufacturer_id, stem);
+                            let path = path_of(stem);
                             file_record.push((path.clone(), hover.png.clone()));
                             binding.hover_images.push(crate::types::UiHoverImage {
                                 node: node.clone(),
@@ -4227,7 +4187,7 @@ fn generated_ui_binding_record(
                     }
                 }
             }
-            file_record.insert(0, (export_path.clone(), png_bytes));
+            file_record.insert(0, (export_path.clone(), render.png));
             binding.generated_image_path = Some(export_path);
             binding.generated_context_manifest_path = Some(scene_manifest_path.to_string());
             let selected_style_source = root_manufacturer_id
@@ -4531,7 +4491,7 @@ fn generated_ui_binding_path_for_stem(
         .unwrap_or_else(|| "unknown".to_string());
     let ship_name = generated_ui_ship_name(root_entity_name, root_manufacturer_id);
     format!(
-        "Data/UI/Generated/{ui_type}/{manufacturer}/{ship_name}/{asset_name}.png"
+        "{GENERATED_UI_ROOT}/{ui_type}/{manufacturer}/{ship_name}/{asset_name}.png"
     )
 }
 
@@ -5609,6 +5569,9 @@ pub(crate) enum StoredBytes {
     Streamed { len: u64 },
 }
 
+/// Where the renders of the UI bindings go in a package.
+const GENERATED_UI_ROOT: &str = "Data/UI/Generated";
+
 pub(crate) struct OutputFiles {
     files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
@@ -5625,12 +5588,17 @@ impl OutputFiles {
         Self::with_stream_root(None)
     }
     pub(crate) fn with_stream_root(stream_root: Option<std::path::PathBuf>) -> Self {
-        Self {
+        let mut files = Self {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
             material_palette_defaults: BTreeSet::new(),
             stream_root,
-        }
+        };
+        // The bindings name their renders by this path before they are stored, and a reader finds a file by its exact
+        // name: a texture that comes first with another spelling (`Data/ui/`, the Argo MOLE) follows it, not the
+        // other way round.
+        files.record_case(GENERATED_UI_ROOT);
+        files
     }
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.files.contains_key(key)
@@ -9252,6 +9220,15 @@ mod tests {
         let p2 = of.insert_canonical("Data/Foo/a.bin".to_string(), vec![1]);
         assert_eq!(p2, "Data/Foo/a.bin");
         assert_eq!(of.len(), 2);
+    }
+
+    #[test]
+    fn a_texture_under_another_spelling_does_not_move_the_rendered_panels() {
+        let mut files = OutputFiles::new();
+        let texture = files.insert_canonical("Data/ui/environmentalscreens/a.dds".to_string(), vec![1]);
+        assert_eq!(texture, "Data/UI/environmentalscreens/a.dds");
+        let render = "Data/UI/Generated/ship/argo/MOLE/pad.png";
+        assert_eq!(files.insert_canonical(render.to_string(), vec![2]), render);
     }
 
     #[test]

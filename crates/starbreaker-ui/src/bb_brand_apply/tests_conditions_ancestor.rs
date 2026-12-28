@@ -1,7 +1,6 @@
-//! Ancestor style-condition tests with `breakConditions`: the walk up the
-//! node tree stops at the first ancestor matching the break (the power pip
-//! block's `general-list-item` boundary), and a boundary node carrying both
-//! the break tag and the queried state tag still matches (match-before-break).
+//! Ancestor style-condition tests with `breakConditions`: the first ancestor
+//! that meets the break (the power pip block's `general-list-item` boundary)
+//! is the one whose state is tested, and no other.
 
 use super::tests_support::make_test_scene;
 use super::*;
@@ -99,6 +98,37 @@ fn ancestor_condition_stops_at_break_boundary() {
     );
 }
 
+
+/// An ancestor passed on the way to the break is not asked: a box inside the
+/// pip that carries the queried tag does not stand for the pip (the light
+/// panel's "TextFieldElementInstance Selected" asks the row's root whether the
+/// row is selected; the filled box between them used to answer).
+#[test]
+fn ancestor_condition_ignores_nodes_before_the_break() {
+    let mut scene = pip_scene();
+    let mut inner = scene.nodes.get(&3).unwrap().clone();
+    inner.id = 4;
+    inner.parent = Some(3);
+    inner.name = "inner_fill".to_string();
+    scene.nodes.insert(4, inner);
+    {
+        let holder = scene.nodes.get_mut(&3).unwrap();
+        holder.children = vec![4];
+        holder.style_tag_uuids = vec!["tag-between".to_string()];
+    }
+    let entries = [ancestor_entry("tag-between", 0.5)];
+    let brand = BrandStyle {
+        identifier: "test_brand".to_string(),
+        entries: &entries,
+        raw: &json!({}),
+    };
+    apply_brand_modifiers(&mut scene, &brand, None);
+    assert_eq!(
+        scene.nodes.get(&4).unwrap().alpha,
+        1.0,
+        "the pip does not carry the tag; the box between is not asked"
+    );
+}
 
 /// The pip selector arrow's authored entry: `IsActive=true` on Polygon
 /// widgets whose ancestor (within the `general-list-item` break) carries the
@@ -236,8 +266,8 @@ fn empty_conditions_ancestor_with_breaks_is_containment_everywhere() {
 
 /// `breakConditions` bound the Ancestor walk EVERYWHERE, not only inside
 /// materialised list entries: the annunciator's "Show Glow in online state"
-/// queries the chiclet's Item boundary (match-before-break) and must not
-/// leak to same-tagged ancestors beyond it. Here the queried tag exists only
+/// queries the chiclet's Item boundary and must not leak to same-tagged
+/// ancestors beyond it. Here the queried tag exists only
 /// ABOVE the break boundary — the walk must stop and the entry not match.
 #[test]
 fn positive_ancestor_walk_stops_at_break_boundary_everywhere() {
@@ -295,7 +325,7 @@ fn positive_ancestor_walk_stops_at_break_boundary_everywhere() {
         "tag-online lives beyond the tag-item boundary: the walk must stop"
     );
 
-    // Match-before-break: the boundary itself carrying the queried tag matches.
+    // The boundary itself carrying the queried tag matches.
     scene
         .nodes
         .get_mut(&2)
@@ -306,6 +336,6 @@ fn positive_ancestor_walk_stops_at_break_boundary_everywhere() {
     assert_eq!(
         scene.nodes.get(&3).unwrap().alpha,
         0.5,
-        "the boundary node carrying the queried tag matches before breaking"
+        "the boundary node carrying the queried tag matches"
     );
 }

@@ -64,11 +64,10 @@ fn is_linear_progress_meter(node: &crate::bb_scene::BbNode) -> bool {
 
 /// Apply the modular-kit component sheets (`sk_<kit>_*styles`) for
 /// `style_identifier` at [`Tier::StandardModule`]. Runs inside the resolve and
-/// AGAIN from the pipeline after the root style projection: the projection
-/// applies the weakest tiers (root `defaultStyles` + brand) sequentially last,
-/// and the engine is last-writer-wins, so without the re-application a canvas
-/// `defaultStyles` entry clobbers the kit chrome it should rank below (the
-/// transit button's Filled-state corner geometry — ledger 106).
+/// AGAIN from the pipeline after the root style projection, which applies the
+/// root's `defaultStyles` also where a brand replaces them. A field that a
+/// canvas around the component styled keeps that canvas's value
+/// (`bb_brand_apply::FieldRank`), whenever the sheet is applied.
 pub fn apply_modular_kit_sheets(
     scene: &mut BbScene,
     style_id: &str,
@@ -915,21 +914,63 @@ fn apply_shared_styles(
     }
 }
 
-/// Collect the child canvas's embedded style entries that reference any of
+/// The style record a canvas names (`style`: a record, or its content inline).
+fn canvas_style_record(
+    record_value: &serde_json::Value,
+    fetch_by_path: &dyn Fn(&str) -> Result<serde_json::Value, String>,
+) -> Option<serde_json::Value> {
+    let style = record_value.get("style")?;
+    let Some(style_url) = style.as_str() else { return style.is_object().then(|| style.clone()) };
+    if style_url.is_empty() {
+        return None;
+    }
+    match fetch_by_path(style_url) {
+        Ok(style_json) => Some(style_json.get("_RecordValue_").cloned().unwrap_or(style_json)),
+        Err(e) => {
+            log::warn!("bb_resolve: failed to fetch canvas-level style record '{style_url}': {e}");
+            None
+        }
+    }
+}
+
+/// `entries` of one of a canvas's own lists, those that `keep` takes, each with its place in the order of its lists
+/// (`bb_brand_apply::ENTRY_PLACE_KEY`): the embedded ones, then the brand container's (or `defaultStyles`').
+fn placed_entries(
+    tier: crate::bb_style_engine::Tier,
+    entries: &[serde_json::Value],
+    keep: impl Fn(&serde_json::Value) -> bool,
+) -> Vec<serde_json::Value> {
+    let first: u64 = if tier == crate::bb_style_engine::Tier::Embedded { 1 } else { 1 << 32 };
+    let placed = (first..).zip(entries).filter(|(_, entry)| keep(entry)).map(|(place, entry)| {
+        let mut entry = entry.clone();
+        if let Some(entry) = entry.as_object_mut() {
+            entry.insert(crate::bb_brand_apply::ENTRY_PLACE_KEY.to_string(), place.into());
+        }
+        entry
+    });
+    placed.collect()
+}
+
+/// Collect the child canvas's style entries that reference any of
 /// the child's PENDING state tags (see [`crate::bb_bindings::pending_state_tags`]) —
 /// the entries the child's own cascade SKIPPED because their gating state
 /// was unresolvable there (the annunciator chiclets' severity →
 /// "Moderate - Text"/"Off - Text"/"Show Glow in online state"). They apply
 /// once, at the parent level, where the parent-injected params resolve the
-/// state. Entries whose tags resolved at child time (the power pips' state
+/// state, with the palettes of the child's cascade ([`apply_canvas_style_cascade`]).
+/// Entries whose tags resolved at child time (the power pips' state
 /// entries) applied there and must NOT re-run — a blanket re-application
-/// regressed the power footer and icons. `embeddedStyles` is authored as
+/// regressed the power footer and icons (the parent's params change tags that
+/// were not pending: the header's warning frame) — but one that stands behind
+/// a late entry keeps the fields it set (`bb_brand_apply::outranked`).
+/// `embeddedStyles` is authored as
 /// either a bare entry array or an `{ entries: [...] }` container.
 fn collect_late_state_style_entries(
     canvas_json: &serde_json::Value,
     child_pending: Option<&std::collections::HashSet<String>>,
     manufacturer_id: Option<&str>,
     inherited_style: Option<&str>,
+    inherited_palette: Option<&serde_json::Value>,
     fetch_by_path: &dyn Fn(&str) -> Result<serde_json::Value, String>,
 ) -> Vec<(
     Vec<serde_json::Value>,
@@ -944,20 +985,19 @@ fn collect_late_state_style_entries(
         return Vec::new();
     }
     let record_value = canvas_json.get("_RecordValue_").unwrap_or(canvas_json);
-    let filter = |container: &[serde_json::Value]| -> Vec<serde_json::Value> {
-        container
-            .iter()
-            .filter(|entry| child_pending.is_none_or(|pending| entry_references_any_tag(entry, pending)))
-            .cloned()
-            .collect()
+    use crate::bb_style_engine::Tier;
+    let filter = |tier: Tier, container: &[serde_json::Value]| -> Vec<serde_json::Value> {
+        placed_entries(tier, container, |entry| child_pending.is_none_or(|pending| entry_references_any_tag(entry, pending)))
     };
+    let local_palette = canvas_style_record(record_value, fetch_by_path);
+    let palette = local_palette.as_ref().or(inherited_palette).unwrap_or(record_value);
     // The SAME runtime containers (and palettes) the child's cascade
     // pending-filtered: the SELECTED brand container (the power list item's
     // drak `PipBox_Fill_*` state entries — chrome fields resolve against the
     // fetched brand Style record, exactly like apply_brand_modifiers_with_-
-    // palette) and the canvas's embeddedStyles (the annunciator chiclet
-    // state entries; uniform record-value palette). defaultStyles are
-    // editor-time defaults — see apply_canvas_style_cascade.
+    // palette), or `defaultStyles` when no brand matches (the light panel's
+    // selected row), and the canvas's embeddedStyles (the annunciator chiclet
+    // state entries).
     // Each pass carries the identifier of its ORIGIN container (the brand
     // container's `s_*` identifier vs the literal "embeddedStyles"), so the
     // deferred re-application keeps container-class semantics (the textfield
@@ -991,12 +1031,12 @@ fn collect_late_state_style_entries(
             .as_array()
             .or_else(|| embedded.get("entries").and_then(|v| v.as_array()));
         if let Some(embedded_entries) = embedded_entries {
-            let filtered = filter(embedded_entries);
+            let filtered = filter(Tier::Embedded, embedded_entries);
             if !filtered.is_empty() {
                 passes.push((
                     filtered,
-                    record_value.clone(),
-                    record_value.clone(),
+                    palette.clone(),
+                    palette.clone(),
                     "embeddedStyles".to_string(),
                     crate::bb_style_engine::Tier::Embedded,
                 ));
@@ -1010,7 +1050,7 @@ fn collect_late_state_style_entries(
         class,
         bb_brand_style::BrandPolicy::Default,
     ) {
-        let brand_entries = filter(brand.entries);
+        let brand_entries = filter(Tier::Brand, brand.entries);
         if !brand_entries.is_empty() {
             let chrome = brand_palette_record(Some(&brand), fetch_by_path)
                 .unwrap_or_else(|| brand.raw.clone());
@@ -1021,6 +1061,11 @@ fn collect_late_state_style_entries(
                 brand.identifier.clone(),
                 crate::bb_style_engine::Tier::Brand,
             ));
+        }
+    } else if let Some(entries) = record_value.get("defaultStyles").and_then(|d| d.get("entries")).and_then(|v| v.as_array()) {
+        let entries = filter(Tier::Brand, entries);
+        if !entries.is_empty() {
+            passes.push((entries, palette.clone(), palette.clone(), "defaultStyles".to_string(), crate::bb_style_engine::Tier::Brand));
         }
     }
     passes
@@ -1099,13 +1144,9 @@ fn apply_canvas_style_cascade(
     // evaluating them with the tag assumed absent mis-styles state-driven
     // elements (the offline chiclet's glow). They re-apply via the parent's
     // deferred late-state pass once the state resolves.
-    let filter_pending = |entries: &[serde_json::Value]| -> Vec<serde_json::Value> {
-        entries
-            .iter()
-            .filter(|entry| !entry_references_any_tag(entry, pending_state_tags))
-            .cloned()
-            .collect()
-    };
+    use crate::bb_style_engine::Tier;
+    let ready = |entry: &serde_json::Value| !entry_references_any_tag(entry, pending_state_tags);
+    crate::bb_brand_apply::settle_styled_fields(scene);
     // Resolve the selected brand by IDENTITY (the canvas style link first, then
     // the canvas family hud/env class) rather than the legacy prefix scan (B1).
     let canvas_name = root_json
@@ -1130,7 +1171,7 @@ fn apply_canvas_style_cascade(
             .and_then(|v| v.as_str())
             .map(crate::record_name::extract_record_name)
             .unwrap_or_else(|| "linked_style".to_string());
-        let filtered = filter_pending(entries);
+        let filtered: Vec<serde_json::Value> = entries.iter().filter(|entry| ready(entry)).cloned().collect();
         crate::bb_style_engine::apply(
             scene,
             &[crate::bb_style_engine::StyleSheet::uniform(
@@ -1162,7 +1203,7 @@ fn apply_canvas_style_cascade(
     apply_shared_styles(scene, record_value, shared_fills, shared_chrome, fetch_by_path, loc_fetcher);
     if let Some(entries) = record_value.get("embeddedStyles").and_then(|v| v.as_array()) {
         let palette_source = palette_source.unwrap_or(record_value);
-        let filtered = filter_pending(entries);
+        let filtered = placed_entries(Tier::Embedded, entries, ready);
         crate::bb_style_engine::apply(
             scene,
             &[crate::bb_style_engine::StyleSheet::uniform(
@@ -1176,7 +1217,7 @@ fn apply_canvas_style_cascade(
     }
     if let Some(brand_style) = brand_style.as_ref() {
         let palette = brand_palette_record.as_ref().unwrap_or(brand_style.raw);
-        let filtered = filter_pending(brand_style.entries);
+        let filtered = placed_entries(Tier::Brand, brand_style.entries, ready);
         crate::bb_style_engine::apply(
             scene,
             &[crate::bb_style_engine::StyleSheet {
@@ -1208,7 +1249,7 @@ fn apply_canvas_style_cascade(
         // canvases DO resolve a matching brand, so this fallback never fires for
         // them. The brand-agnostic palette is the canvas's own.
         let palette = palette_source.unwrap_or(record_value);
-        let filtered = filter_pending(entries);
+        let filtered = placed_entries(Tier::Brand, entries, ready);
         crate::bb_style_engine::apply(
             scene,
             &[crate::bb_style_engine::StyleSheet::uniform(
@@ -1276,6 +1317,15 @@ fn resolve_canvas_graph_inner(
                 inherited_boolean_bindings,
             ),
         );
+        // What this canvas makes of the owner's state is a guess of the state at rest: the state that the render pins
+        // stands over it in the canvases inside.
+        for (binding, value) in &mut bindings {
+            if binding.starts_with("state.")
+                && let Some(crate::canvas::Value::Bool(pinned)) = defaults.lookup_path(binding)
+            {
+                *value = *pinned;
+            }
+        }
         bindings
     };
 
@@ -1317,27 +1367,13 @@ fn resolve_canvas_graph_inner(
 
     let debug_trace = std::env::var("STARBREAKER_UI_DEBUG").as_deref() == Ok("1");
 
-    let mut local_style_identifier = inherited_style_identifier.map(ToOwned::to_owned);
-    let local_style_value = record_value.get("style").and_then(|style| {
-        if let Some(style_url) = style.as_str().filter(|s| !s.is_empty()) {
-            local_style_identifier = Some(extract_record_name(style_url));
-            match fetch_by_path(style_url) {
-                Ok(style_json) => Some(style_json.get("_RecordValue_").cloned().unwrap_or(style_json)),
-                Err(e) => {
-                    log::warn!(
-                        "bb_resolve: failed to fetch canvas-level style record '{}': {}",
-                        style_url,
-                        e
-                    );
-                    None
-                }
-            }
-        } else if style.is_object() && !style.is_null() {
-            Some(style.clone())
-        } else {
-            None
-        }
-    });
+    let local_style_identifier = record_value
+        .get("style")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(extract_record_name)
+        .or_else(|| inherited_style_identifier.map(ToOwned::to_owned));
+    let local_style_value = canvas_style_record(record_value, fetch_by_path);
     let palette_source = local_style_value.as_ref().or(inherited_style);
 
     // Pass 1: follow the default-state canvas-reference modifier (extracted
@@ -1650,6 +1686,7 @@ fn resolve_canvas_graph_inner(
                     Some(&child_pending),
                     manufacturer_id,
                     local_style_identifier.as_deref(),
+                    palette_source,
                     fetch_by_path,
                 )
             {
@@ -1666,7 +1703,7 @@ fn resolve_canvas_graph_inner(
             // instance, expanded at this level) still takes the child canvas's styles:
             // they are re-applied to it after this level's expansion.
             if child_scene.nodes.values().any(|n| n.raw.get(STANDARD_TEMPLATE_KEY).is_none() && is_standard_host(&n.ty)) {
-                child_instance_passes.push((node_id, collect_late_state_style_entries(&child_json, None, manufacturer_id, local_style_identifier.as_deref(), fetch_by_path)));
+                child_instance_passes.push((node_id, collect_late_state_style_entries(&child_json, None, manufacturer_id, local_style_identifier.as_deref(), palette_source, fetch_by_path)));
             }
             merge_child_scene(&mut scene, child_scene, "", Some(node_id), None);
         }
@@ -1782,8 +1819,6 @@ fn resolve_canvas_graph_inner(
     }
     // Deferred child-canvas entries re-run against the freshly resolved state
     // tags, scoped to each child's subtree (see the collection site above).
-    // The empty palette keeps colours token-only; an unchanged token is a
-    // no-op against the child cascade's earlier resolution.
     for (host_id, entries, fills, chrome, identifier, origin_tier) in &deferred_child_style_passes {
         crate::bb_style_engine::apply(
             &mut scene,

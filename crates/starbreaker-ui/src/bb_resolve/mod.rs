@@ -18,6 +18,8 @@ mod brand_inherit_tests;
 #[cfg(test)]
 mod brand_over_embedded_tests;
 #[cfg(test)]
+mod kit_rank_tests;
+#[cfg(test)]
 mod static_array_tests;
 mod canvas_swap;
 

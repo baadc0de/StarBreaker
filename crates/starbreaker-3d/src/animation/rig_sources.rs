@@ -14,6 +14,8 @@ pub(crate) struct RigSource {
     pub owner_entity: String,
     pub skeleton_path: String,
     pub is_root: bool,
+    /// The vehicle's hull or a leg of its landing gear; else a part of its loadout or its interior.
+    pub of_vehicle: bool,
     pub namespace: Option<String>,
     pub controller: Option<super::AnimationControllerSource>,
     /// An independent loadout character, identified by its exact port path in the scene.
@@ -33,6 +35,12 @@ pub(crate) fn rig_namespace(owner: &str, path: &str, port_path: Option<&[String]
     format!("item_{}", digest[..16].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
+/// An owner's name for a label: its own, or the file's stem of a geometry path.
+fn owner_label(owner: &str) -> &str {
+    let Some((_, file)) = owner.rsplit_once(['/', '\\']) else { return owner };
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+}
+
 /// Preserve exporter order and rootless-interior namespace rules.
 pub(crate) fn rig_sources(
     root: Option<(String, String)>,
@@ -45,6 +53,7 @@ pub(crate) fn rig_sources(
             owner_entity,
             skeleton_path,
             is_root: true,
+            of_vehicle: true,
             namespace: None,
             controller: None,
             receiver_port_path: None,
@@ -62,9 +71,23 @@ pub(crate) fn rig_sources(
                 owner_entity,
                 skeleton_path,
                 is_root: false,
+                of_vehicle: !namespace_children,
             }),
     );
     sources
+}
+
+/// What one rig source brings.
+#[derive(Default)]
+pub(crate) struct SourceClips {
+    /// `None`: the rig declares no animation data, or none that can be read.
+    pub clips: Option<Vec<Value>>,
+    /// The tracks database the rig declares.
+    pub database: Option<String>,
+    /// Audio options of the rig's own controller without an animation.
+    pub sound_only_fragments: Vec<Value>,
+    /// The CAF paths of the clips that a tracks database of another rig holds.
+    pub borrowed: Vec<String>,
 }
 
 /// Malformed/missing rig animation data must not hide other rigs' clips or this controller's sounds.
@@ -73,36 +96,62 @@ pub(crate) fn read_source_clips(
     source: &RigSource,
     endpoints: bool,
     root_controller: Option<&super::AnimationControllerSource>,
-) -> (Option<Vec<Value>>, Vec<Value>) {
+) -> SourceClips {
     let controller = source.controller.as_ref().or_else(|| if source.is_root { root_controller } else { None });
-    let mut clips = match super::extraction::extract_skeleton_json(
+    let mut out = SourceClips::default();
+    match super::extraction::extract_skeleton_json(
         p4k,
         &source.skeleton_path,
         source.is_root,
         endpoints,
         controller,
     ) {
-        Ok(Some(Value::Array(clips))) => Some(clips),
-        Ok(_) => None,
-        Err(error) => {
-            log::warn!(
-                "[anim] failed to extract animations for skeleton '{}': {error}",
-                source.skeleton_path
-            );
-            None
+        Ok(Some(rig)) => {
+            if let Value::Array(clips) = rig.clips {
+                out.clips = Some(clips);
+                out.database = rig.database;
+                out.borrowed = rig.borrowed;
+            }
         }
-    };
-    let mut fragments = Vec::new();
+        Ok(None) => {}
+        Err(error) => log::warn!(
+            "[anim] failed to extract animations for skeleton '{}': {error}",
+            source.skeleton_path
+        ),
+    }
     if let Some(controller) = &source.controller {
-        match super::mannequin::annotate_fragments_and_collect_sounds(p4k, clips.as_deref_mut().unwrap_or_default(), controller) {
-            Ok(options) => fragments = options,
+        match super::mannequin::annotate_fragments_and_collect_sounds(p4k, out.clips.as_deref_mut().unwrap_or_default(), controller) {
+            Ok(options) => out.sound_only_fragments = options,
             Err(error) => log::warn!("[anim] child controller {}: {error}", source.owner_entity),
         }
-        for fragment in &mut fragments {
+        for fragment in &mut out.sound_only_fragments {
             fragment["owner_entity"] = Value::String(source.owner_entity.clone());
         }
     }
-    (clips, fragments)
+    out
+}
+
+/// Which clips only repeat what a part plays: an entry of the hull's tracks database that no event
+/// of the hull names (its name is its CAF path), that a part's event plays from there (`borrowed`),
+/// and that the vehicle's own controller does not play by that entry. `clips` carry the fragments
+/// of every controller.
+pub(crate) fn repeats_a_part_clip(clips: &[Value], borrowed: &[String]) -> Vec<bool> {
+    use super::matching::{caf_path_key, clip_name_lookup_keys};
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_ascii_lowercase();
+    let borrowed: HashSet<String> = borrowed.iter().map(|path| caf_path_key(path)).collect();
+    let names: HashSet<String> = if borrowed.is_empty() { HashSet::new() } else { clips.iter().map(|clip| text(&clip["name"])).collect() };
+    clips.iter().map(|clip| {
+        let name = clip["name"].as_str().unwrap_or_default();
+        if !borrowed.contains(&caf_path_key(name)) {
+            return false;
+        }
+        // A fragment names an animation by its event or by its file. An event that a clip here has plays that clip.
+        let own = clip_name_lookup_keys(name);
+        !clip["fragments"].as_array().into_iter().flatten()
+            .flat_map(|fragment| fragment["animations"].as_array().into_iter().flatten())
+            .map(|animation| text(&animation["name"]))
+            .any(|animation| !names.contains(&animation) && clip_name_lookup_keys(&animation).iter().any(|key| own.contains(key)))
+    }).collect()
 }
 
 /// The animation one rig contributes to a clip: its rig, own frame rate, own length and own
@@ -149,6 +198,20 @@ pub(crate) struct CollectedClip {
     pub value: Value,
     pub owner_entity: String,
     pub contributors: Vec<String>,
+    /// A rig of the vehicle's own is among them.
+    of_vehicle: bool,
+}
+impl CollectedClip {
+    /// A clip without an owner is the vehicle's, for every part. One that only parts bring is for those parts, by name.
+    fn name_receivers(&mut self, of_vehicle: bool) {
+        self.of_vehicle |= of_vehicle;
+        let Some(clip) = self.value.as_object_mut().filter(|clip| !clip.contains_key("owner_entity")) else { return };
+        if self.of_vehicle || self.contributors.is_empty() {
+            clip.remove("receiver_entities");
+        } else {
+            clip.insert("receiver_entities".into(), serde_json::json!(self.contributors));
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct ClipCollection {
@@ -192,7 +255,7 @@ impl ClipCollection {
                 }
                 clip["owner_entity"] = serde_json::json!(source.owner_entity);
                 clip["name"] = serde_json::json!(key);
-                let mut display_name = crate::decomposed::humanize_animation_label(&source.owner_entity, &original);
+                let mut display_name = crate::decomposed::humanize_animation_label(owner_label(&source.owner_entity), &original);
                 if let Some(path) = receiver {
                     display_name.push_str(&format!(" [{}]", path.join("/")));
                     clip["receiver_port_paths"] = serde_json::json!([path]);
@@ -268,6 +331,7 @@ impl ClipCollection {
                     existing.contributors.push(contributor);
                 }
             }
+            existing.name_receivers(source.of_vehicle && contributes);
             if let Some(path) = receiver {
                 let receiver = serde_json::json!(path);
                 if let Some(receivers) = existing.value.get_mut("receiver_port_paths").and_then(Value::as_array_mut) {
@@ -283,11 +347,9 @@ impl ClipCollection {
             }
             clip["sources"] = Value::Array(contributes.then_some(record).into_iter().collect());
             stamp_channel_source(&mut clip, 0);
-            self.clips.push(CollectedClip {
-                value: clip,
-                owner_entity: source.owner_entity.clone(),
-                contributors,
-            });
+            let mut clip = CollectedClip { value: clip, owner_entity: source.owner_entity.clone(), contributors, of_vehicle: false };
+            clip.name_receivers(source.of_vehicle && contributes);
+            self.clips.push(clip);
         }
     }
 }
@@ -295,6 +357,23 @@ impl ClipCollection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hull_entry_that_a_part_plays_goes_unless_the_vehicle_s_controller_plays_it() {
+        let played = |animation: &str| serde_json::json!([{"animations":[{"name":animation}]}]);
+        let clips = [
+            serde_json::json!({"name":"animations/ship/hatch.caf"}),
+            // The vehicle's controller names the file; no clip here has an event of that name.
+            serde_json::json!({"name":"animations/ship/gear.caf", "fragments":played("Gear")}),
+            // It names an event that the part has: that clip plays.
+            serde_json::json!({"name":"animations/ship/wing.caf", "fragments":played("wing")}),
+            serde_json::json!({"name":"Wing", "fragments":played("wing")}),
+            serde_json::json!({"name":"animations/ship/spare.caf"}),
+        ];
+        let borrowed = ["hatch", "gear", "wing"].map(|name| format!("Animations/Ship/{name}.caf"));
+        assert_eq!(repeats_a_part_clip(&clips, &borrowed), [true, false, true, false, false]);
+        assert_eq!(repeats_a_part_clip(&clips, &[]), [false; 5]);
+    }
 
     #[test]
     fn clip_routing_by_authored_receiver() {
@@ -331,6 +410,19 @@ mod tests {
         assert_eq!(clips.clips[0].contributors, ["left", "right"]);
         assert!(clips.clips[0].value.get("receiver_port_paths").is_none());
         assert!(clips.clips[1..].iter().all(|clip| clip.value["name"].as_str().unwrap().ends_with("__open")));
+    }
+
+    #[test]
+    fn a_shared_clip_that_only_parts_bring_is_for_those_parts() {
+        let vehicle = rig_sources(Some(("ship".into(), "hull.chr".into())), [("leg.cdf".into(), "leg.chr".into())]);
+        let part = |owner: &str| RigSource { owner_entity: owner.into(), of_vehicle: false, ..vehicle[1].clone() };
+        let mut collection = ClipCollection::default();
+        for (source, name) in [(&part("pilot"), "deploy"), (&part("copilot"), "deploy"), (&part("pilot"), "extend"),
+            (&vehicle[1], "extend"), (&vehicle[0], "idle"), (&part("pilot"), "idle")] {
+            collection.append(source, serde_json::json!({"name":name, "bones":{"0x1":{}}}));
+        }
+        let receivers: Vec<_> = collection.clips.iter().map(|clip| clip.value["receiver_entities"].clone()).collect();
+        assert_eq!(receivers, [serde_json::json!(["pilot", "copilot"]), Value::Null, Value::Null]);
     }
 
     #[test]

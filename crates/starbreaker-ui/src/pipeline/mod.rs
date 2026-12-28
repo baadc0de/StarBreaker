@@ -609,11 +609,10 @@ fn compile_ir_for_binding_with_assets(
         effective_manufacturer_id,
         inputs.loc_fetcher,
     );
-    // The projection above runs the WEAKEST tiers (root `defaultStyles` +
-    // brand) sequentially last; re-apply the modular-kit component sheets so
-    // the StandardModule tier stays the authority for widget-standard chrome
-    // (tier precedence over application order — the transit button's
-    // Filled-state corner geometry, ledger 106).
+    // The projection above applies the root's `defaultStyles` also where a
+    // brand replaces them: the modular-kit component sheets are applied again
+    // over those. What the canvases around a component styled stands
+    // (`bb_brand_apply::FieldRank`).
     if let Some(style_id) = crate::bb_resolve::modular_style_identifier_with_records(
         &raw_root_json,
         effective_manufacturer_id,
