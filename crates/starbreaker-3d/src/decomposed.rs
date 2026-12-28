@@ -2399,27 +2399,9 @@ pub(crate) fn write_decomposed_export(
 
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
-        let dashboard_controllers: HashMap<_, _> = child_instances.iter()
-            .filter_map(|instance| {
-                let dashboard = &instance.seat_data.seat.as_ref()?["dashboard"];
-                let port = dashboard["port"].as_str()?;
-                let item = child_instances.iter().find(|child| {
-                    child.port_path.as_ref().is_some_and(|path| path.len() == 1 && path[0].eq_ignore_ascii_case(port))
-                })?;
-                Some((item.entity_name.as_str(), crate::animation::AnimationControllerSource {
-                    animation_database: dashboard["adb"].as_str()?.to_owned(),
-                    animation_controller: dashboard["controller"].as_str()?.to_owned(),
-                    tags: dashboard["tags"].as_array().into_iter().flatten().filter_map(|tag| tag.as_str().map(str::to_owned)).collect(),
-                    ..Default::default()
-                }))
-            }).collect();
-        for original in &input.animation_sources {
-            let mut source = original.clone();
-            if let Some(controller) = dashboard_controllers.get(source.owner_entity.as_str()) {
-                source.controller = Some(controller.clone());
-            }
-            for clip in crate::animation::rig_sources::read_source_clips(p4k, &source, false).into_iter().flatten() {
-                collection.append(&source, clip);
+        for source in &input.animation_sources {
+            for clip in crate::animation::rig_sources::read_source_clips(p4k, source, false).into_iter().flatten() {
+                collection.append(source, clip);
             }
         }
         let mut clips: Vec<serde_json::Value> = collection.clips.into_iter().map(|clip| clip.value).collect();

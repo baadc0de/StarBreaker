@@ -33,12 +33,22 @@ pub fn annotate_animation_fragments_json(
                 }
             }
         }
-        if !fragments.is_empty() {
-            clip["fragments"] = serde_json::Value::Array(fragments);
-        }
+        merge_fragments(clip, fragments);
     }
 
     Ok(())
+}
+
+/// Keep all authored options, once each, when several sources contribute to a clip.
+pub(super) fn merge_fragments(clip: &mut serde_json::Value, fragments: Vec<serde_json::Value>) {
+    if fragments.is_empty() { return; }
+    if let Some(existing) = clip["fragments"].as_array_mut() {
+        for fragment in fragments {
+            if !existing.contains(&fragment) { existing.push(fragment); }
+        }
+    } else {
+        clip["fragments"] = serde_json::Value::Array(fragments);
+    }
 }
 
 fn read_mannequin_fragments_by_clip(

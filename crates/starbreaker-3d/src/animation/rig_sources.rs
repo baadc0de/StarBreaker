@@ -1,10 +1,11 @@
 //! Ordered rig sources and shared tolerant clip collection for export and catalogue.
 //!
-//! `ClipCollection::append` merges same-named clips of different rigs into one clip. Each rig
-//! plays its own animation of that name, so the merged clip lists every contributing
+//! `ClipCollection::append` merges same-named clips of shared rigs into one clip. Each rig
+//! contributes its own animation of that name, so the merged clip lists every contributing
 //! animation in `sources` (rig, frame rate, length, start pose) and each channel names the
 //! one it came from by index (`source`).
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use starbreaker_p4k::MappedP4k;
 use std::collections::HashMap;
 
@@ -15,6 +16,19 @@ pub(crate) struct RigSource {
     pub is_root: bool,
     pub namespace: Option<String>,
     pub controller: Option<super::AnimationControllerSource>,
+    /// An independent loadout character, identified by its exact port path in the scene.
+    pub receiver_port_path: Option<Vec<String>>,
+}
+
+/// A compact ID leaves room for the action in the sidecar's ustar filename.
+pub(crate) fn rig_namespace(owner: &str, path: &str, port_path: Option<&[String]>) -> String {
+    let mut identity = format!("{}|{}", owner.to_ascii_lowercase(), path.replace('\\', "/").to_ascii_lowercase());
+    if let Some(port_path) = port_path {
+        identity.push('|');
+        identity.push_str(&port_path.join("/").to_ascii_lowercase());
+    }
+    let digest = Sha256::digest(identity.as_bytes());
+    format!("item_{}", digest[..16].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// Preserve exporter order and rootless-interior namespace rules.
@@ -31,6 +45,7 @@ pub(crate) fn rig_sources(
             is_root: true,
             namespace: None,
             controller: None,
+            receiver_port_path: None,
         });
     }
     sources.extend(
@@ -38,6 +53,7 @@ pub(crate) fn rig_sources(
             .into_iter()
             .map(|(owner_entity, skeleton_path)| RigSource {
                 controller: None,
+                receiver_port_path: None,
                 namespace: namespace_children.then(|| owner_entity.clone()),
                 owner_entity,
                 skeleton_path,
@@ -133,7 +149,9 @@ pub(crate) struct ClipCollection {
 impl ClipCollection {
     pub fn append(&mut self, source: &RigSource, mut clip: Value) {
         let original = clip["name"].as_str().unwrap_or("").to_owned();
-        let name = match &source.namespace {
+        let port_namespace = source.receiver_port_path.as_deref()
+            .map(|path| rig_namespace(&source.owner_entity, &source.skeleton_path, Some(path)));
+        let name = match port_namespace.as_ref().or(source.namespace.as_ref()) {
             Some(owner) if !original.is_empty() => {
                 let key = crate::decomposed::interior_clip_key(owner, &original);
                 // Resolve each controller-local animation ID in the same namespace as its clip.
@@ -152,9 +170,12 @@ impl ClipCollection {
                 }
                 clip["owner_entity"] = serde_json::json!(source.owner_entity);
                 clip["name"] = serde_json::json!(key);
-                clip["display_name"] = serde_json::json!(
-                    crate::decomposed::humanize_animation_label(&source.owner_entity, &original)
-                );
+                let mut display_name = crate::decomposed::humanize_animation_label(&source.owner_entity, &original);
+                if let Some(path) = &source.receiver_port_path {
+                    display_name.push_str(&format!(" [{}]", path.join("/")));
+                    clip["receiver_port_path"] = serde_json::json!(path);
+                }
+                clip["display_name"] = serde_json::json!(display_name);
                 key
             }
             _ => original,
@@ -224,6 +245,9 @@ impl ClipCollection {
                 if !existing.contributors.contains(&contributor) {
                     existing.contributors.push(contributor);
                 }
+            }
+            if let Some(fragments) = clip.get_mut("fragments").and_then(Value::as_array_mut) {
+                super::mannequin::merge_fragments(&mut existing.value, std::mem::take(fragments));
             }
         } else {
             if !name.is_empty() {
@@ -296,11 +320,16 @@ mod tests {
         );
         let mut collection = ClipCollection::default();
         for source in &sources[1..] {
-            collection.append(source, serde_json::json!({"name":"door_open", "bones":{"0x1":{"source_node_name":source.owner_entity}}}));
+            collection.append(source, serde_json::json!({"name":"door_open",
+                "bones":{"0x1":{"source_node_name":source.owner_entity}},
+                "fragments":[{"fragment":source.owner_entity}]}));
         }
         assert_eq!(collection.clips.len(), 1);
         assert_eq!(collection.clips[0].value["name"], "door_open");
         assert_eq!(collection.clips[0].contributors, ["door_a", "door_b"]);
+        assert_eq!(collection.clips[0].value["fragments"], serde_json::json!([
+            {"fragment":"door_a"}, {"fragment":"door_b"}
+        ]));
         assert_eq!(
             collection.clips[0].value["bones"]["0x1"]
                 .as_array()
@@ -308,6 +337,29 @@ mod tests {
                 .len(),
             2
         );
+    }
+
+    #[test]
+    fn independent_loadout_rigs_keep_their_own_clips_and_fragment_names() {
+        let mut sources = rig_sources(
+            Some(("ship".into(), "root.chr".into())),
+            [("rack".into(), "rack.chr".into()), ("rack".into(), "rack.chr".into())],
+        );
+        let mut collection = ClipCollection::default();
+        for (source, port) in sources[1..].iter_mut().zip(["left", "right"]) {
+            source.receiver_port_path = Some(vec![port.into()]);
+            collection.append(source, serde_json::json!({"name":"release", "bones":{"0x1":{}},
+                "fragments":[{"fragment":port, "animations":[{"name":"release"}]}]}));
+        }
+        assert_eq!(collection.clips.len(), 2);
+        assert_ne!(collection.clips[0].value["name"], collection.clips[1].value["name"]);
+        for (clip, port) in collection.clips.iter().zip(["left", "right"]) {
+            assert_eq!(clip.value["receiver_port_path"], serde_json::json!([port]));
+            assert_eq!(clip.value["sources"].as_array().unwrap().len(), 1);
+            assert_eq!(clip.value["fragments"][0]["fragment"], port);
+            assert_eq!(clip.value["fragments"][0]["animations"][0]["name"], clip.value["name"]);
+            assert!(clip.value["display_name"].as_str().unwrap().contains(port));
+        }
     }
     #[test]
     fn merged_clip_runs_as_long_as_its_longest_contributor() {

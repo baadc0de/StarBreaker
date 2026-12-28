@@ -1,7 +1,7 @@
 //! Shared metadata-only rig discovery for entity export and catalogue, including geometry fallback.
 use super::*;
-use crate::animation::rig_sources::{RigSource, rig_sources};
-use starbreaker_datacore::{Database, types::Record};
+use crate::animation::rig_sources::{RigSource, rig_namespace, rig_sources};
+use starbreaker_datacore::{Database, query::value::Value, types::Record};
 use starbreaker_p4k::MappedP4k;
 
 pub(crate) fn discover_animation_sources(
@@ -21,66 +21,49 @@ pub(crate) fn discover_animation_sources(
     let root = resolve_rig(p4k, &entity, root_geometry, || {
         entity_geometry_paths(db, record, opts).map(|(path, _)| path)
     })
-    .map(|path| (entity, path));
-    let mut child_sources = Vec::new();
+    .map(|path| (entity.clone(), path));
+    let rootless = root.is_none();
+    let gear = if opts.include_attachments { query_landing_gear(db, record) } else { Vec::new() };
+    let mut sources = rig_sources(root, gear.into_iter().filter_map(|gear| {
+        let path = gear.geometry;
+        let owner = path.rsplit('/').next().unwrap_or(&path).to_owned();
+        resolve_rig(p4k, &owner, Some(&path), || Ok(path.clone())).map(|rig| (owner, rig))
+    }));
     if opts.include_attachments {
-        for super::vehicle::LandingGearPart { geometry: path, .. } in query_landing_gear(db, record) {
-            let owner = path.rsplit('/').next().unwrap_or(&path).to_owned();
-            if let Some(rig) = resolve_rig(p4k, &owner, Some(&path), || Ok(path.clone())) {
-                child_sources.push((owner, rig));
-            }
-        }
-        fn visit(
-            db: &Database,
-            p4k: &MappedP4k,
-            nodes: &[crate::types::ResolvedNode],
-            opts: &ExportOptions,
-            out: &mut Vec<(String, String)>,
-        ) {
-            for node in nodes {
-                if node.has_geometry {
-                    if let Some(path) = resolve_rig(
-                        p4k,
-                        &node.entity_name,
-                        node.geometry_path.as_deref(),
-                        || entity_geometry_paths(db, &node.record, opts).map(|(path, _)| path),
-                    ) {
-                        out.push((node.entity_name.clone(), path));
-                    }
-                }
-                visit(db, p4k, &node.children, opts, out);
-            }
-        }
-        visit(db, p4k, children, opts, &mut child_sources);
-    }
-    let mut sources = rig_sources(root, child_sources);
-    fn controllers(
-        db: &Database,
-        nodes: &[crate::types::ResolvedNode],
-        out: &mut std::collections::HashMap<String, crate::animation::AnimationControllerSource>,
-    ) {
-        for node in nodes {
-            if let Some(controller) = query_animation_controller_source(db, &node.record) {
-                if !controller.animation_database.is_empty() {
-                    out.insert(node.entity_name.clone(), controller);
-                }
-            }
-            controllers(db, &node.children, out);
-        }
-    }
-    let mut by_owner = std::collections::HashMap::new();
-    controllers(db, children, &mut by_owner);
-    for source in &mut sources {
-        if !source.is_root {
-            if let Some(controller) = by_owner.get(&source.owner_entity) {
-                source.controller = Some(controller.clone());
-                // Repeated entity classes may use different geometry (e.g. mirrored ports).
-                // Identity includes the source path; no asset-name classification is involved.
-                source.namespace = Some(controller_namespace(
-                    &source.owner_entity,
-                    &source.skeleton_path,
-                ));
-            }
+        let vehicle = super::interior_interactions::query(db, record, "Components[VehicleComponentParams].vehicleDefinition").is_some();
+        let mut placements = Vec::new();
+        super::child_payload::collect_child_payload_specs(children, &entity, None, &mut placements);
+        let dashboards = if vehicle { dashboard_controllers(db, p4k, record, &placements) } else { Default::default() };
+        for placement in placements {
+            let node = placement.child;
+            if !node.has_geometry { continue; }
+            let Some(path) = resolve_rig(p4k, &node.entity_name, node.geometry_path.as_deref(), || {
+                entity_geometry_paths(db, &node.record, opts).map(|(path, _)| path)
+            }) else { continue };
+            let port_path = placement.port_path;
+            let dashboard = port_path.as_deref().and_then(<[String]>::first)
+                .and_then(|port| dashboards.get(&port.to_ascii_lowercase()));
+            let controller = node.item_port_name.as_ref().and_then(|_| query_animation_controller_source(db, &node.record))
+                .filter(|controller| !controller.animation_database.is_empty());
+            let namespace = if controller.is_some() {
+                Some(rig_namespace(&node.entity_name, &path, None))
+            } else {
+                rootless.then(|| node.entity_name.clone())
+            };
+            // Gear and hull geometry have no item port. A seat can supply the controller for its dashboard.
+            // An ItemPort scope registers this rig with the attach host's controller.
+            let controller = dashboard.filter(|_| port_path.as_ref().is_some_and(|path| path.len() == 1)).cloned().or(controller);
+            let receiver_port_path = port_path.filter(|_| {
+                vehicle && controller.is_none() && dashboard.is_none() && !has_item_port_scope(db, &node.record)
+            });
+            sources.push(RigSource {
+                owner_entity: node.entity_name.clone(),
+                skeleton_path: path,
+                is_root: false,
+                namespace,
+                controller,
+                receiver_port_path,
+            });
         }
     }
     if opts.include_interior {
@@ -100,16 +83,51 @@ pub(crate) fn discover_animation_sources(
                 }) {
                     sources.push(RigSource {
                         owner_entity: entry.name.clone(),
-                        namespace: Some(controller_namespace(&entry.name, &path)),
+                        namespace: Some(rig_namespace(&entry.name, &path, None)),
                         skeleton_path: path,
                         is_root: false,
                         controller: Some(controller),
+                        receiver_port_path: None,
                     });
                 }
             }
         }
     }
     sources
+}
+
+fn has_item_port_scope(db: &Database, record: &Record) -> bool {
+    use super::{interior_entities::field, interior_interactions::{query, text}};
+    let Some(Value::Array(scopes)) = query(db, record, "Components[SAnimationControllerParams].ScopeContexts") else {
+        return false;
+    };
+    scopes.iter().any(|scope| {
+        matches!(field(scope, "type"), Some(Value::Enum("ItemPort")))
+            && field(scope, "scopeContext").and_then(text).is_some_and(|name| !name.is_empty())
+    })
+}
+
+fn dashboard_controllers(
+    db: &Database,
+    p4k: &MappedP4k,
+    root: &Record,
+    placements: &[super::child_payload::ChildPayloadSpec<'_>],
+) -> std::collections::HashMap<String, crate::animation::AnimationControllerSource> {
+    use super::interior_interactions::{query, text};
+    let routes = super::seat_controls::load(db, p4k, root);
+    placements.iter().filter_map(|placement| {
+        let [seat_port] = placement.port_path.as_deref()? else { return None };
+        let port = routes.get(&seat_port.to_ascii_lowercase())?.dashboard_port.as_ref()?;
+        let record = &placement.child.record;
+        let seat = query(db, record, "Components[SCItemSeatParams]")?;
+        let scope = super::interior_entities::field(&seat, "dashboardScopeContext").and_then(text)?;
+        let database = super::interior_entities::field(&seat, "dashboardAnimationDatabase").and_then(text)?;
+        if scope.is_empty() || database.is_empty() { return None; }
+        let mut controller = query_animation_controller_source(db, record)?;
+        controller.animation_database = database.to_owned();
+        controller.own_contexts = vec![scope.to_owned()];
+        Some((port.to_ascii_lowercase(), controller))
+    }).collect()
 }
 
 /// The same primary-path then DataCore-record fallback as child payload loading.
@@ -184,24 +202,6 @@ mod tests {
             Some("Objects/synthetic/good.chr".into())
         );
     }
-}
-
-/// Compact, stable IDs leave sidecar filenames within ustar's name limit.
-fn controller_namespace(owner: &str, path: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let identity = format!(
-        "{}|{}",
-        owner.to_ascii_lowercase(),
-        path.replace('\\', "/").to_ascii_lowercase()
-    );
-    let digest = Sha256::digest(identity.as_bytes());
-    format!(
-        "item_{}",
-        digest[..16]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<String>()
-    )
 }
 
 // IncludedObjects can carry raw geometry only. Resolve its controller by an exact
