@@ -39,6 +39,7 @@ pub use dba::{DbaClipInfo, parse_dba, parse_dba_clip_infos};
 pub use anim_info::{AnimInfo, caf_anim_info};
 pub(crate) use anim_info::caf_flags;
 pub mod binding_report;
+mod caf_index;
 pub mod serialise;
 pub mod mannequin;
 mod scopes;
@@ -160,3 +161,6 @@ mod bake_tests;
 
 #[cfg(test)]
 mod catalogue_tests;
+
+#[cfg(test)]
+mod stored_caf_tests;

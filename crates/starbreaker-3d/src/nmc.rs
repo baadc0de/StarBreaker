@@ -2,6 +2,8 @@ use starbreaker_chunks::ChunkFile;
 use starbreaker_common::reader::SpanReader;
 
 pub const NMC_FULL: u32 = 0x70697FDA;
+/// Bit of a node's compiled flags ([`parse_node_flags`]): its colliders are a volume of the local physics grid.
+pub(crate) const NODE_GRID_VOLUME: u32 = 0x40;
 
 #[derive(Debug, Clone)]
 pub struct NmcNode {
@@ -22,6 +24,15 @@ pub struct NodeMeshCombo {
     pub material_indices: Vec<u16>,
 }
 
+/// The compiled flags of every NMC node (u32 at entry +184), in node order; `None` without a readable NMC chunk.
+/// Star Engine reads them when it gives a node its colliders (`StarCitizen.exe` 4.10.201.48085 `sub_146f52f80`).
+pub(crate) fn parse_node_flags(file_data: &[u8]) -> Option<Vec<u32>> {
+    let ChunkFile::Ivo(ivo) = ChunkFile::from_bytes(file_data).ok()? else { return None };
+    let nmc = ivo.chunk_data(ivo.chunks().iter().find(|c| c.chunk_type == NMC_FULL)?);
+    let word = |at: usize| nmc.get(at..at + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    (0..word(4)? as usize).map(|node| word(32 + 208 * node + 184)).collect()
+}
+
 /// Parse NMC_Full (0x70697FDA) from a .cga/.cgf metadata file.
 ///
 /// Returns `(nodes, material_indices)` if the chunk is found and parseable.
@@ -36,7 +47,7 @@ pub struct NodeMeshCombo {
 ///   +148..+149: ParentIndex (u16, 0xFFFF = root)
 ///   +150..+151: GeometryType (u16)
 ///   +152..+175: BBox (min + max vec3, 24 bytes)
-///   +176..+207: remaining metadata (32 bytes)
+///   +176..+207: remaining metadata (32 bytes; the node's flags at +184: [`parse_node_flags`])
 ///
 /// Header: `h[1]` = total node count (geometry + non-geometry).
 /// Footer (immediately after entries): unk_indices, mat_indices, string_table.

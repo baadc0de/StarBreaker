@@ -9,6 +9,7 @@
 //!   apart share one render, [`render_class`]), and assigns each identity a file stem ([`UiRenders::stem`]).
 //!   Then each written render (the default, the states that differ: [`written_renders`]) with the cursor on each of its
 //!   buttons (the engine's hover tag on the node; [`UiRenders::hovers`]).
+//! - [`UiRenders::state_images`]: what a binding names of its other states, and the files that adds.
 //! - [`state_image_stem`] / [`states_image_stem`]: the file stem of a state render (a pair's stem names both).
 //!   [`hover_image_stem`]: a hover render's.
 //!
@@ -142,6 +143,63 @@ impl UiRenders {
             .cloned()
             .unwrap_or_else(|| format!("{}_{}", states_image_stem(stem, states), key_hash(state_key)))
     }
+
+    /// The images `binding` (identity `key`) names of its owner's other states beside its default render `default` (the
+    /// file `default_path`), and the files they add: a state that shows something the default does not, then a pair of
+    /// states that shows something neither the default nor any single one does ([`shows_something_new`]). One whose
+    /// buttons alone are others names the file there is. `path`: a file stem's path in the package.
+    pub(super) fn state_images(
+        &self,
+        key: &UiRenderKey,
+        binding: &UiBinding,
+        default: &crate::ui_pipeline::UiRender,
+        default_path: &str,
+        path: impl Fn(&str) -> String,
+    ) -> (Vec<crate::types::UiStateImage>, Vec<(String, Vec<u8>)>) {
+        let stem = self.stem(key, binding);
+        let mut known = vec![(default, default_path.to_string())];
+        let (mut images, mut files) = (Vec::new(), Vec::new());
+        let singles = self.states.get(key).into_iter().flatten().map(|state| vec![state.clone()]);
+        let pairs = self.pairs.get(key).into_iter().flatten().map(|pair| pair.to_vec());
+        for pins in singles.chain(pairs) {
+            let pin_refs: Vec<(&str, &str)> = pins.iter().map(|(t, s)| (t.as_str(), s.as_str())).collect();
+            let state_key = ui_render_key(binding, &pin_refs);
+            let render = match self.render(&state_key) {
+                Some(Ok(render)) => render,
+                Some(Err(e)) => {
+                    log::warn!(
+                        "ui render failed for {:?} state {}: {e}",
+                        binding.helper_name.as_deref().unwrap_or(&binding.source_entity_name),
+                        pins.iter().map(|(t, s)| format!("{t}.{s}")).collect::<Vec<_>>().join("+")
+                    );
+                    continue;
+                }
+                None => continue,
+            };
+            let compared = if pins.len() == 1 { &known[..1] } else { &known[..] };
+            let same_picture = compared.iter().find(|(other, _)| other.png == render.png).map(|(_, file)| file.clone());
+            let new = shows_something_new(render, compared.iter().map(|(other, _)| *other));
+            let file = same_picture.clone().unwrap_or_else(|| path(&self.state_stem(&state_key, &stem, &pins)));
+            if new {
+                if same_picture.is_none() {
+                    files.push((file.clone(), render.png.clone()));
+                }
+                images.push(crate::types::UiStateImage::new(&pins, file.clone(), &render.buttons, &default.buttons));
+            }
+            if pins.len() == 1 {
+                known.push((render, file));
+            }
+        }
+        (images, files)
+    }
+}
+
+/// Whether a state's render shows something: another picture than each of `known`, or on the same picture other buttons.
+fn shows_something_new<'a>(
+    render: &crate::ui_pipeline::UiRender,
+    known: impl IntoIterator<Item = &'a crate::ui_pipeline::UiRender>,
+) -> bool {
+    !known.into_iter().any(|other| other.png == render.png && other.buttons == render.buttons)
 }
 
 /// A stable 64-bit digest of `key` (`DefaultHasher::new` is unkeyed: the same in every run).
@@ -196,23 +254,23 @@ pub(super) fn hover_image_stem(stem: &str, node: &str) -> String {
     format!("{stem}__hover_{}", super::sanitize_identifier(node))
 }
 
-/// The renders a binding writes beside its default (as `generated_ui_binding_record` decides): each single-state
-/// render that differs from the default, then each pair render that differs from the default and from every single.
-/// `(identity, its pins)` with aliases resolved, in that order, the default first.
+/// The renders a binding names ([`UiRenders::state_images`]): the default, each single-state render that shows something
+/// it does not, then each pair render that shows something neither the default nor any single does. `(identity, its
+/// pins)` with aliases resolved, in that order.
 fn written_renders(
     out: &UiRenders,
     key: &UiRenderKey,
     binding: &UiBinding,
 ) -> Vec<(UiRenderKey, Vec<(String, String)>)> {
-    let png = |k: &UiRenderKey| out.render(k).and_then(|r| r.as_ref().ok()).map(|r| &r.png);
-    let Some(default_png) = png(key) else { return Vec::new() };
+    let render = |k: &UiRenderKey| out.render(k).and_then(|r| r.as_ref().ok());
+    let Some(default) = render(key) else { return Vec::new() };
     let mut written = vec![(key.clone(), Vec::new())];
-    let mut singles = Vec::new();
+    let mut known = vec![default];
     for state in out.states.get(key).into_iter().flatten() {
         let state_key = ui_render_key(binding, &[(state.0.as_str(), state.1.as_str())]);
-        if let Some(p) = png(&state_key) {
-            singles.push(p);
-            if p != default_png {
+        if let Some(single) = render(&state_key) {
+            known.push(single);
+            if shows_something_new(single, [default]) {
                 written.push((state_key, vec![state.clone()]));
             }
         }
@@ -224,10 +282,7 @@ fn written_renders(
         if written.iter().any(|(k, _)| *k == resolved) {
             continue;
         }
-        if let Some(p) = png(&resolved)
-            && p != default_png
-            && !singles.contains(&p)
-        {
+        if render(&resolved).is_some_and(|pair| shows_something_new(pair, known.iter().copied())) {
             written.push((resolved, pair.to_vec()));
         }
     }
@@ -503,6 +558,31 @@ mod tests {
         assert_eq!(hoverable_nodes(&buttons), ["Door", "Lock"]);
     }
 
+    /// A state that shows other buttons lists them (a door pad with low lights offers "normal" where it offered
+    /// "low"); one that shows the default's lists none, and its entry reads as it did before the field.
+    #[test]
+    fn a_state_image_lists_its_buttons_only_when_they_differ() {
+        let b = |node: &str, interaction: &str| crate::types::UiButton { node: node.into(), interaction: interaction.into(), rect_px: [0.0, 0.0, 10.0, 10.0], label: None };
+        let (door, low, normal) = (b("DoorButton", "Open"), b("LightButton_Low", "LightsLow"), b("LightButton_Normal", "LightsOn"));
+        let default = [door.clone(), low];
+        let pin = |t: &str, s: &str| (t.to_string(), s.to_string());
+        let image = |pins: &[(String, String)], buttons: &[crate::types::UiButton]| {
+            serde_json::to_value(crate::types::UiStateImage::new(pins, "pad.png".into(), buttons, &default)).expect("json")
+        };
+
+        let opened = image(&[pin("DoorOpenState", "DoorOpened")], &default);
+        assert_eq!(opened, serde_json::json!({
+            "state_type": "DoorOpenState", "state": "DoorOpened",
+            "states": [{"state_type": "DoorOpenState", "state": "DoorOpened"}],
+            "generated_image_path": "pad.png"
+        }));
+        let dark = image(&[pin("DoorOpenState", "DoorOpened"), pin("LightState", "LightsLow")], &[door.clone(), normal]);
+        assert_eq!(dark["buttons"][1]["interaction"], "LightsOn");
+        assert!(dark.get("state_type").is_none(), "a pair names its states only in `states`: {dark}");
+        let unpowered = image(&[pin("PowerState", "PowerLost")], &[]);
+        assert_eq!(unpowered["buttons"], serde_json::json!([]), "a state without buttons says so");
+    }
+
     /// The cursor's button is part of the identity, and a hover render's stem names its button after its image's stem.
     #[test]
     fn hover_identities_name_their_button() {
@@ -513,10 +593,11 @@ mod tests {
         assert_eq!(hover_image_stem("door__t_s", "DoorButton"), "door__t_s__hover_doorbutton");
     }
 
-    /// The renders a binding writes beside its default, which get hover renders: the single states that differ from the
-    /// default, and the pairs that differ from the default and from every single.
+    /// What a binding names beside its default, and gives hover renders: the single states that differ from the default,
+    /// and the pairs that differ from the default and from every single. A state that differs by its buttons alone (its
+    /// button sends something else) is named with the picture there is, which is not written again.
     #[test]
-    fn written_renders_skip_states_that_look_like_the_default_or_a_single() {
+    fn state_images_leave_out_what_the_default_or_a_single_shows() {
         let ty = |name: &str, states: &[&str]| UiStateType {
             name: name.into(),
             states: states.iter().map(|s| s.to_string()).collect(),
@@ -524,7 +605,13 @@ mod tests {
             ..Default::default()
         };
         let binding = UiBinding { canvas_guid: Some("g".into()), state_types: vec![ty("A", &["A0", "A1", "A2"]), ty("B", &["B0", "B1"])], ..Default::default() };
-        let render = |png: u8| Ok(crate::ui_pipeline::UiRender { png: vec![png], size_px: [1, 1], buttons: Vec::new() });
+        let sends = |interaction: &str| crate::types::UiButton {
+            node: "button".into(),
+            rect_px: [0.0, 0.0, 1.0, 1.0],
+            label: None,
+            interaction: interaction.into(),
+        };
+        let render = |png: u8| Ok(crate::ui_pipeline::UiRender { png: vec![png], size_px: [1, 1], buttons: vec![sends("press")] });
         let key = ui_render_key(&binding, &[]);
         let mut out = UiRenders::default();
         out.renders.insert(key.clone(), render(0));
@@ -536,8 +623,31 @@ mod tests {
         let pin = |t: &str, s: &str| (t.to_string(), s.to_string());
         out.states.insert(key.clone(), vec![pin("A", "A1"), pin("A", "A2"), pin("B", "B1")]);
         out.pairs.insert(key.clone(), vec![[pin("A", "A1"), pin("B", "B1")], [pin("A", "A2"), pin("B", "B1")]]);
-        let written: Vec<Vec<(String, String)>> = written_renders(&out, &key, &binding).into_iter().map(|(_, pins)| pins).collect();
-        assert_eq!(written, [vec![], vec![pin("A", "A1")], vec![pin("B", "B1")], vec![pin("A", "A1"), pin("B", "B1")]]);
+        let named = |out: &UiRenders| -> (Vec<(Vec<(String, String)>, String, bool)>, usize) {
+            let default = out.render(&key).unwrap().as_ref().unwrap();
+            let (images, files) = out.state_images(&key, &binding, default, "pad.png", |stem| format!("{stem}.png"));
+            let images: Vec<_> = images
+                .into_iter()
+                .map(|i| (i.states.into_iter().map(|s| (s.state_type, s.state)).collect::<Vec<_>>(), i.generated_image_path, i.buttons.is_some()))
+                .collect();
+            let written: Vec<_> = written_renders(out, &key, &binding).into_iter().skip(1).map(|(_, pins)| pins).collect();
+            assert_eq!(written, images.iter().map(|i| i.0.clone()).collect::<Vec<_>>(), "hover renders for the same ones");
+            assert!(files.iter().all(|(file, _)| images.iter().any(|i| i.1 == *file)));
+            (images, files.len())
+        };
+        let (images, files) = named(&out);
+        assert_eq!(images.iter().map(|i| i.0.clone()).collect::<Vec<_>>(), [vec![pin("A", "A1")], vec![pin("B", "B1")], vec![pin("A", "A1"), pin("B", "B1")]]);
+        assert_eq!((files, images.iter().any(|i| i.2)), (3, false));
+
+        let buttons = |out: &mut UiRenders, states: &[(&str, &str)]| {
+            out.renders.get_mut(&ui_render_key(&binding, states)).unwrap().as_mut().unwrap().buttons = vec![sends("other")];
+        };
+        buttons(&mut out, &[("A", "A2")]);
+        buttons(&mut out, &[("A", "A2"), ("B", "B1")]);
+        let (images, files) = named(&out);
+        assert_eq!(files, 3, "no picture twice");
+        assert_eq!(images[1], (vec![pin("A", "A2")], "pad.png".to_string(), true));
+        assert_eq!(images[4], (vec![pin("A", "A2"), pin("B", "B1")], images[2].1.clone(), true), "on the picture of B1");
     }
 
     /// Identities differ by texture aspect, user variables and state; the state stem names its state.

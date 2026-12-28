@@ -965,11 +965,12 @@ pub struct UiBinding {
     /// differs from the image without the cursor. What the player sees when aiming at that button.
     pub hover_images: Vec<UiHoverImage>,
     /// Pixel size `[width, height]` of the generated images (`generated_image_path`, `state_images`): the space of
-    /// `buttons[].rect_px`. `None` when no image was generated.
+    /// `buttons[].rect_px`, a state image's own ones included. `None` when no image was generated.
     pub image_size_px: Option<[u32; 2]>,
     /// The default render's active clickable nodes (`interactions.canInteract`, not `disabled`, the node and its
     /// ancestors active) whose `onLeftClick` triggers an owner interaction (`BuildingBlocks_TriggerURL`), in node
-    /// order. Empty when none or no image was generated.
+    /// order. Empty when none or no image was generated. A state that shows other buttons lists its own
+    /// (`UiStateImage::buttons`).
     pub buttons: Vec<UiButton>,
 }
 
@@ -1066,6 +1067,25 @@ pub struct UiStateImage {
     #[serde(default)]
     pub states: Vec<UiStatePin>,
     pub generated_image_path: String,
+    /// This render's clickable nodes, when they are not the default render's (`UiBinding::buttons`): a door pad whose
+    /// lights are low shows `LightButton_Normal` in the place of `LightButton_Low`. `None`: the default's hold here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<UiButton>>,
+}
+
+impl UiStateImage {
+    /// The entry of a render that pins `pins` (type, state) and shows `buttons`, beside a default render that shows
+    /// `default_buttons`.
+    pub fn new(pins: &[(String, String)], generated_image_path: String, buttons: &[UiButton], default_buttons: &[UiButton]) -> Self {
+        let single = if let [pin] = pins { Some(pin) } else { None };
+        Self {
+            state_type: single.map(|(state_type, _)| state_type.clone()),
+            state: single.map(|(_, state)| state.clone()),
+            states: pins.iter().map(|(t, s)| UiStatePin { state_type: t.clone(), state: s.clone() }).collect(),
+            generated_image_path,
+            buttons: (buttons != default_buttons).then(|| buttons.to_vec()),
+        }
+    }
 }
 
 /// A render with the cursor on a button (`ui_bindings[].hover_images[]`): the button's node (`buttons[].node`) and the

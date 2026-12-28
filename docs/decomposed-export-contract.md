@@ -196,16 +196,18 @@ assets (`decomposed_physics.rs`):
   collider's own slot. A material sidecar's `collision_surfaces` is the original submaterial array, including
   hidden slots, or a string for a single material used by every index. An attachment's own table can appear as
   `attachment_surfaces` on its record. Render slots carry `surface_type` from the submaterial.
-- `class` is present when the node name gives one (`physics_class.rs`, the engine's naming convention; the chunk
-  itself carries no filter): `interaction` (`$IP_*` interaction volumes), `tires_only`
+- `class` is present when the node gives one (`physics_class.rs`; the physics chunk itself carries no filter). By the
+  node's compiled flags (u32 at +184 of its NMC entry, bit `0x40`): `grid_volume`, a volume of the vehicle's local
+  physics grid, no obstacle: the grid reaches as far as the volume does, in the pose of the part that carries it. By
+  the node's name (the engine's naming convention): `interaction` (`$IP_*` interaction volumes), `tires_only`
   (`TIRES_ONLY_COLLISION(S)`), `player_only` (`PLAYER_ONLY_COLLISIONS`), `no_terrain` (`IGNORE_TERRAIN_COLLIDE` /
-  `_COLLISION`, `NO_TERRAIN_COLLISION`), `grid_volume` (`physicsgrid_` / `localgrid_allow_no_collide*`). Absent:
-  an ordinary collider.
+  `_COLLISION`, `NO_TERRAIN_COLLISION`), `no_surface` (a name with `allow_no_collide` on a node without the flag).
+  Absent: an ordinary collider.
 - One class comes from the geometry: in a trimesh that has triangles with a surface and triangles without one
   (per-triangle sub-material index 255), the latter are split off into a second `trimesh` record on the same
   node, same `part`, `class: "no_surface"`, after the record of the triangles with a surface. On vehicle hulls
   they are the faces that close the collider over an opening another part fills (ramp, door, canopy, gear bay,
-  engine nozzle): no obstacle to what passes the opening. A node whose name gives a class keeps one record; so
+  engine nozzle): no obstacle to what passes the opening. A node that gives a class keeps one record; so
   does a trimesh without a surface on any triangle (an ordinary collider).
 - Nodes the export drops (`filter_nmc_hierarchy`, e.g. `$proxy_*`) that carry colliders are recreated as
   transform-only nodes. Whole-object physics (`0xFFFF`) sits on the object's single geometry node, else on a
@@ -2763,15 +2765,23 @@ Animations are discovered by:
    are case-insensitive, and the prefix is always joined to the event's path by
    exactly one separator (an empty `#filepath` leaves the path as given).
 3. Pairing every event with the CAF its resolved path names
-   (`animation/matching.rs`): the tracks-database entry of that name — entry `i`
-   of the database's metadata owns key block `i` — or else the loose `.caf` file
-   at that path. Nothing else decides the pairing: not the bones a block
-   animates, not the words in a name. An event whose CAF is stored in neither
-   place gets no clip. For the root rig, database entries that no event names
-   follow under their database path as the clip name. A key block that cannot be
-   decoded yields no clip and leaves a gap: the blocks after it keep their index
-   and so their own metadata entry. A loose CAF that is stored but cannot be read
-   or decoded is logged as a warning and costs only its own event.
+   (`animation/matching.rs`): the entry of that name in the tracks database that
+   the rig's file declares — entry `i` of the database's metadata owns key block
+   `i` — or else the loose `.caf` file at that path, or else the entry in the
+   tracks database that the game's own index names for the CAF
+   (`Animations/Animations.img`, `animation/caf_index.rs`). That is how a part's
+   event finds a CAF that only the ship's rig file declares the database of. The
+   index names one database for a CAF, and the client plays it from that one,
+   whichever rig file declared it (StarCitizen.exe 4.10.201.48085 sub_146a420b0,
+   sub_1469fa090 and sub_1469d7840). Nothing else decides the pairing: not the
+   bones a block animates, not the words in a name. An event whose CAF is stored
+   in none of these places gets no clip. For the root rig, database entries that
+   no event names follow under their database path as the clip name, but not one
+   that is a part's clip already, unless the vehicle's own controller plays it. A
+   key block that cannot be decoded yields no clip and leaves a gap: the blocks
+   after it keep their index and so their own metadata entry. A CAF or database
+   that is stored but cannot be read or decoded is logged as a warning and costs
+   only its own events.
 
 The default-pose bake resolves its event by the same rule (`clips_for_caf_path`),
 loose CAFs included.
@@ -2817,14 +2827,17 @@ names keep their declared paths, including explicit aliases of the same CAF.
 
 Known gaps of the pairing (flagged, not worked around):
 
-- The engine's global CAF index (`Animations/Animations.img`) is not parsed, so
-  an event whose CAF lives only in a tracks database its own chrparams does not
-  declare gets no clip.
-- Only the last `$TracksDatabase` of a chrparams is read; a file declaring
-  several loses the events stored in the others.
+- Twelve tracks databases of 4.10.2 are declared by no rig file, so the client
+  never loads them. An event whose CAF the index places in one (some 40, of
+  weapons, power plants and fridges) still gets its clip.
+- Only the last `$TracksDatabase` of a chrparams is read. The events stored in
+  the others are found by the index, their entries that no event names are not.
+- A wildcard rule finds only CAFs of the rig's own database. Three rigs of
+  4.10.2 have such rules for CAFs of another database and no events.
 - The Blender addon ignores `sources`: it times every channel by the clip-level
   `fps` / `frame_count` and anchors it on the clip-level start pose.
-- The Blender addon ignores `receiver_port_paths`, so mounts with the same mesh can animate together.
+- The Blender addon ignores `receiver_entities` and `receiver_port_paths`: a clip can move parts that it is not for,
+  so mounts with the same mesh can animate together.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
@@ -2844,13 +2857,20 @@ Child `SAnimationControllerParams` are resolved before merging. Their IDs use
 rig path, preserving sidecar names within ustar limits. Fragment animation IDs use
 the same namespace, and the sidecar carries `owner_entity`; `display_name` remains
 human-readable. This prevents a child's `door_open` from selecting an unrelated
-root animation. Interior controllers come from entity-class identity where
+root animation. A clip with an `owner_entity` is one for that owner's rigs (for
+those at its `receiver_port_paths` when it has them), not for another item's
+whose nodes have the same names. A clip without one is ordered by the vehicle
+and is for every part whose nodes it keys, unless it has `receiver_entities`:
+then no rig of the vehicle's hull or landing gear has an animation of that
+name, and it is for the parts listed there, which have one (a dashboard's
+clip). Interior controllers come from entity-class identity where
 available (a `.soc` entity's `EntityClassGUID`, kept when the entity authors
 inline geometry; the first class-spawned placement of a geometry supplies it
 when the geometry also appears as raw `IncludedObjects`), otherwise an exact
 DataCore geometry-path relationship; conflicting controller definitions are
 left unresolved. Interior clips are keyed per geometry, so every placement of
-that geometry (each a rig of its own) shares them.
+that geometry (each a rig of its own) shares them; their owner is the geometry's
+path, as in the placements' `cgf_path`.
 
 A controller-less vehicle loadout rig's independent clips use its full
 `children[].port_path` in the namespace hash, so two mounts of the same item
@@ -2882,6 +2902,10 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
 - `fps` — playback frame rate (integer, typically 30)
 - `frame_count` — the last keyframe time across all channels, rounded up (not a count of samples)
 - `bones` — map of bone keys to channel objects (see Bone Identification)
+- `owner_entity`, `receiver_entities`, `receiver_port_paths` — optional: what the clip is for (see above).
+  `owner_entity` (a string) is the item whose controller plays it; `receiver_entities` (strings of the same kind)
+  the parts that a clip without an owner is for, when it is not for every part; `receiver_port_paths` (each a
+  `port_path`) the mounts that it is for. The scene's `animations` entry has the same fields.
 - `start_rotation` / `start_position` — optional DBA-metadata clip start pose
   (`[w, x, y, z]` and `[x, y, z]`, in the same Blender convention as the
   samples). The addon uses it as the anchor for
@@ -3066,10 +3090,10 @@ not serialized.
 | `ui_texture_aspect_w_over_h` | f32 or null | Aspect (width / height) at which the render target lands undistorted on the entity's display faces, measured in TEXTURE space on its `$RenderToTexture` faces: the length of ∂P/∂u over that of ∂P/∂v, area-weighted (`screen_aspect::render_target_texture_aspect`). Measured for interior placements of operating panels (door, light and transit panels, kiosks). When set, the render takes this aspect with the authored canvas's pixel area (`aspectOverrides*` canvases reflow; a 16:9 door canvas on a 9:16 pad renders 1080 × 1920) and it takes precedence over `ui_screen_aspect_w_over_h`. Part of the render identity. |
 | `user_variables` | array | The UI owner's user variables (`UserVariablesComponentParams`: `bools`, `ints`, `floats`, `strings`, `locStrings`, in that order), with the placement's `.soc` instance values (`EntityComponentUserVariables`, by array and `__index`) applied: `{"name", "value": {"type": "bool"\|"int"\|"float"\|"string"\|"loc", "value"}}`. Written for an operating panel (a `physical` binding of a resolved owner that is not a `Display` item, or is one with `source_kiosk_interaction`); the render pins each by name (a `loc` value localized). A C2 door pad hides its lock, sensor and light controls this way. Part of the render identity. |
 | `state_types` | array | The UI owner's interaction state machine (`SInteractionStateMachineParams` state types bound by state): `{"name", "states", "default_state", "transitions", "linked"}` (`default_state`: the type's `DefaultState`, else its first state). Cache format 39: `transitions` — the owner's own interactions that set a state of this type, `[{"from", "interaction", "state"}]` (`States[].Interactions[]`: the shared interaction's `Name` → its `NextState`, authored from the state `from`; a transition authored from every state of the type other than its target is listed once with `from: null` — from its target it changes nothing — and any other once per source state; order of first appearance); `linked` — a linked entity's state tags that set a state of this type, `[{"tag", "state"}]` (`SLinkedInteractionStateChangedStateModifier.onChangeStateTagStates[]`, one entry per tag; `tag` the full tag name, or the tag's id when the tag database does not name it). The C2 light panel's `LightSwitchState`: transitions (each `from: null`) `LightsOn` → `LightSwitchOn`, `LightsOff` → `LightSwitchOff`, `LightsLow` → `LightSwitchLow`, `LightsAlarm` → `LightSwitchAlarm`, linked `/State/LightSwitch/Default` → `LightSwitchOn` … `/State/LightSwitch/Emergency` → `LightSwitchAlarm`; its `LightState`: no transitions, linked `/State/LightGroup/Default` → `LightsOn`, `/State/LightGroup/Off` → `LightsOff`, `/State/LightGroup/Auxiliary` → `LightsLow`, `/State/LightGroup/Emergency` → `LightsAlarm`. Every render pins `state.<name>.<state>` for every type (each in its default state, those a state render names in that state). Operating panels only. |
-| `state_images` | array | Renders of the owner's other states the canvas binds (a `state.<type>.` path in the canvas or a canvas it embeds), one state type away from the default: `{"state_type", "state", "states", "generated_image_path"}`. A render identical to the default is not written. A door pad carries `DoorOpenState` `DoorOpened` / `DoorOpening` / `DoorClosing`, `DoorLockState` `DoorLocked`, `PowerState` `PowerLow` / `PowerLost`, `OverrideableState` `CanOverride` when they differ. Cache format 39: `states` lists every pinned state, `[{"state_type", "state"}]` (one entry for these single-state renders); after the singles come the **combined** renders, `{"states": [two pins], "generated_image_path"}` without `state_type` / `state`: every pair of one non-default state of each of two different state types the canvas binds, written only when the image differs from the default and from every single-state image (file stem: the single stem with a second `__<type>_<state>`, types in state-machine order). Pairs the canvas cannot tell apart — the same states except for states of a type whose own `state.<type>.<state>` path the canvas does not read (each only turns its type's default false) — are rendered once and share one image file (`generated_image_path`), each listed with its own `states`. The C2 light panel adds `LightState` `LightsAlarm` + `LightSwitchState` `LightSwitchAlarm` (only the Emergency row selected), `LightsAlarm` + `LightSwitchLow` and `LightsAlarm` + `LightSwitchOff`; `LightsLow` + `LightSwitchLow` shows nothing a single-state image does not and is not written. On the C2: 1059 pair renders (none shared), 60 pair entries written, `prerender_ui` 167 s against 90 s for defaults and singles only. Door pads add, among others, `PowerState` `PowerLost` + `OverrideableState` `CanOverride` (the override control shows only when both hold). A consumer matches `states` as a set against the owner's non-default states, else falls back to a single-state entry. |
+| `state_images` | array | Renders of the owner's other states the canvas binds (a `state.<type>.` path in the canvas or a canvas it embeds), one state type away from the default: `{"state_type", "state", "states", "generated_image_path"}`. A render identical to the default is not written. A door pad carries `DoorOpenState` `DoorOpened` / `DoorOpening` / `DoorClosing`, `DoorLockState` `DoorLocked`, `PowerState` `PowerLow` / `PowerLost`, `OverrideableState` `CanOverride` when they differ. Cache format 39: `states` lists every pinned state, `[{"state_type", "state"}]` (one entry for these single-state renders); after the singles come the **combined** renders, `{"states": [two pins], "generated_image_path"}` without `state_type` / `state`: every pair of one non-default state of each of two different state types the canvas binds, written only when the image differs from the default and from every single-state image (file stem: the single stem with a second `__<type>_<state>`, types in state-machine order). Pairs the canvas cannot tell apart — the same states except for states of a type whose own `state.<type>.<state>` path the canvas does not read (each only turns its type's default false) — are rendered once and share one image file (`generated_image_path`), each listed with its own `states`. The C2 light panel adds `LightState` `LightsAlarm` + `LightSwitchState` `LightSwitchAlarm` (only the Emergency row selected), `LightsAlarm` + `LightSwitchLow` and `LightsAlarm` + `LightSwitchOff`; `LightsLow` + `LightSwitchLow` shows nothing a single-state image does not and is not written. On the C2: 1059 pair renders (none shared), 60 pair entries written, `prerender_ui` 167 s against 90 s for defaults and singles only. Door pads add, among others, `PowerState` `PowerLost` + `OverrideableState` `CanOverride` (the caption of the override control, which a pad without power has either way, is `EMERGENCY OVERRIDE` then and `NO POWER` otherwise). A consumer matches `states` as a set against the owner's non-default states, else falls back to a single-state entry. Cache format 70: an entry has a `buttons` array of its own (as the binding's `buttons`, in the same `image_size_px`) when that render's clickable regions are others than the default's, an empty one when it has none; without the key the default's hold. A state (or a pair) that differs by its buttons alone is listed too: its `generated_image_path` is then the file of the render that looks the same (the default's or a single state's), which is not written twice. A door pad's light shelf shows `LightButton_Low` (`LightsLow`), and while the lights are low `LightButton_Normal` (`LightsOn`) in its place; a locked pad's lock has `UnlockButton` (`UnlockDoor`) where the default has `LockButton`. |
 | `hover_images` | array | Cache format 43: the renders with the cursor on a button, `[{"node", "states", "generated_image_path"}]`: for the default render and each written `state_images` entry (`states` as there; empty for the default), one render per button node of that render (`buttons[].node`, distinct), with the engine's hover style tag (`UI.Style.__Internal.hover`, by name from the tag database) on that node, so the widget standards' hover entries apply; operated panels only (the consumer's rule: `physical`, owner resolved, not a `Display` item unless a kiosk), and not for a node name two regions share (the tag would light both) (a modular-kit large button's `RootBackgroundElementInstanceHover`: `Base` at 0.6 over 0.3). Written only when it differs from the same render without the cursor (a hidden button, a node with no hover style). File stem: that render's stem with `__hover_<node>`. What the player sees when aiming at that button. |
 | `image_size_px` | `[u32, u32]` or null | Cache format 39: `[width, height]` in pixels of the generated images (default and `state_images`): the space of `buttons[].rect_px`. `null` when no image was generated. |
-| `buttons` | array | Cache format 39: the default render's clickable regions, `[{"node", "interaction", "rect_px": [x, y, w, h], "label"}]` (cache format 43: `label`, the button's caption — the first resolved, non-empty text of its active subtree, "Auxiliary" on a light panel row — absent without one) in node order: every canvas node whose `interactions` allow a click (`canInteract`, not `disabled`), that is active with all its ancestors, and whose `onLeftClick` holds `BuildingBlocks_TriggerURL` actions — one entry per action, `interaction` its `name` (the owner's shared interaction the click fires), `node` the node's `name`, `rect_px` its laid-out rectangle in `image_size_px` pixels (origin top left). The C2 light panel (`720 × 1280`): `OnLightsButton` → `LightsOn`, `AuxLightsButton` → `LightsLow`, `EmergencyLightsButton` → `LightsAlarm`. Empty when none or no image was generated. Not part of the render identity. |
+| `buttons` | array | Cache format 39: the default render's clickable regions, `[{"node", "interaction", "rect_px": [x, y, w, h], "label"}]` (cache format 43: `label`, the button's caption — the first resolved, non-empty text of its active subtree, "Auxiliary" on a light panel row — absent without one) in node order: every canvas node whose `interactions` allow a click (`canInteract`, not `disabled`), that is active with all its ancestors, and whose `onLeftClick` holds `BuildingBlocks_TriggerURL` actions — one entry per action, `interaction` its `name` (the owner's shared interaction the click fires), `node` the node's `name`, `rect_px` its laid-out rectangle in `image_size_px` pixels (origin top left). The C2 light panel (`720 × 1280`): `OnLightsButton` → `LightsOn`, `AuxLightsButton` → `LightsLow`, `EmergencyLightsButton` → `LightsAlarm`. Empty when none or no image was generated. A state render whose regions differ lists its own (`state_images[].buttons`). Not part of the render identity. |
 | `ui_screen_corners` | 4 × [x, y, z] or null | The same render-target faces' vertices at the four UV corners, `[TL, TR, BR, BL]` (smallest u+v, largest u−v, largest u+v, smallest u−v), in the host mesh's model space (metres). The ship UI scoreboard pairs an in-game capture with the screen by this quad's shape (WOR-2009). Not part of the render identity. `null` when the faces can't be located or the mesh has no UVs; screens drawn on engine-built UI planes (helper-only nodes) have none. |
 | `ui_map_frame_type` | string or null | The entity's `UIMapEntityComponentParams.frameType` (radar and map displays only). `Sphere3D`: the game draws the radar as a 3D holographic volume (a `HolographicProjection` sphere scaled to `displayParams.radius`), with no flat plane and so no `ui_screen_corners`; `Ellipse2DRTT`: the radar renders into a target shown on a screen mesh. The ship UI scoreboard keeps holo radars out of the flat-screen compare (WOR-2020). Not part of the render identity. `null` for every other binding. |
 | `ui_rtt_stage` | object or null | `{field_of_view_deg, card_stage_radius_m}`: the source entity's RTT camera (`UIRenderToTextureEntityComponentParams.fieldOfView`, vertical, and `UISimpleRenderNodeEntityComponentParams.cardStageRadius`), set only when its `defaultPreviewScene` puts the cards on the stage radius (`cardsUseStageRadius`, the HUD projectors' `BuildingBlocks_PreviewSceneEnhancedRealityRtt`). A `useRaw` canvas on that stage is authored in metres (the HUD projectors; the holographic MFDs share the stage but their `auto` canvases stay pixel-space); the UI layout maps it to pixels at `(canvas_h / 2) / (card_stage_radius_m · tan(fov / 2))` per metre, origin at the target centre (WOR-2179). Part of the render identity. `null` for pixel-space screens. |

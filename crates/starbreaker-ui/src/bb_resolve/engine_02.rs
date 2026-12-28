@@ -2506,6 +2506,49 @@ mod tests_e {
         );
     }
 
+    /// The door pad: its canvas and the button shelf inside both read the lock's state. The shelf shows its `UnlockButton`
+    /// (authored inactive) with the glyph inside it while the render pins the door locked, whatever the pad makes of the
+    /// state at rest, and `LockButton` while it does not.
+    #[test]
+    fn a_child_canvas_reads_the_pinned_state_of_the_owner() {
+        let variable = serde_json::json!({"_Pointer_": "ptr:10", "_Type_": "BuildingBlocks_BindingsBooleanVariable",
+            "binding": "state.doorlockstate.doorlocked"});
+        let canvas = |name: &str, scene: serde_json::Value, operations: serde_json::Value| {
+            serde_json::json!({"_RecordName_": name, "_RecordValue_": {"_Type_": "BuildingBlocks_Canvas",
+                "size": {"x": 100.0, "y": 100.0}, "defaultStyles": {"entries": []}, "brandStyles": [],
+                "scene": scene, "operations": operations}})
+        };
+        let pad = canvas("BuildingBlocks_Canvas.Pad", serde_json::json!([
+            {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_WidgetCanvas", "name": "shelf", "canvas": "file://./shelf.json"},
+        ]), serde_json::json!([variable]));
+        let button = |ptr: &str, name: &str, active: bool| {
+            serde_json::json!({"_Pointer_": ptr, "_Type_": "BuildingBlocks_ComponentGeneralButtonSecondary", "name": name, "isActive": active})
+        };
+        let glyph = |name: &str, parent: &str| {
+            serde_json::json!({"_Type_": "BuildingBlocks_DisplayWidget", "name": name, "parent": parent, "isActive": true})
+        };
+        let shelf = canvas("BuildingBlocks_Canvas.Shelf", serde_json::json!([
+            button("ptr:1", "UnlockButton", false), glyph("unlock_glyph", "_PointsTo_:ptr:1"),
+            button("ptr:2", "LockButton", true), glyph("lock_glyph", "_PointsTo_:ptr:2"),
+        ]), serde_json::json!([
+            variable,
+            {"_Pointer_": "ptr:11", "_Type_": "BuildingBlocks_BindingsBooleanInvert", "input": "_PointsTo_:ptr:10"},
+            {"_Type_": "BuildingBlocks_BindingsBooleanField", "widget": "_PointsTo_:ptr:1", "field": "IsActive", "input": "_PointsTo_:ptr:10"},
+            {"_Type_": "BuildingBlocks_BindingsBooleanField", "widget": "_PointsTo_:ptr:2", "field": "IsActive", "input": "_PointsTo_:ptr:11"},
+        ]));
+        let shown = |locked: bool| {
+            let mut defaults = crate::defaults::DefaultValueRegistry::new();
+            defaults.insert_path("state.DoorLockState.DoorLocked", crate::canvas::Value::Bool(locked));
+            let fetch = |url: &str| if url.ends_with("shelf.json") { Ok(shelf.clone()) } else { Err(format!("not in the fixture: {url}")) };
+            let scene = resolve_canvas_graph_with_defaults(&pad, None, &fetch, None, None, &defaults).expect("resolve failed");
+            let mut names: Vec<String> = scene.nodes.values().filter(|node| node.is_active && node.name.contains("ock")).map(|node| node.name.clone()).collect();
+            names.sort();
+            names
+        };
+        assert_eq!(shown(true), ["UnlockButton", "unlock_glyph"]);
+        assert_eq!(shown(false), ["LockButton", "lock_glyph"]);
+    }
+
     #[test]
     fn registry_false_boolean_deactivates_is_active_gated_widget() {
         // The annunciator strip's image_BG gates IsActive on the host boolean

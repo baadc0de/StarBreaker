@@ -470,6 +470,7 @@ mod tests {
             state: Some("S".into()),
             states: Vec::new(),
             generated_image_path: "Data/UI/Generated/ship/x/y/door_aaaa__t_s.png".into(),
+            buttons: None,
         });
         let pin = |t: &str, s: &str| starbreaker_3d::types::UiStatePin { state_type: t.into(), state: s.into() };
         a.state_images.push(starbreaker_3d::types::UiStateImage {

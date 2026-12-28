@@ -51,7 +51,7 @@ pub(super) fn apply_default_animation_pose_for_skel(
         None => return 0,
     };
     // The event plays the CAF its path names, resolved as for the exported clips: the
-    // tracks-database entry of that name, else the loose file.
+    // tracks-database entry of that name, else what the archive stores at that path.
     let db = match crate::animation::extraction::load_tracks_database(p4k, &cp, false) {
         Ok(db) => db,
         Err(e) => {
@@ -60,7 +60,7 @@ pub(super) fn apply_default_animation_pose_for_skel(
         }
     };
     let clips = crate::animation::matching::clips_for_caf_path(&db, &caf_path, |path| {
-        crate::animation::extraction::loose_caf_clips(p4k, path, false)
+        crate::animation::extraction::StoredCafs::new(p4k, false).read(path)
     });
     let mut pose = std::collections::HashMap::new();
     for clip in &clips {

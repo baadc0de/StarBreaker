@@ -2604,6 +2604,14 @@ fn background_fill_alpha_from_raw(
     background_enabled: bool,
     allow_fill_colour: bool,
 ) -> Option<f32> {
+    // A style's role that waits for the render's palette has its alpha beside the token (`bb_brand_apply` writes
+    // `BackgroundColorTokenAlpha`; none = 1). A resolved one (`BackgroundColor`) carries its own.
+    if background_enabled
+        && raw.get("BackgroundColor").is_none()
+        && raw.get("BackgroundColorToken").and_then(|t| t.as_str()).is_some_and(|t| !t.trim().is_empty())
+    {
+        return raw.get("BackgroundColorTokenAlpha").and_then(|a| a.as_f64()).map(|a| (a as f32).clamp(0.0, 1.0));
+    }
     if background_enabled {
         raw.get("background")
             .and_then(|background| background.get("color"))

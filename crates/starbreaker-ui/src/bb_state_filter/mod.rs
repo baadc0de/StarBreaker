@@ -742,11 +742,16 @@ pub fn forced_active_widgets_with_defaults(
         // inactive (the gold baseline) — excluded because they are NOT
         // flight-controller-grounded (the workflow §10 hazard the WidgetImage scope
         // guarded; broadening to ALL DisplayWidgets regresses ui_target_a).
+        // And a BUTTON that the state of the panel's owner shows (`state.<type>.<state>`, which
+        // the render pins): the door pad's `UnlockButton`, in the place of `LockButton` while
+        // `state.doorlockstate.doorlocked`.
         let allow = match ptr_to_type.get(&widget).copied() {
             Some("BuildingBlocks_WidgetImage") => true,
             Some("BuildingBlocks_DisplayWidget") => {
-                let mut seen = HashSet::new();
-                isactive_grounded_in_flight_controller(input_ref, &ptr_to_op, &mut seen)
+                isactive_grounded_in(input_ref, "flightcontroller", &ptr_to_op, &mut HashSet::new())
+            }
+            Some(ty) if ty.starts_with("BuildingBlocks_ComponentGeneralButton") => {
+                isactive_grounded_in(input_ref, "state.", &ptr_to_op, &mut HashSet::new())
             }
             _ => false,
         };
@@ -772,14 +777,17 @@ pub fn forced_active_widgets_with_defaults(
 
 /// True when an `IsActive` input op-graph is grounded — through the boolean
 /// combinators (`Invert`/`EvaluateAnd`/`EvaluateOr` and the integer/number
-/// comparisons) — in a `flightcontroller.*` boolean state variable. This is the
-/// discriminator that lets `forced_active_widgets_with_defaults` activate a
-/// genuine-true authored-false `DisplayWidget` ONLY when it is a cockpit
-/// flight-mode indicator (the LR-indicator CPLD/ESP/LOCK), while leaving a
-/// medical-bed `DisplayWidget` (grounded in `Bed/state.*`) inactive. Follows
-/// `_PointsTo_` pointer refs via `ptr_to_op`; `seen` guards against cycles.
-fn isactive_grounded_in_flight_controller(
+/// comparisons) — in a variable whose path starts with `prefix` (lower case).
+/// This is the discriminator that lets `forced_active_widgets_with_defaults`
+/// activate a genuine-true authored-false `DisplayWidget` ONLY when it is a
+/// cockpit flight-mode indicator (`flightcontroller.*`: the LR-indicator
+/// CPLD/ESP/LOCK), while leaving a medical-bed `DisplayWidget` (grounded in
+/// `Bed/state.*`) inactive, and a button ONLY by the panel owner's own state
+/// (`state.*`). Follows `_PointsTo_` pointer refs via `ptr_to_op`; `seen` guards
+/// against cycles.
+fn isactive_grounded_in(
     input: &serde_json::Value,
+    prefix: &str,
     ptr_to_op: &HashMap<BbNodeId, &serde_json::Value>,
     seen: &mut HashSet<BbNodeId>,
 ) -> bool {
@@ -794,13 +802,13 @@ fn isactive_grounded_in_flight_controller(
             let Some(op) = ptr_to_op.get(&ptr) else {
                 return false;
             };
-            isactive_grounded_in_flight_controller(op, ptr_to_op, seen)
+            isactive_grounded_in(op, prefix, ptr_to_op, seen)
         }
         serde_json::Value::Object(obj) => {
             if obj
                 .get("binding")
                 .and_then(|v| v.as_str())
-                .is_some_and(|b| b.to_ascii_lowercase().starts_with("flightcontroller"))
+                .is_some_and(|b| b.to_ascii_lowercase().starts_with(prefix))
             {
                 return true;
             }
@@ -809,14 +817,14 @@ fn isactive_grounded_in_flight_controller(
             for value in obj.values() {
                 match value {
                     serde_json::Value::String(_) | serde_json::Value::Object(_) => {
-                        if isactive_grounded_in_flight_controller(value, ptr_to_op, seen) {
+                        if isactive_grounded_in(value, prefix, ptr_to_op, seen) {
                             return true;
                         }
                     }
                     serde_json::Value::Array(arr) => {
                         if arr
                             .iter()
-                            .any(|item| isactive_grounded_in_flight_controller(item, ptr_to_op, seen))
+                            .any(|item| isactive_grounded_in(item, prefix, ptr_to_op, seen))
                         {
                             return true;
                         }

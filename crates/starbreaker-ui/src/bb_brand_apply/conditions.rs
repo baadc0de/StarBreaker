@@ -109,54 +109,35 @@ pub(crate) fn condition_matches_node(
         let Some(conditions) = condition.get("conditions").and_then(|v| v.as_array()) else {
             return false;
         };
-        // `breakConditions` bound the walk EVERYWHERE: the boundary node is
-        // tested match-before-break (a materialised pip carries both the
-        // `general-list-item` break tag and its own state tag; the
-        // annunciator chiclet's Item boundary carries the queried online
-        // state for "Show Glow"), and positive conditions beyond the
-        // boundary never match (an Unpowered pip's fill must not match the
-        // column root's Powered tag; the glow must not match a same-tagged
-        // ancestor outside its chiclet). An EMPTY conditions list with
-        // breaks is a CONTAINMENT test: true only when an ancestor matches
-        // the breaks (the pip selector arrow's entry requires living inside
-        // the Secondary-tagged `PipBox_Selecter` slot; the touch-here
-        // fingerprint's "ChangeSizeForASOP" requires an ASOP-host-tagged
-        // ancestor and must NOT resize the medical at-rest fingerprint).
+        // With `breakConditions`, the FIRST ancestor that meets them all is the
+        // one tested, and no other: not one passed on the way to it, not one
+        // beyond it (StarCitizen.exe 4.10.201.48085 sub_1422f9160). A pip's
+        // fill asks its own pip for the state, not the column root; the text
+        // of a light panel's row asks the row's root, not the filled box
+        // between. An EMPTY conditions list is then a CONTAINMENT test (the
+        // touch-here fingerprint's "ChangeSizeForASOP" needs an
+        // ASOP-host-tagged ancestor). Without breaks, any ancestor that meets
+        // the conditions will do.
         let break_conditions = condition
             .get("breakConditions")
             .and_then(|v| v.as_array())
             .map(|a| a.as_slice())
             .unwrap_or(&[]);
-        let scoped_breaks = !break_conditions.is_empty();
-        if conditions.is_empty() && !scoped_breaks {
-            // Legacy semantics: an empty conditions list (and no breaks)
-            // matches at the first resolvable ancestor (a parentless node
-            // has none and fails).
-            return node
-                .parent
-                .is_some_and(|parent| scene.nodes.contains_key(&parent));
-        }
         let mut current = node.parent;
         while let Some(ancestor_id) = current {
             let Some(ancestor) = scene.nodes.get(&ancestor_id) else {
                 break;
             };
-            if !conditions.is_empty()
-                && conditions
-                    .iter()
+            let meets = |list: &[serde_json::Value]| {
+                list.iter()
                     .all(|child| condition_matches_node(child, ancestor_id, ancestor, scene))
-            {
-                return true;
-            }
-            if scoped_breaks
-                && break_conditions
-                    .iter()
-                    .all(|child| condition_matches_node(child, ancestor_id, ancestor, scene))
-            {
-                // The walk stops at the boundary: positive conditions beyond
-                // it never match; an empty-conditions containment test is
-                // satisfied by reaching it.
-                return conditions.is_empty();
+            };
+            if break_conditions.is_empty() {
+                if meets(conditions) {
+                    return true;
+                }
+            } else if meets(break_conditions) {
+                return meets(conditions);
             }
             current = ancestor.parent;
         }
