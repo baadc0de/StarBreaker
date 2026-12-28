@@ -2,6 +2,7 @@
 pub mod dequant;
 pub(crate) mod decomposed;
 pub(crate) mod decomposed_audio;
+mod decomposed_engine_audio;
 pub(crate) mod decomposed_physics;
 pub mod skybox;
 pub(crate) mod physics_class;

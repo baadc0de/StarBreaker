@@ -901,8 +901,7 @@ fn parse_soc(
                     environment_probes.extend(environment_probe::extract(&xml));
                     fog_volumes.extend(fog_volume::extract(&xml));
                     room_volumes.extend(room_volume::extract_room_volumes(&xml, room_guids));
-                    let (spots, areas, untriggered) = audio_entities::extract_audio_entities(&xml);
-                    audio.extend(audio_entities::InteriorAudio { spots, areas, untriggered }, glam::Mat4::IDENTITY.to_cols_array_2d());
+                    audio.extend(audio_entities::extract_audio_entities(&xml), glam::Mat4::IDENTITY.to_cols_array_2d());
                 }
                 Err(e) => log::warn!("failed to parse CryXMLB in {name}: {e}"),
             },

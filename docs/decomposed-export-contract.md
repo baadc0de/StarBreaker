@@ -4153,9 +4153,26 @@ The writer collects every ATL trigger the package references:
   `children[]` whose `entity_name` names a class record);
 - the audio-trigger fields of the item components the viewer plays on the item's own actions (`SCItemFlashlightParams`,
   `SCItemWeaponComponentParams`), of the classes above and of the items in `player.flashlights[]`;
-- the `sounds` of a player's weapons (`player.weapons[]`).
+  - the `sounds` of a player's weapons (`player.weapons[]`);
+  - the engine events of the ship root, installed thruster items and placed points (`engine_audio.emitters[]`).
 
 Every trigger is resolved, playable or not; an unresolvable one keeps a `status` and `reason`.
+
+### Engine audio
+
+`audio.json.engine_audio.emitters[]` gives each audio object's `events` by role. `start`, `play`, `stop`
+and `shutdown` follow power. The boost and spool roles have their own events. Optional events are absent
+when the record leaves them empty. `group` is the DataCore thruster type. Legacy group declarations carry
+`inactive: true` on ships using the newer model. Their trigger lookup results remain available.
+
+A thruster uses its `port_path`, optional `bone` and offsets in the item frame. A placed point uses
+`point: { interior, entity_id, position, room }` with a container-local position in metres. The scene
+holds the point overrides as `interiors[].vehicle_audio_points[]`. An emitter without a port or point uses
+the ship frame. `switches` maps Wwise group names to authored values. `parameters[]` names each RTPC
+and its input, with defaults, player-only flags and smoothing settings when authored. The manifest's normal
+trigger and media dictionaries supply playback. A payload referenced by several emitters uses one media ID.
+`engine_audio_report` records the number of triggers, playable triggers and additional media files and bytes.
+An exported vehicle without engine events records `status: "no authored engine audio"`.
 
 ### Placed audio (`interiors[].audio_spots[]`, `interiors[].audio_areas[]`)
 
@@ -4202,7 +4219,8 @@ Recognised by DataCore component type (`AudioTriggerSpotParams`, `AudioAreaAmbie
       //           transition_random_s, global (one history for all game objects; else one per object)
       // sequence: restart_backward, continuous, loop_count, transition ...
       // blend:    layers: [ { rtpc, children: [[child index, curve points]] } ] (x the RTPC value, y linear gain 0..1)
-      // switch:   group_type, group_id, default_switch (children = the default branch)
+        // switch:   group_type, group_id, default_switch (children = the default branch)
+        //           switch_branches: { "<authored switch value id>": [<node>] }
   } ],
   "attenuations": { "<id>": { "max_distance", "cone", "volume_dry", "volume_aux_game", "volume_aux_user", "lpf",
                               "hpf", "spread", "focus" } },          // each { scaling, points: [[x, y, interp]] }

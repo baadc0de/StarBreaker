@@ -122,6 +122,11 @@ impl<'l, 'p> ManifestBuilder<'l, 'p> {
         self.resolver.trigger(name).status
     }
 
+    /// Keep a switch value an emitter assigns. Call before adding triggers.
+    pub fn switch_value(&mut self, group: &str, value: &str) {
+        self.resolver.switch_value(group, value);
+    }
+
     /// Add an ATL environment with its DataCore record.
     pub fn environment(&mut self, atl_name: &str, record: EnvironmentRecord) {
         self.environments.insert(atl_name.to_owned(), record);
@@ -181,6 +186,11 @@ impl<'l, 'p> ManifestBuilder<'l, 'p> {
         };
         for node in &r.out.nodes {
             node.props.rtpc.iter().for_each(|c| note_rtpc_id(&c.rtpc, c.rtpc_id));
+            if let crate::playable::NodeKind::Blend { layers } = &node.kind {
+                for layer in layers {
+                    note_rtpc_id(&layer.rtpc, layer.rtpc_id);
+                }
+            }
         }
         for t in r.out.triggers.values() {
             t.play.iter().flat_map(|p| &p.context.rtpc).for_each(|c| note_rtpc_id(&c.rtpc, c.rtpc_id));

@@ -49,7 +49,7 @@ const SOC: &str = r#"<Entities>
 fn spots_areas_extra_positions_and_shapes() {
     let bytes = crate::test_xml::encode(SOC);
     let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
-    let (spots, areas, untriggered) = extract_audio_entities(&xml);
+    let InteriorAudio { spots, areas, untriggered, .. } = extract_audio_entities(&xml);
     assert_eq!(spots.len(), 1);
     assert_eq!(untriggered, 1);
     let spot = &spots[0];

@@ -23,7 +23,8 @@ use starbreaker_wwise::datacore_effects as dce;
 use starbreaker_wwise::library::AudioLibrary;
 use starbreaker_wwise::manifest::ManifestBuilder;
 
-use crate::socpak::audio_entities::{InteriorAudio, PlacedAudio};
+use crate::decomposed_engine_audio;
+use crate::socpak::audio_entities::{InteriorAudio, PlacedAudio, VEHICLE_POINT_TYPE};
 
 /// Package-relative directory of the media and impulse responses.
 pub(crate) const AUDIO_DIR: &str = "Audio";
@@ -116,6 +117,20 @@ impl AudioClasses {
                 v
             })
             .collect()
+    }
+
+    pub(crate) fn vehicle_points_json(&mut self, db: &Database<'_>, audio: &InteriorAudio) -> Vec<Json> {
+        audio.vehicle_points.iter().filter_map(|point| {
+            let defaults = self.class_defaults(db, point.class_guid.as_deref(), VEHICLE_POINT_TYPE);
+            let events: Map<String, Json> = decomposed_engine_audio::POINT_EVENTS.iter().filter_map(|(name, role)| {
+                let field = format!("{name}.audioTrigger");
+                let trigger = point.params.get(&field).map(String::as_str).or_else(|| defaults.get(&field)?.as_str())?;
+                (!trigger.is_empty()).then(|| ((*role).to_owned(), json!(trigger)))
+            }).collect();
+            (!events.is_empty()).then(|| json!({
+                "entity_id": point.entity_id, "position": point.position, "room": point.room, "events": events,
+            }))
+        }).collect()
     }
 }
 
@@ -302,16 +317,16 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
     }
     // The root and child items name their entity class record (`EntityClassDefinition.<name>` or the bare name);
     // children that name a geometry file have no record and add nothing.
-    let class_of = |name: &str| {
+    let record_of = |name: &str| {
         let qualified = format!("EntityClassDefinition.{name}");
         db.records_by_type_name("EntityClassDefinition")
             .find(|r| {
                 let n = db.resolve_string2(r.name_offset);
                 n == name || n == qualified
             })
-            .map(|r| r.id.to_string().to_ascii_lowercase())
     };
-    let root_class = scene["root_entity"]["entity_name"].as_str().and_then(class_of);
+    let root_record = scene["root_entity"]["entity_name"].as_str().and_then(record_of);
+    let root_class = root_record.map(|r| r.id.to_string().to_ascii_lowercase());
     if let Some(root) = &root_class {
         classes.insert(root.clone());
     }
@@ -329,11 +344,8 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
             classes.insert(g.to_ascii_lowercase());
         }
     }
-    for name in child_names {
-        if let Some(class) = class_of(name) {
-            classes.insert(class);
-        }
-    }
+    let child_records: BTreeMap<_, _> = child_names.into_iter().filter_map(|name| Some((name, record_of(name)?))).collect();
+    classes.extend(child_records.values().map(|r| r.id.to_string().to_ascii_lowercase()));
 
     let lib = match AudioLibrary::open(p4k) {
         Ok(lib) => lib,
@@ -413,7 +425,12 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
         );
     }
 
+    let engine = decomposed_engine_audio::package(db, root_record, &scene, |name| child_records.get(name).copied());
+    let engine_triggers = engine.triggers();
     let mut builder = ManifestBuilder::new(&lib, AUDIO_DIR);
+    for (group, value) in engine.switches() {
+        builder.switch_value(group, value);
+    }
     for t in &triggers {
         builder.trigger(t);
     }
@@ -429,12 +446,38 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
             log::warn!("[audio] {package_name}: footstep trigger {trigger}: {status}");
         }
     }
+    let before_engine: BTreeSet<u32> = if engine_triggers.is_empty() {
+        BTreeSet::new()
+    } else {
+        builder.resolver().out.media_homes.keys().copied().collect()
+    };
+    let mut engine_playable = 0;
+    for trigger in &engine_triggers {
+        engine_playable += usize::from(builder.trigger(trigger) == "playable");
+    }
     for (name, record) in &environments {
         if used_envs.contains(name) {
             builder.environment(name, record.clone());
         }
     }
     let (manifest, payloads) = builder.finish();
+    let engine_report = if !engine_triggers.is_empty() {
+        let added: BTreeSet<&str> = manifest.media.iter()
+            .filter(|(id, _)| !before_engine.contains(&id.parse::<u32>().expect("manifest key is a media id")))
+            .filter_map(|(_, media)| media.file.as_deref())
+            .collect();
+        let bytes: usize = payloads.iter().filter(|p| added.contains(p.path.as_str())).map(|p| p.bytes.len()).sum();
+        log::info!("[audio] {package_name}: {} engine triggers ({engine_playable} playable), {} additional Ogg files ({bytes} bytes)", engine_triggers.len(), added.len());
+        Some(json!({
+            "triggers": engine_triggers.len(), "playable": engine_playable, "additional_media": added.len(),
+            "additional_media_bytes": bytes,
+        }))
+    } else if scene["root_entity"]["landing"].is_object() {
+        log::info!("[audio] {package_name}: no authored engine audio");
+        Some(json!({ "status": "no authored engine audio" }))
+    } else {
+        None
+    };
     if !steps.is_empty() {
         let mut bytes = 0;
         let new_files: BTreeSet<&str> = manifest.media.iter().filter_map(|(id, media)| {
@@ -454,6 +497,12 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
         log::info!("[audio] {package_name}: {} footstep triggers, {} additional Ogg files ({bytes} bytes)", steps.len(), new_files.len());
     }
     let Ok(mut value) = serde_json::to_value(&manifest) else { return };
+    if !engine.is_empty() {
+        value["engine_audio"] = json!(engine);
+    }
+    if let Some(report) = engine_report {
+        value["engine_audio_report"] = report;
+    }
     value["entity_classes"] = Json::Object(entity_classes);
     value["root_entity_class"] = json!(root_class);
     value["rooms"] = Json::Object(room_out);

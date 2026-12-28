@@ -3,7 +3,7 @@
 //! [`Resolver::trigger`] follows ATL trigger → Wwise event (FNV-1 of the lower-case name) → its actions. A Play action's
 //! target becomes a tree of [`PlayNode`]s: random and sequence containers (weights, avoid-repeat, loop count, step or
 //! continuous play, transition mode and time), blend containers (every child; RTPC crossfade layers kept as curves),
-//! switch containers (the default branch) and sound leaves (media id, loop count, source plugin). Each node keeps its
+//! switch containers (the default and assigned branches) and sound leaves (media id, loop count, source plugin). Each node keeps its
 //! **own** properties (volume, pitch, filters, aux-send and make-up gains, ranged random modifiers, RTPC curves): Wwise
 //! sums them down the tree, and so must the player. What Wwise inherits by override instead — the output bus,
 //! positioning and its attenuation, the aux-send routing — is resolved on every node by walking `direct_parent_id` up
@@ -12,7 +12,7 @@
 //!
 //! Node ids are global in a Wwise project; objects are looked up in the event's bank, then `Init.bnk`.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -124,8 +124,14 @@ pub enum NodeKind {
         #[serde(skip_serializing_if = "Vec::is_empty")]
         layers: Vec<BlendLayer>,
     },
-    /// The default branch of a switch / state group plays (the game's switch values are not modelled).
-    Switch { group_type: u8, group_id: u32, default_switch: u32 },
+    /// `children` contains the default branch. The other referenced values map to node indices.
+    Switch {
+        group_type: u8,
+        group_id: u32,
+        default_switch: u32,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        switch_branches: BTreeMap<u32, Vec<usize>>,
+    },
     /// An actor-mixer reached as a target (plays every child, like a blend).
     Mixer,
 }
@@ -149,6 +155,8 @@ pub struct ContainerPlay {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct BlendLayer {
     pub rtpc: String,
+    #[serde(skip)]
+    pub rtpc_id: u32,
     /// `(child index into the node's children, volume curve points)`.
     pub children: Vec<(usize, Vec<(f32, f32, u32)>)>,
 }
@@ -233,6 +241,7 @@ pub struct Resolver<'l, 'p> {
     pub out: Playables,
     /// FNV-1 hash of a Wwise game-parameter name → its ATL name.
     rtpc_names: HashMap<u32, String>,
+    switch_values: BTreeMap<u32, BTreeSet<u32>>,
     node_index: HashMap<u32, usize>,
 }
 
@@ -241,7 +250,12 @@ const MAX_DEPTH: usize = 32;
 impl<'l, 'p> Resolver<'l, 'p> {
     pub fn new(lib: &'l AudioLibrary<'p>) -> Self {
         let rtpc_names = lib.atl.rtpcs().map(|r| (crate::fnv1_hash(&r.wwise_name), r.atl_name.clone())).collect();
-        Self { lib, out: Playables::default(), rtpc_names, node_index: HashMap::new() }
+        Self { lib, out: Playables::default(), rtpc_names, switch_values: BTreeMap::new(), node_index: HashMap::new() }
+    }
+
+    /// Retain the assigned branch alongside the default. Call before resolving any trigger.
+    pub fn switch_value(&mut self, group: &str, value: &str) {
+        self.switch_values.entry(crate::fnv1_hash(group)).or_default().insert(crate::fnv1_hash(value));
     }
 
     /// The ATL name of a game parameter hash, or its id in hex.
@@ -335,9 +349,22 @@ impl<'l, 'p> Resolver<'l, 'p> {
     }
 
     fn subtree_has_media(&self, index: usize) -> bool {
-        let node = &self.out.nodes[index];
-        matches!(node.kind, NodeKind::Sound { media: Some(_), .. })
-            || node.children.iter().any(|&c| self.subtree_has_media(c))
+        let mut pending = vec![index];
+        let mut visited = BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            if !visited.insert(index) {
+                continue;
+            }
+            let node = &self.out.nodes[index];
+            if matches!(node.kind, NodeKind::Sound { media: Some(_), .. }) {
+                return true;
+            }
+            pending.extend(&node.children);
+            if let NodeKind::Switch { switch_branches, .. } = &node.kind {
+                pending.extend(switch_branches.values().flatten());
+            }
+        }
+        false
     }
 
     /// The node table index of object `id` (resolving its subtree on first use).
@@ -395,6 +422,7 @@ impl<'l, 'p> Resolver<'l, 'p> {
                     .iter()
                     .map(|l| BlendLayer {
                         rtpc: self.rtpc_name(l.rtpc_id),
+                        rtpc_id: l.rtpc_id,
                         children: l
                             .associations
                             .iter()
@@ -414,7 +442,9 @@ impl<'l, 'p> Resolver<'l, 'p> {
                     .find(|g| g.switch_id == s.default_switch)
                     .map(|g| g.node_ids.clone())
                     .unwrap_or_default();
-                (NodeKind::Switch { group_type: s.group_type, group_id: s.group_id, default_switch: s.default_switch }, ids)
+                (NodeKind::Switch {
+                    group_type: s.group_type, group_id: s.group_id, default_switch: s.default_switch, switch_branches: BTreeMap::new(),
+                }, ids)
             }
             HircObject::ActorMixer(m) => (NodeKind::Mixer, m.children.clone()),
             _ => return None,
@@ -451,6 +481,19 @@ impl<'l, 'p> Resolver<'l, 'p> {
             _ => {}
         }
         self.out.nodes[index].children = children;
+        if let HircObject::SwitchContainer(s) = &object {
+            let assigned = self.switch_values.get(&s.group_id).cloned().unwrap_or_default();
+            let branches = s.switch_groups.iter()
+                .filter(|g| g.switch_id != s.default_switch && assigned.contains(&g.switch_id))
+                .map(|g| {
+                    let children = g.node_ids.iter().filter_map(|&id| self.node(banks, home, id, depth + 1)).collect();
+                    (g.switch_id, children)
+                })
+                .collect();
+            if let NodeKind::Switch { switch_branches, .. } = &mut self.out.nodes[index].kind {
+                *switch_branches = branches;
+            }
+        }
         Some(index)
     }
 

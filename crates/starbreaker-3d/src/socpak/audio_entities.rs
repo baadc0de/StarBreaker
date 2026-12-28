@@ -1,4 +1,4 @@
-//! Placed audio of an object container's `.soc`: trigger spots and area ambiences (route A of WP-A1).
+//! Placed audio of an object container's `.soc`: trigger spots, area ambiences and vehicle audio points.
 //!
 //! An entity whose `PropertiesDataCore` holds an `AudioTriggerSpotParams` component with a play or stop trigger is a
 //! **spot**: position, its component's authored overrides (the class supplies the rest, resolved at export), the
@@ -19,6 +19,7 @@ use super::room_volume::{RoomVolume, extract_room_volumes};
 
 const SPOT_TYPE: &str = "AudioTriggerSpotParams";
 const AREA_TYPE: &str = "AudioAreaAmbienceComponentParams";
+pub(crate) const VEHICLE_POINT_TYPE: &str = "EntityComponentVehicleAudioPointParams";
 
 /// A placed audio entity (spot or area) as authored.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +61,7 @@ impl PlacedAudio {
 pub struct InteriorAudio {
     pub spots: Vec<PlacedAudio>,
     pub areas: Vec<PlacedAudio>,
+    pub vehicle_points: Vec<PlacedAudio>,
     /// Spot components without a trigger (positions of multi-position spots, or unused).
     pub untriggered: usize,
 }
@@ -68,12 +70,13 @@ impl InteriorAudio {
     pub(crate) fn extend(&mut self, other: InteriorAudio, delta: [[f32; 4]; 4]) {
         self.spots.extend(other.spots.into_iter().map(|s| s.transformed(delta)));
         self.areas.extend(other.areas.into_iter().map(|a| a.transformed(delta)));
+        self.vehicle_points.extend(other.vehicle_points.into_iter().map(|point| point.transformed(delta)));
         self.untriggered += other.untriggered;
     }
 }
 
-/// The spots and areas of one `.soc` entity chunk: `(spots, areas, untriggered spot components)`.
-pub(crate) fn extract_audio_entities(xml: &CryXml) -> (Vec<PlacedAudio>, Vec<PlacedAudio>, usize) {
+/// The audio placements of one `.soc` entity chunk.
+pub(crate) fn extract_audio_entities(xml: &CryXml) -> InteriorAudio {
     let root = xml.root();
     let entities: Vec<&CryXmlNode> = match xml
         .node_children(root)
@@ -87,8 +90,7 @@ pub(crate) fn extract_audio_entities(xml: &CryXml) -> (Vec<PlacedAudio>, Vec<Pla
     };
     let mut positions: HashMap<String, [f32; 3]> = HashMap::new();
     let mut triggered: HashSet<String> = HashSet::new();
-    let (mut spots, mut areas) = (Vec::new(), Vec::new());
-    let mut untriggered = 0usize;
+    let mut audio = InteriorAudio::default();
     for entity in &entities {
         let attrs: HashMap<&str, &str> = xml.node_attributes(entity).collect();
         let Some(id) = attrs.get("EntityCryGUID").map(|g| g.to_ascii_lowercase()) else { continue };
@@ -126,6 +128,12 @@ pub(crate) fn extract_audio_entities(xml: &CryXml) -> (Vec<PlacedAudio>, Vec<Pla
         };
         for child in xml.node_children(component) {
             let trigger = xml.node_attributes(child).find(|(k, _)| *k == "audioTrigger").map(|(_, v)| v.trim().to_owned());
+            if kind == VEHICLE_POINT_TYPE {
+                if let Some(trigger) = trigger {
+                    placed.params.insert(format!("{}.audioTrigger", xml.node_tag(child)), trigger);
+                }
+                continue;
+            }
             let Some(trigger) = trigger.filter(|t| !t.is_empty()) else { continue };
             let tag = xml.node_tag(child).to_ascii_lowercase();
             if tag.contains("stop") {
@@ -134,19 +142,21 @@ pub(crate) fn extract_audio_entities(xml: &CryXml) -> (Vec<PlacedAudio>, Vec<Pla
                 placed.play_trigger = Some(trigger);
             }
         }
-        if kind == SPOT_TYPE {
+        if kind == VEHICLE_POINT_TYPE {
+            audio.vehicle_points.push(placed);
+        } else if kind == SPOT_TYPE {
             if placed.play_trigger.is_some() || placed.stop_trigger.is_some() {
                 triggered.insert(id);
-                spots.push(placed);
+                audio.spots.push(placed);
             } else {
-                untriggered += 1;
+                audio.untriggered += 1;
             }
         } else {
             triggered.insert(id);
-            areas.push(placed);
+            audio.areas.push(placed);
         }
     }
-    for spot in &mut spots {
+    for spot in &mut audio.spots {
         spot.extra_positions = spot
             .links
             .iter()
@@ -154,15 +164,15 @@ pub(crate) fn extract_audio_entities(xml: &CryXml) -> (Vec<PlacedAudio>, Vec<Pla
             .filter_map(|l| positions.get(l).copied())
             .collect();
     }
-    if !areas.is_empty() {
-        let ids: HashSet<String> = areas.iter().map(|a| a.entity_id.clone()).collect();
+    if !audio.areas.is_empty() {
+        let ids: HashSet<String> = audio.areas.iter().map(|a| a.entity_id.clone()).collect();
         for shape in extract_room_volumes(xml, &ids) {
-            if let Some(area) = areas.iter_mut().find(|a| a.entity_id == shape.room_guid) {
+            if let Some(area) = audio.areas.iter_mut().find(|a| a.entity_id == shape.room_guid) {
                 area.shapes.push(shape);
             }
         }
     }
-    (spots, areas, untriggered)
+    audio
 }
 
 /// The entity's audio component (`AudioTriggerSpotParams` / `AudioAreaAmbienceComponentParams`) under
@@ -174,6 +184,7 @@ fn audio_component<'a>(xml: &'a CryXml, entity: &'a CryXmlNode) -> Option<(&'sta
         .find_map(|c| match xml.node_attributes(c).find(|(k, _)| *k == "__type").map(|(_, v)| v) {
             Some(SPOT_TYPE) => Some((SPOT_TYPE, c)),
             Some(AREA_TYPE) => Some((AREA_TYPE, c)),
+            Some(VEHICLE_POINT_TYPE) => Some((VEHICLE_POINT_TYPE, c)),
             _ => None,
         })
 }
