@@ -167,6 +167,35 @@ fn translation(transform: &[[f32; 4]; 4]) -> [f32; 3] {
     [transform[3][0], transform[3][1], transform[3][2]]
 }
 
+fn entity_kind(
+    facts: &super::interior_interactions::ClassFacts,
+    entity: &crate::types::SocEntityRef,
+    vehicle_port_links: Option<&[ItemPortLink]>,
+    linked: bool,
+    reached: bool,
+) -> Option<&'static str> {
+    let sends_to_port = vehicle_port_links.is_some_and(|links| !links.is_empty());
+    Some(if facts.path_node.is_some() {
+        "path_node"
+    } else if let Some(role) = facts.transit_role {
+        role
+    } else if !facts.interaction_points.is_empty()
+        && (!entity.interaction_links.is_empty() || (facts.door.is_none() && sends_to_port))
+    {
+        "interaction"
+    } else if facts.light_group.is_some() {
+        "light_group"
+    } else if (facts.door.is_none() && sends_to_port)
+        || (facts.state_machine && !facts.proximity_sensor && (!entity.links.is_empty() || linked))
+    {
+        "logic"
+    } else if facts.door.is_some() && reached {
+        "door"
+    } else {
+        return None;
+    })
+}
+
 /// The entities and lifts of one container, and its placements' door timing
 /// and interaction points. `meshes` are the container's `.soc` entities;
 /// `placed`: the entity ids that became placements (they carry a mesh).
@@ -220,23 +249,13 @@ pub(crate) fn resolve_container(
             resolver, vehicle, &facts, &mesh.entity.overrides, &traversal_links,
             mesh.entity.entity_name.as_deref().unwrap_or(id),
         );
-        let kind = if facts.path_node.is_some() {
-            "path_node"
-        } else if let Some(role) = facts.transit_role {
-            role
-        } else if !facts.interaction_points.is_empty()
-            && (!mesh.entity.interaction_links.is_empty() || (vehicle.is_some() && !item_port_links.is_empty()))
-        {
-            "interaction"
-        } else if facts.light_group.is_some() {
-            "light_group"
-        } else if (vehicle.is_some() && facts.door.is_none() && !item_port_links.is_empty())
-            || (facts.state_machine && !facts.proximity_sensor && (!mesh.entity.links.is_empty() || linked.contains(id)))
-        {
-            "logic"
-        } else if facts.door.is_some() && reached.contains(id) {
-            "door"
-        } else {
+        let Some(kind) = entity_kind(
+            &facts,
+            &mesh.entity,
+            vehicle.map(|_| item_port_links.as_slice()),
+            linked.contains(id),
+            reached.contains(id),
+        ) else {
             continue;
         };
         let mut points = resolver.points(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides, Some(id));

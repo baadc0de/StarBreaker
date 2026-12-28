@@ -802,8 +802,9 @@ have no placement: lift path nodes (`SCItemElevatorPathNodeParams`, `kind:
 "path_node"`), transit gateways and limbo nodes (`TransitGatewayParams` /
 `TransitLimboNodeParams`, `"transit_gateway"` / `"transit_limbo"`), and
 entities whose geometry is helpers only but that offer interactions and send
-interaction links (`"interaction"`, e.g. a call button outside the hull).
-Recognised by component, never by class name. Each carries `entity_id`,
+interaction links or, from cache format 61, vehicle item-port links
+(`"interaction"`, e.g. a call button outside the hull). A door is never listed
+for its port links alone. Recognised by component, never by class name. Each carries `entity_id`,
 `entity_name`, `entity_class_guid`, `entity_class`, `kind`, `transform`
 (container-local), `links[]`, `interaction_links[]`, `parent_attachment`,
 `interaction_points[]` (with `helper_transform`: the helper's frame in the
@@ -846,7 +847,8 @@ Cache format 39 adds two kinds, also by component:
   interaction to a light group (the C2 top deck's panel and light group both
   link `ChipSet_LightControl-014`). Light-control chipsets were skipped by a
   class-name rule before; they are now kept like any geometry-less entity.
-  Proximity sensors (`SCItemProximitySensorParams`) stay in
+  From cache format 61, vehicle item-port links also qualify an entity without
+  a door or interaction points. Proximity sensors (`SCItemProximitySensorParams`) stay in
   `proximity_sensors[]` only.
 
 Entities of these kinds (and any other entity with sendable interactions)

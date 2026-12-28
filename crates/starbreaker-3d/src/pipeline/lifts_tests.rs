@@ -35,6 +35,40 @@ fn nodes_of_another_lift_are_not_this_lifts_stops() {
     assert_eq!(order_stops("b", &two), Ok(vec!["a".to_string(), "b".into()]));
 }
 
+#[test]
+fn port_links_do_not_list_a_shaft_door_as_a_switch() {
+    use crate::types::{PointInteraction, SocEntityRef};
+
+    let mut facts = super::super::interior_interactions::ClassFacts {
+        door: Some(DoorTiming::default()),
+        interaction_points: vec![InteractionPoint {
+            index: 0,
+            helper_name: "call".into(),
+            radius: Some(1.0),
+            angle_range: None,
+            view_angle_limit: None,
+            helper_transform: None,
+            interactions: vec![PointInteraction {
+                name: "OpenTrigger".into(),
+                display_name_key: None,
+                display_name: None,
+                primary: true,
+            }],
+        }],
+        ..Default::default()
+    };
+    let entity = SocEntityRef::default();
+    let ports = [ItemPortLink {
+        source_slot: "OpenTrigger".into(),
+        target_port: "cargo_door".into(),
+        target_slot: "Open".into(),
+    }];
+    assert_eq!(entity_kind(&facts, &entity, Some(&ports), false, true), Some("door"));
+    assert_eq!(entity_kind(&facts, &entity, Some(&ports), false, false), None);
+    facts.door = None;
+    assert_eq!(entity_kind(&facts, &entity, Some(&ports), false, false), Some("interaction"));
+}
+
 const PLATFORM: &str = "42d29922-9f0a-b30b-33a9-05929f61d2bb";
 const FLOOR_000: &str = "45276da2-b394-114c-bd1d-65441c12c7a0";
 const FLOOR_001: &str = "4bed6723-a0f2-97a7-4123-48d75b9a98ab";
@@ -47,7 +81,7 @@ const GROUND_BUTTONS: [&str; 2] = ["49bd738e-4318-f2b7-487a-8fee884c3a93", "4725
 
 /// The interiors of `.socpak`s below `Data\ObjectContainers\Ships\`, one container each; `None` (and a line) without an
 /// installed Data.p4k.
-fn ship_interiors(socpaks: &[&str]) -> Option<crate::pipeline::LoadedInteriors> {
+fn ship_interiors(socpaks: &[&str], ship: Option<&str>) -> Option<crate::pipeline::LoadedInteriors> {
     let Ok(found) = starbreaker_common::discover::find_p4k() else {
         eprintln!("skipping: no Data.p4k installed");
         return None;
@@ -64,7 +98,15 @@ fn ship_interiors(socpaks: &[&str]) -> Option<crate::pipeline::LoadedInteriors> 
         })
         .collect();
     let mut lights = crate::socpak::light_component::LightResolver::new(&db);
-    Some(super::super::build_interiors_from_payloads(&db, &p4k, &payloads, false, 0, &mut lights, None))
+    let vehicle = ship.map(|name| {
+        use starbreaker_datacore::loadout::{EntityIndex, resolve_loadout_indexed};
+        let index = EntityIndex::new(&db);
+        let record = index.find_record(name).unwrap();
+        let tree = resolve_loadout_indexed(&index, record);
+        super::super::resolve_loadout_meshes(&db, &p4k, record, &tree, &crate::ExportOptions::default()).unwrap()
+    });
+    let children = vehicle.as_ref().map(|root| root.children.as_slice());
+    Some(super::super::build_interiors_from_payloads(&db, &p4k, &payloads, false, 0, &mut lights, children))
 }
 
 /// Real-P4K regression: a lift shaft's door that has collision proxies and no mesh is listed with what it passes on. The
@@ -72,18 +114,27 @@ fn ship_interiors(socpaks: &[&str]) -> Option<crate::pipeline::LoadedInteriors> 
 /// buttons one at the ground; its class's traversal tree opens the door of the hull.
 #[test]
 fn a_shaft_door_without_a_mesh_opens_the_hulls_door() {
-    let Some(interiors) = ship_interiors(&["DRAK\\Corsair\\base_int_body_main.socpak", "AEGS\\Reclaimer\\back.socpak"]) else { return };
-    for (container, id, port) in [
-        (0, "46ca3a8e-6400-e09e-d3bb-27f85fe130a6", "hardpoint_elevator_door_ext_lower"),
-        (0, "4231eaef-9b80-8e34-dc1c-ad0e6215af9b", "hardpoint_elevator_door_ext_upper"),
-        (1, "460e7303-97b2-b4e0-40eb-484ef20746ac", "hardpoint_door_cargo"),
+    for (ship, socpak, doors) in [
+        ("DRAK_Corsair", "DRAK\\Corsair\\base_int_body_main.socpak", &[
+            ("46ca3a8e-6400-e09e-d3bb-27f85fe130a6", "hardpoint_elevator_door_ext_lower"),
+            ("4231eaef-9b80-8e34-dc1c-ad0e6215af9b", "hardpoint_elevator_door_ext_upper"),
+        ] as &[_]),
+        ("AEGS_Reclaimer", "AEGS\\Reclaimer\\back.socpak", &[
+            ("460e7303-97b2-b4e0-40eb-484ef20746ac", "hardpoint_door_cargo"),
+        ]),
     ] {
-        let door = interiors.containers[container].entities.iter().find(|e| e.entity_id == id).unwrap_or_else(|| panic!("{port}"));
-        assert_eq!(door.kind, "door", "{port}");
-        assert_eq!(door.door.as_ref().and_then(|d| d.is_opened), Some(false), "{port}");
-        let links: Vec<(&str, &str, &str)> =
-            door.item_port_links.iter().map(|l| (l.source_slot.as_str(), l.target_port.as_str(), l.target_slot.as_str())).collect();
-        assert_eq!(links, [("OpenTrigger", port, "Open"), ("CloseTrigger", port, "Close")]);
+        for vehicle in [None, Some(ship)] {
+            let Some(interiors) = ship_interiors(&[socpak], vehicle) else { return };
+            for &(id, port) in doors {
+                let door = interiors.containers[0].entities.iter()
+                    .find(|e| e.entity_id == id).unwrap_or_else(|| panic!("{port} with vehicle {vehicle:?}"));
+                assert_eq!(door.kind, "door", "{port} with vehicle {vehicle:?}");
+                assert_eq!(door.door.as_ref().and_then(|d| d.is_opened), Some(false), "{port}");
+                let links: Vec<(&str, &str, &str)> = door.item_port_links.iter()
+                    .map(|l| (l.source_slot.as_str(), l.target_port.as_str(), l.target_slot.as_str())).collect();
+                assert_eq!(links, [("OpenTrigger", port, "Open"), ("CloseTrigger", port, "Close")]);
+            }
+        }
     }
 }
 
@@ -91,7 +142,7 @@ fn a_shaft_door_without_a_mesh_opens_the_hulls_door() {
 /// resolves them from `top_deck_c2.socpak` and DataCore.
 #[test]
 fn c2_lift_resolves_from_game_data() {
-    let Some(interiors) = ship_interiors(&["CRUS\\Starlifter\\top_deck_c2.socpak"]) else { return };
+    let Some(interiors) = ship_interiors(&["CRUS\\Starlifter\\top_deck_c2.socpak"], None) else { return };
     let container = &interiors.containers[0];
 
     assert_eq!(container.lifts.len(), 1);
