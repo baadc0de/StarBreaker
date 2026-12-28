@@ -57,7 +57,7 @@ pub use pipeline::{
     resolve_loadout_meshes, resolve_material, socpaks_to_decomposed_blend,
     socpaks_to_decomposed_blend_with_progress, socpaks_to_glb, SocpakExportProgress,
     SocpakHierarchyNode,
-    EntityLight, LightCatalogue, VehicleLightPort, entity_light_catalogue, texture_p4k_path,
+    EntityLight, LightCatalogue, VehicleFile, VehicleLightPort, entity_light_catalogue, vehicle_file, texture_p4k_path,
 };
 pub use pipeline::enumerate_paint_variants_for_entity;
 pub use types::Mesh;

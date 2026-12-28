@@ -8,7 +8,7 @@ use starbreaker_common::SpanReader;
 use crate::error::CryXmlError;
 use crate::types::{CryXmlAttribute, CryXmlHeader, CryXmlNode};
 
-const MAGIC: &[u8; 8] = b"CryXmlB\0";
+pub(crate) const MAGIC: &[u8; 8] = b"CryXmlB\0";
 
 /// A parsed CryXmlB document that borrows directly from the input bytes.
 pub struct CryXml<'a> {

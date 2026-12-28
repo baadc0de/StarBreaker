@@ -154,7 +154,7 @@ pub(crate) fn load(
 ) -> BTreeMap<String, SeatRoute> {
     let mut ports = BTreeMap::new();
     super::vehicle_xml::visit_vehicle_xml(db, p4k, vehicle, |xml, _| {
-        collect(xml, xml.root(), &mut ports)
+        collect(xml, xml.root(), &mut ports);
     });
     ports
         .keys()

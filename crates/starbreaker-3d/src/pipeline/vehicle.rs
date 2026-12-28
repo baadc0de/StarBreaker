@@ -1,8 +1,8 @@
 //! Vehicle XML parsing, landing gear queries, and invisible-port extraction.
 //!
 //! `query_landing_gear` reads the landing gear legs ([`LandingGearPart`]) from a
-//! `VehicleLandingGearSystem` DataCore record. `load_invisible_ports` reads the
-//! vehicle XML override to find ports that should be hidden in the scene.
+//! `VehicleLandingGearSystem` DataCore record. `load_invisible_ports` finds the
+//! ports of the vehicle XML that should be hidden in the scene.
 //! `load_vehicle_port_selectors` reads each port's `flags` + `portTags`, which
 //! select an attached item's SubGeometry variant. `load_vehicle_xml_parts` parses the vehicle XML into a flat list of `VehicleXmlPart`
 //! structs, each describing a named geometry attachment with transform and flags.
@@ -11,8 +11,6 @@ use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 use std::collections::HashMap;
-
-use super::datacore_path_to_p4k;
 
 
 /// One leg of a landing gear system.
@@ -97,8 +95,8 @@ pub(crate) fn query_landing_gear(db: &Database, record: &Record) -> Vec<LandingG
 /// Resolve and parse the .mtl material file for a mesh.
 // ── Vehicle XML invisible-port extraction ────────────────────────────────────
 
-/// Load the vehicle implementation XML(s) and return the set of port names
-/// whose `<ItemPort>` has `flags` containing "invisible".
+/// The item ports of a vehicle's own XML whose items are not shown: those whose `<ItemPort>` has `invisible` among its
+/// `flags`, and those that its modification took away (its default loadout can still name them).
 ///
 /// Returns an empty set for non-vehicle entities (no `VehicleComponentParams`).
 pub fn load_invisible_ports(
@@ -108,12 +106,9 @@ pub fn load_invisible_ports(
 ) -> std::collections::HashSet<String> {
     let mut invisible = std::collections::HashSet::new();
 
-    super::vehicle_xml::visit_vehicle_xml(db, p4k, record, |xml, modification| {
-        if modification {
-            collect_invisible_ports_from_xml_override(xml, xml.root(), &mut invisible);
-        } else {
-            collect_invisible_ports_from_xml(xml, xml.root(), &mut invisible);
-        }
+    super::vehicle_xml::visit_vehicle_xml(db, p4k, record, |xml, file| {
+        collect_invisible_ports_from_xml(xml, xml.root(), &mut invisible);
+        invisible.extend(file.absent_ports.iter().cloned());
     });
 
     if !invisible.is_empty() {
@@ -162,60 +157,19 @@ fn collect_invisible_ports_from_xml(
     }
 }
 
-/// Walk a modification XML, overriding the base invisible set.
-/// If a port in the modification has `invisible`, add it. If it doesn't, remove it.
-fn collect_invisible_ports_from_xml_override(
-    xml: &starbreaker_cryxml::CryXml,
-    node: &starbreaker_cryxml::CryXmlNode,
-    invisible: &mut std::collections::HashSet<String>,
-) {
-    let tag = xml.node_tag(node);
-
-    if tag == "Part" {
-        let part_name = xml
-            .node_attributes(node)
-            .find(|(k, _)| *k == "name")
-            .map(|(_, v)| v)
-            .unwrap_or("");
-
-        for child in xml.node_children(node) {
-            if xml.node_tag(child) == "ItemPort" {
-                let flags = xml
-                    .node_attributes(child)
-                    .find(|(k, _)| *k == "flags")
-                    .map(|(_, v)| v)
-                    .unwrap_or("");
-                if !part_name.is_empty() {
-                    if flags.split_whitespace().any(|f| f == "invisible") {
-                        invisible.insert(part_name.to_string());
-                    } else {
-                        // Modification overrides base: port is NOT invisible.
-                        invisible.remove(part_name);
-                    }
-                }
-            }
-        }
-    }
-
-    for child in xml.node_children(node) {
-        collect_invisible_ports_from_xml_override(xml, child, invisible);
-    }
-}
-
 // ── Vehicle XML port SubGeometry selectors ────────────────────────────────────
 
 /// Load each vehicle XML item port's SubGeometry selector: its `flags` and
 /// `portTags` joined, whose tokens pick an attached item's tagged geometry
 /// variant (`left`/`right`, `lower`, `rear_top_right`, ...). Keys are lowercase
-/// port (Part) names; a modification's port definition replaces the base one.
-/// Empty for non-vehicle entities.
+/// port (Part) names. Empty for non-vehicle entities.
 pub(crate) fn load_vehicle_port_selectors(
     db: &Database,
     p4k: &MappedP4k,
     record: &Record,
 ) -> HashMap<String, String> {
     let mut selectors = HashMap::new();
-    super::vehicle_xml::visit_vehicle_xml(db, p4k, record, |xml, _modification| {
+    super::vehicle_xml::visit_vehicle_xml(db, p4k, record, |xml, _| {
         collect_port_selectors(xml, xml.root(), &mut selectors);
     });
     selectors
@@ -275,35 +229,10 @@ pub fn load_vehicle_xml_parts(
     p4k: &MappedP4k,
     record: &Record,
 ) -> Vec<VehicleXmlPart> {
-    let veh_def = db
-        .compile_path::<String>(
-            record.struct_id(),
-            "Components[VehicleComponentParams].vehicleDefinition",
-        )
-        .ok()
-        .and_then(|c| db.query_single::<String>(&c, record).ok().flatten());
-
-    let veh_def = match veh_def {
-        Some(ref s) if !s.is_empty() => s,
-        _ => return Vec::new(),
-    };
-
-    let base_p4k = datacore_path_to_p4k(veh_def);
-    let data = match p4k
-        .entry_case_insensitive(&base_p4k)
-        .and_then(|e| p4k.read(e).ok())
-    {
-        Some(d) => d,
-        None => return Vec::new(),
-    };
-
-    let xml = match starbreaker_cryxml::from_bytes(&data) {
-        Ok(x) => x,
-        Err(_) => return Vec::new(),
-    };
-
     let mut parts = Vec::new();
-    collect_vehicle_parts(&xml, xml.root(), &mut parts);
+    super::vehicle_xml::visit_vehicle_xml(db, p4k, record, |xml, _| {
+        collect_vehicle_parts(xml, xml.root(), &mut parts);
+    });
 
     if !parts.is_empty() {
         log::info!("Vehicle XML: {} tread/wheel parts", parts.len());
@@ -403,19 +332,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn port_selectors_join_flags_and_port_tags_and_modifications_replace() {
+    fn port_selectors_join_flags_and_port_tags() {
         let mut selectors = HashMap::new();
-        for text in [
-            r#"<Vehicle><Parts><Part name="Hardpoint_A" class="ItemPort"><ItemPort flags="maneuver uneditable left" portTags="tag_a"/></Part><Part name="hardpoint_b" class="ItemPort"><ItemPort flags="maneuver orientation +Y uneditable"/><Parts><Part name="hardpoint_c" class="ItemPort"><ItemPort portTags="lower"/></Part></Parts></Part></Parts></Vehicle>"#,
-            r#"<Modifications><Part name="hardpoint_b" class="ItemPort"><ItemPort flags="uneditable right"/></Part></Modifications>"#,
-        ] {
-            let bytes = crate::test_xml::encode(text);
-            let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
-            collect_port_selectors(&xml, xml.root(), &mut selectors);
-        }
+        let text = r#"<Vehicle><Parts><Part name="Hardpoint_A" class="ItemPort"><ItemPort flags="maneuver uneditable left" portTags="tag_a"/></Part><Part name="hardpoint_b" class="ItemPort"><ItemPort flags="maneuver orientation +Y uneditable"/><Parts><Part name="hardpoint_c" class="ItemPort"><ItemPort portTags="lower"/></Part></Parts></Part></Parts></Vehicle>"#;
+        let bytes = crate::test_xml::encode(text);
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        collect_port_selectors(&xml, xml.root(), &mut selectors);
         assert_eq!(selectors.len(), 3);
         assert_eq!(selectors["hardpoint_a"], "maneuver uneditable left tag_a");
-        assert_eq!(selectors["hardpoint_b"], "uneditable right");
+        assert_eq!(selectors["hardpoint_b"], "maneuver orientation +Y uneditable");
         assert_eq!(selectors["hardpoint_c"], "lower");
     }
 }

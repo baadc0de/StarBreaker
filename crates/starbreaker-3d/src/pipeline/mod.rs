@@ -78,6 +78,7 @@ pub(crate) mod lifts;
 pub(crate) use self::interior_animation::*;
 pub(crate) mod engine_glow;
 mod vehicle_xml;
+pub use vehicle_xml::{VehicleFile, vehicle_file};
 pub(crate) mod seat_controls;
 pub(crate) mod seat_records;
 mod vehicle;

@@ -596,6 +596,18 @@ file are not expanded yet.
 
 `port_flags` is the raw source `SItemPortDef.Flags` string for the item port that attached a child. Importers can use this to preserve source visibility semantics; for example, Blender hides attachments by default when the source port includes `invisible` while keeping the objects present for inspection.
 
+### The vehicle file
+
+Several ships share one vehicle XML (`VehicleComponentParams.vehicleDefinition`), and each
+picks its own version of it among the file's `<Modifications>`
+(`VehicleComponentParams.modification`). Everything this export takes from the file (ports,
+their flags and tags, lights, seat controls, wheels and treads) is of that version, read as
+the game does: the modification's `parent`, then its `patchFile`, whose elements stand in
+whole for the elements of the same `id`, then the attribute lines of its `<Elems>`. A part
+with `skipPart` set does not exist, nor do the parts below it. The default loadout can still
+name a port of such a part: the child is listed without geometry (`mesh_asset` `null`) and
+without children, as on a port with the flag `invisible`.
+
 ### scene.blend armatures
 
 `scene.blend` gives each entity (the root and each child scene instance) that
@@ -1314,7 +1326,8 @@ and loadout children. In current game builds, the MultiLight XML port can be
 unequipped: actual groups are authored as SOC `SLightGroupComponentParams`
 with baked `LightComponentParams`, not as a ship-specific equipped light item.
 `root_entity.vehicle_light_ports` and `children[].vehicle_light_ports` preserve each owner's XML ports and their
-`attachment_points` map (point name -> bone), including modification overrides.
+`attachment_points` map (point name -> bone), of the ship's own version of the file
+([The vehicle file](#the-vehicle-file)).
 Explicit SOC group helpers take precedence over XML attachment-point mappings.
 Do not infer a missing item, light, helper or colour from an asset name.
 

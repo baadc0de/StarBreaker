@@ -1,4 +1,4 @@
-//! Vehicle XML MultiLight ports and attachment-point bindings (including modifications).
+//! Vehicle XML MultiLight ports and attachment-point bindings.
 use crate::error::Error;
 use starbreaker_cryxml::{CryXml, CryXmlNode};
 use starbreaker_datacore::{Database, types::Record};
