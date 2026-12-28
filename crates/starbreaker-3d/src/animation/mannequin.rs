@@ -3,7 +3,7 @@
 //! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
 //! (`scope_defs`: context, layer, tags), read by `read_controller_scopes`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::matching::{clip_name_lookup_keys, parse_f32_attr, split_tag_list};
 use super::scopes::{ControllerScopes, assign_option_scopes};
@@ -64,6 +64,16 @@ pub(crate) fn annotate_fragments_and_collect_sounds(
 pub(crate) fn audio_procedurals(fragment: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
     fragment["procedurals"].as_array().into_iter().flatten()
         .filter(|p| matches!(p["type"].as_str(), Some("Audio" | "PlaySound")))
+}
+
+pub(super) fn requested_animation_names(
+    p4k: &starbreaker_p4k::MappedP4k,
+    source: &AnimationControllerSource,
+) -> Result<BTreeSet<String>, Error> {
+    let fragments = read_mannequin_fragments(p4k, source)?;
+    Ok(fragments.iter().filter_map(|fragment| fragment["animations"].as_array()).flatten()
+        .filter_map(|animation| animation["name"].as_str().map(str::to_owned))
+        .collect())
 }
 
 /// Every authored option, with the controller scopes that choose it.
