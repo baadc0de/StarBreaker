@@ -245,22 +245,33 @@ fn class_door_port_links(db: &Database, record: &Record) -> Vec<ItemPortLink> {
         return Vec::new();
     };
     let tree = super::interaction_graph::traversal_links(&super::interaction_graph::RecordGraph::new(&json));
-    vehicle_port_links(&tree)
+    vehicle_port_links(&tree, db.resolve_string2(record.name_offset))
 }
 
 /// The links of a traversal tree that reach an item port of the vehicle the entity is in: the tree goes to the vehicle
 /// (`ZoneHostVehicle`, or `RootEntity` for a part of it) and from there to the port. A link by another way (the parent
 /// entity, a port of a port) is not one.
-pub(crate) fn vehicle_port_links(links: &[TraversalLink]) -> Vec<ItemPortLink> {
+pub(crate) fn vehicle_port_links(links: &[TraversalLink], label: &str) -> Vec<ItemPortLink> {
     links
         .iter()
         .filter(|link| matches!(link.via.iter().map(String::as_str).collect::<Vec<_>>()[..], ["ZoneHostVehicle" | "RootEntity", "ItemPort"]))
         .filter_map(|link| {
-            Some(ItemPortLink {
-                source_slot: link.local_interaction.clone()?,
-                target_port: link.item_port_name.clone()?,
-                target_slot: Some(link.linked_interaction_name.clone()).filter(|s| !s.is_empty())?,
-            })
+            let port = link.item_port_name.as_deref().filter(|s| !s.is_empty());
+            let target = &link.linked_interaction_name;
+            match (link.local_interaction.as_deref(), port) {
+                (Some(source), Some(port)) if !target.is_empty() => Some(ItemPortLink {
+                    source_slot: source.to_owned(),
+                    target_port: port.to_owned(),
+                    target_slot: target.clone(),
+                }),
+                _ => {
+                    log::warn!(
+                        "[interior] {label}: unresolved traversal from {:?} to port {port:?}, slot {target:?}",
+                        link.local_interaction_path,
+                    );
+                    None
+                }
+            }
         })
         .collect()
 }
@@ -482,16 +493,23 @@ impl<'a> InteractionResolver<'a> {
         points
     }
 
-    /// Traversal links with their local interaction resolved to the class's shared interaction name.
-    pub(crate) fn traversal_names(&mut self, guid: Option<&str>, links: &[TraversalLink]) -> Vec<TraversalLink> {
-        let shared = self.class(guid).map(|f| f.shared_interactions.clone()).unwrap_or_default();
-        links
+    /// Resolve a placed traversal link's local slot in the effective shared interaction array.
+    pub(crate) fn traversal_names(&mut self, guid: Option<&str>, overrides: &EntityOverrides) -> Vec<TraversalLink> {
+        let shared = self.class(guid).map_or(&[][..], |f| f.shared_interactions.as_slice());
+        overrides.traversal_links
             .iter()
             .map(|link| {
                 let mut link = link.clone();
                 link.local_interaction = shared_index(&link.local_interaction_path)
-                    .and_then(|i| shared.get(i).cloned())
-                    .filter(|s| !s.is_empty());
+                    .and_then(|index| {
+                        match overrides.shared_interaction_names.iter().find(|(i, _)| *i == index) {
+                            Some((_, name)) => Some(name),
+                            None if !overrides.replaces_shared_interactions => shared.get(index),
+                            None => None,
+                        }
+                    })
+                    .filter(|name| !name.is_empty())
+                    .cloned();
                 link
             })
             .collect()

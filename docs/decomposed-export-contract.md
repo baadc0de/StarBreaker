@@ -758,9 +758,10 @@ Placements also carry how the entity is operated
   links as on [children](#child-scene-instances). From cache format 61 this
   includes placed traversal links. The instance can replace a port name by
   node index in the class tree. An empty replacement clears the port. An
-  instance that supplies the whole tree replaces the class tree. A tree
-  can name interactions explicitly or link the source's sendable interactions
-  to the target's linkable interactions with the same tag. Instances can also
+  instance that supplies the whole tree replaces the class tree. A placed
+  traversal's local slot uses the instance's `SharedInteractions`, with class
+  names filling unmodified entries of a sparse array. A tree can also link
+  sendable and linkable interactions with the same tag. Instances can
   supply `SInteractionLinkParams.vehicleItemPortInteractionLinks[i].itemPort`
   by array index. The class entry still supplies the source and target slots.
   Ports are resolved in the vehicle's loadout hierarchy. Empty ports and

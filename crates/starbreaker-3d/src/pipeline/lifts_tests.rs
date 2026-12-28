@@ -209,3 +209,46 @@ fn placed_switches_use_the_instance_port() {
         }
     }
 }
+
+#[test]
+#[ignore = "reads the installed LIVE archive"]
+fn placed_transport_door_links_use_instance_interaction_names() {
+    use starbreaker_datacore::loadout::{EntityIndex, resolve_loadout_indexed};
+
+    let p4k = starbreaker_p4k::open_p4k().expect("installed LIVE archive");
+    let dcb = p4k.read_file("Data\\Game2.dcb").or_else(|_| p4k.read_file("Data\\Game.dcb")).unwrap();
+    let db = starbreaker_datacore::database::Database::from_bytes(&dcb).unwrap();
+    let index = EntityIndex::new(&db);
+    let options = crate::ExportOptions::default();
+    let mut lights = crate::socpak::light_component::LightResolver::new(&db);
+    for (ship, triggers) in [
+        ("RSI_Polaris", &[(
+            "TransportEventTriggerableETT_Exterior_Elevator", "hardpoint_door_exterior_elevator", "Exterior",
+        )] as &[_]),
+        ("ANVL_Liberator", &[
+            ("TransportEventTriggerableETT_Left", "hardpoint_elevator_door_left", ""),
+            ("TransportEventTriggerableETT_Right", "hardpoint_elevator_door_right", ""),
+        ]),
+        ("RSI_Galaxy", &[("TransportEventTriggerableETT", "hardpoint_elevator_door", "")]),
+    ] {
+        let record = index.find_record(ship).unwrap();
+        let tree = resolve_loadout_indexed(&index, record);
+        let root = super::super::resolve_loadout_meshes(&db, &p4k, record, &tree, &options).unwrap();
+        let interiors = super::super::interiors::load_interiors(
+            &db, &p4k, record, &options, &mut lights, Some(&root.children),
+        );
+        for &(name, port, suffix) in triggers {
+            let links = interiors.containers.iter()
+                .flat_map(|container| &container.entities)
+                .find(|entity| entity.entity_name.as_deref() == Some(name))
+                .map(|entity| entity.item_port_links.as_slice())
+                .unwrap_or_default();
+            for command in ["Open", "Close"] {
+                let source = format!("{command}{suffix}");
+                assert!(links.iter().any(|link| {
+                    link.target_port == port && link.source_slot == source && link.target_slot == command
+                }), "{ship}: {name} has no {source} -> {port}/{command}: {links:?}");
+            }
+        }
+    }
+}

@@ -189,7 +189,7 @@ pub(crate) fn resolve_container(
         placement.identity.interaction_points =
             resolver.points(guid.as_deref(), &overrides, placement.identity.entity_id.as_deref());
         if let Some(facts) = resolver.class(guid.as_deref()).cloned() {
-            let traversal = resolver.traversal_names(guid.as_deref(), &overrides.traversal_links);
+            let traversal = resolver.traversal_names(guid.as_deref(), &overrides);
             placement.identity.item_port_links = super::vehicle_port_traversals::placed_port_links(
                 resolver, vehicle, &facts, &overrides, &traversal,
                 placement.identity.entity_name.as_deref().unwrap_or_default(),
@@ -215,7 +215,7 @@ pub(crate) fn resolve_container(
             continue;
         }
         let Some(facts) = resolver.class(mesh.entity_class_guid.as_deref()).cloned() else { continue };
-        let traversal_links = resolver.traversal_names(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides.traversal_links);
+        let traversal_links = resolver.traversal_names(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides);
         let item_port_links = super::vehicle_port_traversals::placed_port_links(
             resolver, vehicle, &facts, &mesh.entity.overrides, &traversal_links,
             mesh.entity.entity_name.as_deref().unwrap_or(id),

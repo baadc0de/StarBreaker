@@ -178,7 +178,7 @@ fn a_traversal_link_to_the_vehicles_port_is_an_item_port_link() {
         link(&["ItemPort"], Some("port_c"), Some("Go"), "In"),
         link(&["ZoneHostVehicle", "ItemPort", "ItemPort"], Some("port_d"), Some("Go"), "In"),
         link(&["ZoneHostVehicle", "ItemPort"], Some("port_e"), None, "In"),
-    ]);
+    ], "test traversal");
     let ports: Vec<&str> = links.iter().map(|l| l.target_port.as_str()).collect();
     assert_eq!(ports, ["port_a", "port_b"]);
     assert_eq!((links[0].source_slot.as_str(), links[0].target_slot.as_str()), ("Go", "In"));

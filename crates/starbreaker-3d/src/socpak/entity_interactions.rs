@@ -134,12 +134,22 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
             })
         });
     }
-    // Instance interaction-point overrides by `__index`: an `Interactions` array authored empty clears the point.
-    if let Some(interactable) = component(xml, entity, "SEntityInteractableParams")
-        .and_then(|c| child(xml, c, "Interactable"))
-        .and_then(|i| child(xml, i, "InteractionPoints"))
-    {
-        for point in children(xml, interactable) {
+    let interactable = component(xml, entity, "SEntityInteractableParams")
+        .and_then(|c| child(xml, c, "Interactable"));
+    if let Some(shared) = interactable.and_then(|i| child(xml, i, "SharedInteractions")) {
+        out.replaces_shared_interactions = attr(xml, shared, "__fullyInstanced") == Some("1")
+            || attr(xml, shared, "__arraySize") == Some("0");
+        out.shared_interaction_names = children(xml, shared)
+            .filter_map(|entry| {
+                let index = attr(xml, entry, "__index")?.parse().ok()?;
+                let name = attr(xml, entry, "Name")?;
+                Some((index, name.to_owned()))
+            })
+            .collect();
+    }
+    // An `Interactions` array authored empty clears the point at that index.
+    if let Some(points) = interactable.and_then(|i| child(xml, i, "InteractionPoints")) {
+        for point in children(xml, points) {
             let (Some(index), Some(list)) = (attr(xml, point, "__index").and_then(|i| i.parse().ok()), child(xml, point, "Interactions")) else {
                 continue;
             };

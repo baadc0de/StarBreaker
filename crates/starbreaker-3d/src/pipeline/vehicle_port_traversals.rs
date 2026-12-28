@@ -294,7 +294,7 @@ pub(super) fn placed_port_links(
             }
         }
     }
-    for link in vehicle_port_links(traversal_links) {
+    for link in vehicle_port_links(traversal_links, label) {
         if occupant(vehicle, &link.target_port).is_some() {
             append(&mut links, link);
         } else {
