@@ -1,5 +1,5 @@
 //! Resolves the player's authored ladder contact configuration and unarmed
-//! mount, climb and dismount fragments through the regular Mannequin resolver.
+//! mount, climb, slide, look and dismount fragments through the regular Mannequin resolver.
 use super::{
     motion, ports,
     xml::{Result, error},
@@ -23,7 +23,8 @@ pub(crate) fn apply_overrides(
     overrides: &std::collections::BTreeMap<String, String>,
 ) {
     for (key, raw) in overrides {
-        if let Some(field) = definition.get_mut(key) {
+        let field = key.split('.').try_fold(&mut *definition, |object, member| object.get_mut(member));
+        if let Some(field) = field {
             match field {
                 Value::Bool(_) => {
                     let value = match raw.as_str() {
@@ -76,6 +77,8 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
     const MOUNT: &str = "LadderGetOnV2";
     const CLIMB: &str = "LadderClimbV2";
     const DISMOUNT: &str = "LadderGetOffV2";
+    const SLIDE: &str = "LadderSlideV2";
+    const LOOK: &str = "LadderLookAroundV2";
     let requests = [
         ("mount_bottom", MOUNT, "up+walk"),
         ("mount_top", MOUNT, "lfoot+down+walk"),
@@ -87,18 +90,35 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
         ("dismount_left_right", DISMOUNT, "rfoot+upleft+walk"),
         ("dismount_right_left", DISMOUNT, "lfoot+upright+walk"),
         ("dismount_right_right", DISMOUNT, "rfoot+upright+walk"),
+        ("mount_front_left", MOUNT, "lfoot+midfront+run"),
+        ("mount_front_right", MOUNT, "rfoot+midfront+run"),
+        ("mount_left_left", MOUNT, "lfoot+midleft+run"),
+        ("mount_left_right", MOUNT, "rfoot+midleft+run"),
+        ("mount_right_left", MOUNT, "lfoot+midright+run"),
+        ("mount_right_right", MOUNT, "rfoot+midright+run"),
+        ("mount_jump_left", MOUNT, "lfoot+jumpon+run"),
+        ("mount_jump_right", MOUNT, "rfoot+jumpon+run"),
+        ("mount_fall_left", MOUNT, "lfoot+fallon+run"),
+        ("mount_fall_right", MOUNT, "rfoot+fallon+run"),
+        ("slide_enter_left", SLIDE, "lfoot+slideLoop"),
+        ("slide_enter_right", SLIDE, "rfoot+slideLoop"),
+        ("slide_stop_left", SLIDE, "lfoot+slideExit"),
+        ("slide_stop_right", SLIDE, "rfoot+slideExit"),
+        ("slide_dismount", SLIDE, "slideDismount"),
+        ("look_left", LOOK, "lfoot"),
+        ("look_right", LOOK, "rfoot"),
     ];
     let mut fragments = Vec::new();
     motion::adb(
         p4k,
         database,
-        &BTreeSet::from([MOUNT.into(), CLIMB.into(), DISMOUNT.into()]),
+        &BTreeSet::from([MOUNT.into(), CLIMB.into(), DISMOUNT.into(), SLIDE.into(), LOOK.into()]),
         &[],
         &mut BTreeSet::new(),
         &mut fragments,
         &mut Default::default(),
     )?;
-    let actions = requests
+    let mut actions = requests
         .into_iter()
         .filter_map(|(state, fragment, tags)| {
             let mut chosen =
@@ -107,6 +127,18 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
             Some(chosen)
         })
         .collect::<Vec<_>>();
+    // Both feet enter the same cyclic clip after their own entry animation.
+    // Expose it as an action so every traversal-clip reader can load it.
+    if let Some(entry) = actions.iter().find(|row| row["state"] == "slide_enter_left")
+        && let Some(layer) = entry["layers"].as_array().and_then(|layers| layers.get(1))
+        && layer["loop"] == true
+    {
+        let mut cycle = entry.clone();
+        cycle["state"] = json!("slide_loop");
+        cycle["layers"] = json!([layer]);
+        cycle["procedurals"] = json!([]);
+        actions.push(cycle);
+    }
     Ok(json!({"config": config, "actions": actions}))
 }
 
@@ -115,8 +147,34 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "opens the installed archive"]
+    fn live_ladder_move_fragments() {
+        let found = starbreaker_common::discover::find_p4k().expect("installed archive");
+        let p4k = MappedP4k::open(found.path).unwrap();
+        let bytes = p4k.read_file(r"Data\Game2.dcb").unwrap();
+        let db = Database::from_bytes(&bytes).unwrap();
+        let data = resolve(&p4k, &db, &EntityIndex::new(&db)).unwrap();
+        let actions = data["actions"].as_array().unwrap();
+        let action = |state: &str| {
+            actions.iter().find(|row| row["state"] == state).unwrap_or_else(|| panic!("missing {state}"))
+        };
+        for side in ["left", "right"] {
+            for entry in ["front", "left", "right", "jump", "fall"] {
+                assert_eq!(action(&format!("mount_{entry}_{side}"))["fragment"], "LadderGetOnV2");
+            }
+            assert_eq!(action(&format!("look_{side}"))["fragment"], "LadderLookAroundV2");
+            let slide = action(&format!("slide_enter_{side}"));
+            assert_eq!(slide["layers"].as_array().unwrap().len(), 2);
+            assert_eq!(slide["layers"][1]["loop"], true);
+            assert_eq!(slide["layers"][1]["animation"], action("slide_loop")["layers"][0]["animation"]);
+            assert_eq!(action(&format!("slide_stop_{side}"))["fragment"], "LadderSlideV2");
+        }
+        assert_eq!(action("slide_dismount")["fragment"], "LadderSlideV2");
+    }
+
+    #[test]
     fn ladder_instance_fields_override_only_their_class_values() {
-        let mut definition = json!({"height": 5.0, "side": false, "untouched": 2.0, "nested": {}});
+        let mut definition = json!({"height": 5.0, "side": false, "untouched": 2.0, "nested": {"walking": 1.0, "running": 1.5}});
         apply_overrides(
             &mut definition,
             &[
@@ -125,12 +183,13 @@ mod tests {
                 ("untouched".to_owned(), "NaN".to_owned()),
                 ("missing".to_owned(), "1".to_owned()),
                 ("nested".to_owned(), "1".to_owned()),
+                ("nested.walking".to_owned(), "0.5".to_owned()),
             ]
             .into(),
         );
         assert_eq!(
             definition,
-            json!({"height": 3.25, "side": true, "untouched": 2.0, "nested": {}})
+            json!({"height": 3.25, "side": true, "untouched": 2.0, "nested": {"walking": 0.5, "running": 1.5}})
         );
     }
 }

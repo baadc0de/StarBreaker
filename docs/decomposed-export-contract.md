@@ -4230,11 +4230,14 @@ dependencies. Clip names are requested as a deduplicated, case-insensitive set.
 ### Interior ladder placements
 
 An interior placement whose entity class has `LadderComponentParams` can carry a `ladder` object.
-`definition` holds the class component with scalar overrides from that .soc placement applied.
-`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed walk
-mount, manually sampled climb and supported dismount fragments selected from the player's third-person
-Mannequin database. Action layers use the same animation, timing and procedural metadata as the seat
-records. Clients can request the referenced body clips using the separate player-clip archive.
+`definition` holds the class component with scalar and mount-radius overrides from the .soc placement applied.
+`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed end and
+middle mounts, climb, look, slide and dismount fragments selected from the player's third-person
+Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,
+loop and `SlideEnterFinished` event. The separate `slide_loop` row references the subsequent cyclic
+clip so clients can request it through the same clip list as the other actions. The look rows are
+manually sampled, like the climb loop. Action layers use the same animation, timing and procedural
+metadata as the seat records. Clients request the body clips using the separate player-clip archive.
 
 ### Preserved authored projectors (WOR-1064)
 

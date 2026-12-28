@@ -104,6 +104,12 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
             .filter(|(key, _)| !key.starts_with("__"))
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .collect();
+        for node in xml.node_children(ladder).filter(|n| attr(xml, n, "__type") == Some("AutoMountRadiusParams")) {
+            let group = xml.node_tag(node);
+            out.ladder_fields.extend(xml.node_attributes(node)
+                .filter(|(key, _)| !key.starts_with("__"))
+                .map(|(key, value)| (format!("{group}.{key}"), value.to_owned())));
+        }
     }
     if let Some(door) = component(xml, entity, "SCItemDoorParams") {
         out.door_animation_speed = attr(xml, door, "DoorAnimationSpeed").and_then(|v| v.parse().ok());
