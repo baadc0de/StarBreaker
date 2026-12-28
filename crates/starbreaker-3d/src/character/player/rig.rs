@@ -41,6 +41,10 @@ pub(super) fn block(params: &Node, labels: &[String]) -> Result<Value> {
         })
         .collect();
     let limbs: Vec<&Node> = children(ik, "LimbIK_Definition").collect();
+    let limb_definitions: Vec<Value> = limbs.iter().map(|limb| {
+        json!({"handle":limb.attr("Handle"),"solver":limb.attr("Solver"),"root":limb.attr("Root"),
+            "end_effector":limb.attr("EndEffector")})
+    }).collect();
     let targets: Vec<Value> = children(ik, "Animation_Driven_IK_Targets")
         .filter_map(|t| {
             let limb = limbs.iter().find(|l| l.attr("Handle") == t.attr("Handle"))?;
@@ -56,7 +60,7 @@ pub(super) fn block(params: &Node, labels: &[String]) -> Result<Value> {
             json!({"weapon_joint":bone,"helpers":named,"targets":to})
         })
         .collect();
-    Ok(json!({"aim_poses":{"direction_joint":direction,"head_joints":head as u32,"joints":joints},"ik_targets":targets,"grips":grips,"weapon_motion_joint":WEAPON_JOINT}))
+    Ok(json!({"aim_poses":{"direction_joint":direction,"head_joints":head as u32,"joints":joints},"limbs":limb_definitions,"ik_targets":targets,"grips":grips,"weapon_motion_joint":WEAPON_JOINT}))
 }
 
 fn children<'a>(node: &'a Node, list: &str) -> impl Iterator<Item = &'a Node> {
@@ -88,6 +92,10 @@ mod tests {
             json!([{"joint":"Hips","rotation":"additive","position":"excluded","primary":2,"skip_in_look":false},
                    {"joint":"Hand","rotation":"override","position":"override","primary":0,"skip_in_look":true}])
         );
+        assert_eq!(rig["limbs"], json!([
+            {"handle":"Left","solver":"3BAS","root":"LS","end_effector":"LH"},
+            {"handle":"Right","solver":"3BAS","root":"RS","end_effector":"RH"}
+        ]));
         let order: Vec<&str> = rig["ik_targets"].as_array().unwrap().iter().map(|t| t["end_effector"].as_str().unwrap()).collect();
         assert_eq!(order, ["RH", "LH"], "the file's order, without a limb that is not defined");
         assert_eq!(rig["grips"][0]["helpers"], json!(["L_IkGripTarget_HumanFemale", "L_IkGripTarget", "IkGripTarget"]));

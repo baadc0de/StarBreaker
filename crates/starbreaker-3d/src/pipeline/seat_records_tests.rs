@@ -81,3 +81,23 @@ fn entrance_preserves_authored_conditions_and_follows_shared_interaction() {
     assert_eq!(decoded["enter"]["attachment"]["bone"], "sit_helper");
     assert!(decoded["exit"].is_null());
 }
+
+#[test]
+fn actor_ik_preserves_blend_and_alignment() {
+    let source = Value::Object {
+        type_name: "AnimationControlActorIK",
+        record_id: None,
+        fields: vec![
+            ("limb", Value::String("TestLeg")),
+            ("bone", Value::String("contact")),
+            ("blendTime", Value::Float(0.25)),
+            ("alignEndEffector", Value::Bool(false)),
+        ],
+    };
+    assert_eq!(
+        actor_ik(&source),
+        Some(json!({
+            "limb": "TestLeg", "bone": "contact", "blend_time": 0.25, "align_end_effector": false
+        }))
+    );
+}

@@ -3855,6 +3855,7 @@ The additive top-level `player` object is:
     overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
+          limbs: [{handle, solver, root, end_effector}],
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
           grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint},
     breathing: {style: AudioBreathStyle, shoulder_joint,
@@ -3934,6 +3935,7 @@ to its middle one, on top of the pose below), `override` or `excluded`; `skip_in
 joints are left alone by a look pose. `direction_joint` is the joint whose forward axis is
 the direction a pose of the clip stands for; the last `head_joints` joints up to it share what is still
 missing to the wanted direction. `aim_poses.layer` is the component's `aimIKLayer`.
+`limbs` is the body's `LimbIK_Definition` from its skeleton parameters.
 `ik_targets` are the animation-driven limb solutions in their order of evaluation: the
 limb from `root` to `end_effector` goes to the joint `target` by the weight that the joint
 `weight` carries (its position's native X). `grips` name the targets that a held weapon
@@ -4209,6 +4211,18 @@ interaction's display name when the point authors a nonempty localization key.
 `seat` describes an `SCItemSeatParams` child. It includes its class,
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
+`seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
+`{limb, bone, blend_time, align_end_effector}` entries. The bone belongs to the
+child that declares the binding. The limb handle resolves against `player.rig.limbs`.
+An older seat entry carries the limb and bone alone.
+
+`seat_joint_controls` carries linear player-input curves on a child with actor
+IK targets. Each curve names its joint, variable and native axis (0?2 for X?Z),
+plus whether it drives rotation or translation. It carries the input endpoints
+(`from_start`, `from_end`), output endpoints (`to_start`, `to_end`, in degrees
+or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
+`interpolation` type and `time` in seconds.
+
 `can_drive` is read from the vehicle XML's user FlightController priority
 routing. A missing routing definition leaves it null. The dashboard's port is
 resolved through the seat controller's usable group tags and used to annotate

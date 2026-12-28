@@ -14,6 +14,8 @@ pub(crate) struct ChildSeatRecords {
     pub interaction_points: Vec<InteractionPoint>,
     pub seat: Option<Json>,
     pub access: Option<Json>,
+    pub actor_iks: Vec<Json>,
+    pub joint_controls: Vec<Json>,
 }
 
 fn string<'a>(value: &Value<'a>, key: &str) -> Option<&'a str> {
@@ -61,7 +63,60 @@ fn camera(db: &Database, camera: &Value) -> Option<Json> {
     }))
 }
 
-fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&SeatRoute>) -> Json {
+fn actor_ik(value: &Value) -> Option<Json> {
+    Some(json!({
+        "limb": string(value, "limb")?,
+        "bone": string(value, "bone")?,
+        "blend_time": field(value, "blendTime").and_then(number),
+        "align_end_effector": field(value, "alignEndEffector").and_then(boolean),
+    }))
+}
+
+fn input_curve(joint: &str, axis: usize, rotation: bool, value: &Value) -> Option<Json> {
+    let variable = field(value, "variable")?;
+    let Value::Object { type_name: "AnimationPlayerInputVariable", .. } = variable else {
+        return None;
+    };
+    let range = field(variable, "range")?;
+    let interpolation = field(variable, "defaultInterpolation");
+    let num = |object, key| field(object, key).and_then(number).filter(|n| n.is_finite());
+    let (start, end) = if rotation {
+        ("toStartAngle", "toEndAngle")
+    } else {
+        ("toStartOffset", "toEndOffset")
+    };
+    Some(json!({
+        "joint": joint,
+        "axis": axis,
+        "rotation": rotation,
+        "variable": string(variable, "name")?,
+        "from_start": num(value, "fromStartValus")?,
+        "from_end": num(value, "fromEndValus")?,
+        "to_start": num(value, start)?,
+        "to_end": num(value, end)?,
+        "minimum": num(range, "minimum")?,
+        "maximum": num(range, "maximum")?,
+        "default": num(variable, "defaultValue")?,
+        "interpolation": interpolation.and_then(|i| string(i, "type")),
+        "time": interpolation.and_then(|i| num(i, "timeRange")),
+    }))
+}
+
+fn joint_controls(controller: &Value) -> Vec<Json> {
+    let mut curves = Vec::new();
+    for control in array(controller, "AnimationJointControls") {
+        for movement in array(control, "movements") {
+            let Some(joint) = string(movement, "joint") else { continue };
+            for (key, rotation) in [("rotations", true), ("translations", false)] {
+                curves.extend(array(movement, key).iter().enumerate()
+                    .filter_map(|(axis, value)| input_curve(joint, axis, rotation, value)));
+            }
+        }
+    }
+    curves
+}
+
+fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&SeatRoute>, iks: &[Json]) -> Json {
     let class_tag = query(
         db,
         record,
@@ -82,20 +137,6 @@ fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&Seat
         .filter(|tag| !tag.is_empty())
         .map(str::to_string)
         .collect();
-    let iks: Vec<_> = query(
-        db,
-        record,
-        "Components[SAnimationControllerParams].AnimationControlActorIKs",
-    )
-    .into_iter()
-    .flat_map(|value| match value {
-        Value::Array(items) => items,
-        _ => Vec::new(),
-    })
-    .filter_map(|value| {
-        Some(json!({"limb": string(&value, "limb")?, "bone": string(&value, "bone")?}))
-    })
-    .collect();
     let usable = query(db, record, "Components[SActorUsableParams]").map(|value| {
         let exit = array(&value, "useSlots").iter()
             .flat_map(|slot| array(slot, "useChannelInstances"))
@@ -282,8 +323,17 @@ pub(crate) fn loadout_children(
             let routed = (port.len() == 1)
                 .then(|| port[0].to_ascii_lowercase())
                 .and_then(|name| routing.get(&name));
+            let controller = query(db, record, "Components[SAnimationControllerParams]");
+            let actor_iks: Vec<_> = controller.as_ref()
+                .into_iter()
+                .flat_map(|c| array(c, "AnimationControlActorIKs"))
+                .filter_map(actor_ik)
+                .collect();
+            let joint_controls = controller.as_ref().filter(|_| !actor_iks.is_empty())
+                .map(joint_controls).unwrap_or_default();
             let seat = query(db, record, "Components[SCItemSeatParams]")
-                .map(|seat| seat_json(db, record, &seat, routed));
+                .map(|seat| seat_json(db, record, &seat, routed, &actor_iks));
+            let actor_iks = if seat.is_some() { Vec::new() } else { actor_iks };
             let access = query(db, record, "Components[SCItemSeatAccessParams]").map(|access| {
                 let port = port
                     .iter()
@@ -295,6 +345,8 @@ pub(crate) fn loadout_children(
                 interaction_points: points,
                 seat,
                 access,
+                actor_iks,
+                joint_controls,
             }
         })
         .collect();
