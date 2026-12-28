@@ -1874,8 +1874,8 @@ Each `*.materials.json` sidecar preserves:
   `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
   that the game shader declares for this submaterial's shader family and
   `StringGenMask` flags. The game uses these for a parameter the `.mtl` leaves
-  out. It is written only with shader graphs on (it needs the shader cache; every CLI and app export since WOR-2508),
-  only on the material sidecars of authored projectors
+  out. The exporter reads it from the shader cache even when graph translation is disabled.
+  It is written only on the dedicated material sidecars of authored projectors
   (`interiors[].projectors[].material_sidecar`, see
   [Projector composition fields](#projector-composition-fields-wor-1065)), and
   only when the family source decodes and declares at least one default.

@@ -1890,6 +1890,11 @@ pub(crate) fn write_decomposed_export(
     // and each BC6H decode + EXR encode is expensive.
     let mut gobo_export_cache: HashMap<String, Option<String>> = HashMap::new();
     let mut probe_cube_cache = env_probes::CubeCache::new();
+    // Projected decals use shader-declared parameters even in exports without translated graphs.
+    let mut projector_defaults = (!opts.shader_graphs && !opts.ui_only_files
+        && input.interiors.containers.iter().any(|container| !container.projectors.is_empty()))
+        .then(|| crate::shader_graph::ShaderGraphs::for_export(p4k, None, opts.threads))
+        .and_then(|result| result.map_err(|why| log::warn!("projector defaults: not written: {why}")).ok());
     let mut interior_records = Vec::with_capacity(input.interiors.containers.len());
     let mut audio_classes = crate::decomposed_audio::AudioClasses::default();
     let mut interior_placement_elapsed = std::time::Duration::ZERO;
@@ -2332,7 +2337,8 @@ pub(crate) fn write_decomposed_export(
                         &mut files, p4k, &mut png_cache, &mut texture_cache, &mut ddna_status_cache,
                         &mut roughness_cache, &palettes_manifest_path, &fallback_name, &source, &source,
                         &materials, &indices, opts.texture_mip, existing_asset_paths, &mut mtl_cache,
-                        opts.texture_container, shader_graphs.as_mut(), true, opts.reuse_existing_sidecars,
+                        opts.texture_container, shader_graphs.as_mut().or(projector_defaults.as_mut()),
+                        true, opts.shader_graphs, opts.reuse_existing_sidecars,
                     );
                     normalize_material_source_for_manifest(p4k, &path)
                 });
@@ -3140,7 +3146,7 @@ fn write_material_sidecar(
         files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
         palettes_manifest_path, fallback_name, geometry_path, material_path, materials,
         original_indices, texture_mip, existing_asset_paths, mtl_cache, texture_container,
-        shader_graphs, false, reuse_existing,
+        shader_graphs, false, true, reuse_existing,
     )
 }
 
@@ -3195,8 +3201,8 @@ fn write_holo_card_sidecars(
 
 /// [`write_material_sidecar`], and with `declared_defaults` each submaterial also
 /// gets `declared_param_defaults`: the parameter defaults its game shader declares
-/// for its flags (only with shader graphs on, which opens the shader cache). A
-/// projected Decal reads unauthored parameters from these, as the game does.
+/// for its flags. Projectors use a distinct sidecar so a mesh sharing their
+/// source material cannot supply a sidecar without the defaults.
 /// With `reuse_existing` ([`ExportOptions::reuse_existing_sidecars`]) a
 /// sidecar in `existing_asset_paths` is named and not made again.
 #[allow(clippy::too_many_arguments)]
@@ -3219,6 +3225,7 @@ fn write_material_sidecar_with(
     texture_container: TextureContainer,
     shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
     declared_defaults: bool,
+    translate: bool,
     reuse_existing: bool,
 ) -> String {
     let source_material_path = canonical_material_source_path(
@@ -3228,8 +3235,11 @@ fn write_material_sidecar_with(
         geometry_path,
         mtl_cache,
     );
-    let relative_path =
+    let mut relative_path =
         material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip);
+    if declared_defaults {
+        relative_path = insert_stem_suffix(&relative_path, "_projector");
+    }
     let (sidecar_materials, sidecar_original_indices) = canonical_sidecar_materials_from_source(
         p4k,
         &source_material_path,
@@ -3284,8 +3294,10 @@ fn write_material_sidecar_with(
         if declared_defaults {
             add_declared_param_defaults(&mut value, p4k, shader_graphs, &sidecar_materials);
         }
-        add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
-        shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
+        if translate {
+            add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
+            shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
+        }
     }
     insert_json_file(files, relative_path, value)
 }
