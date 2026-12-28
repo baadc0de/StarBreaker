@@ -1,7 +1,7 @@
 //! Shared full/sparse extraction of one rig's clips: its chrparams events paired with the
 //! tracks database (.dba) entries or loose CAF files their paths name. `load_tracks_database`
 //! and `loose_caf_clips` are the two sources every consumer of that pairing reads from.
-use super::matching::{ClipOrigin, caf_anchored_remap};
+use super::matching::{ClipOrigin, bind_database_wildcards, caf_anchored_remap};
 use super::serialise::{annotate_animation_json_source, database_to_animations_json};
 use super::{AnimationClip, AnimationDatabase, pose::bone_name_hash};
 use crate::error::Error;
@@ -17,6 +17,7 @@ pub fn extract_animations_for_skeleton_json(
         skeleton_path,
         include_unmatched_dba_blocks,
         false,
+        None,
     )
 }
 
@@ -25,6 +26,7 @@ pub(crate) fn extract_skeleton_json(
     skeleton_path: &str,
     include_unmatched_dba_blocks: bool,
     endpoints: bool,
+    controller: Option<&super::AnimationControllerSource>,
 ) -> Result<Option<serde_json::Value>, Error> {
     let mut candidate_paths = Vec::new();
     if let Some(path) = swap_extension(skeleton_path, ".chrparams") {
@@ -111,6 +113,13 @@ pub(crate) fn extract_skeleton_json(
     }
     let dba_path = chrparams.tracks_database.clone();
     let db = load_tracks_database(p4k, &chrparams, endpoints)?;
+    if !db.clips.is_empty() && !chrparams.wildcard_rules.is_empty() {
+        if let Some(controller) = controller {
+            if let Ok(requested) = super::mannequin::requested_animation_names(p4k, controller) {
+                bind_database_wildcards(&mut chrparams, &db, &requested.into_iter().collect::<Vec<_>>());
+            }
+        }
+    }
     let paired = caf_anchored_remap(&db, &chrparams, include_unmatched_dba_blocks, |caf_path| {
         loose_caf_clips(p4k, caf_path, endpoints)
     });
@@ -299,7 +308,7 @@ mod tests {
     #[test]
     fn unusable_loose_caf_costs_its_own_event_only() {
         // `loose.chrparams` names a good CAF, a stored non-CAF and a CAF stored nowhere.
-        let value = extract_skeleton_json(&rigs(), "Objects/synthetic/loose.chr", true, false)
+        let value = extract_skeleton_json(&rigs(), "Objects/synthetic/loose.chr", true, false, None)
             .unwrap()
             .unwrap();
         let names: Vec<&str> = value

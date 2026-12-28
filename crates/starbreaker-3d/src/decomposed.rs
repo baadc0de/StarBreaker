@@ -2424,7 +2424,9 @@ pub(crate) fn write_decomposed_export(
             if let Some(controller) = dashboard_controllers.get(source.owner_entity.as_str()) {
                 source.controller = Some(controller.clone());
             }
-            for clip in crate::animation::rig_sources::read_source_clips(p4k, &source, false).into_iter().flatten() {
+            for clip in crate::animation::rig_sources::read_source_clips(
+                p4k, &source, false, input.root_animation_controller.as_ref(),
+            ).into_iter().flatten() {
                 collection.append(&source, clip);
             }
         }
