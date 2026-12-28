@@ -67,31 +67,22 @@ pub(crate) fn rig_sources(
     sources
 }
 
-/// Malformed/missing rig animation data must not hide other rigs' clips.
+/// Malformed/missing rig animation data must not hide other rigs' clips or this controller's sounds.
 pub(crate) fn read_source_clips(
     p4k: &MappedP4k,
     source: &RigSource,
     endpoints: bool,
     root_controller: Option<&super::AnimationControllerSource>,
-) -> Option<Vec<Value>> {
+) -> (Option<Vec<Value>>, Vec<Value>) {
     let controller = source.controller.as_ref().or_else(|| if source.is_root { root_controller } else { None });
-    match super::extraction::extract_skeleton_json(
+    let mut clips = match super::extraction::extract_skeleton_json(
         p4k,
         &source.skeleton_path,
         source.is_root,
         endpoints,
         controller,
     ) {
-        Ok(Some(Value::Array(mut clips))) => {
-            if let Some(controller) = &source.controller {
-                if let Err(error) =
-                    super::annotate_animation_fragments_json(p4k, &mut clips, controller)
-                {
-                    log::warn!("[anim] child controller {}: {error}", source.owner_entity);
-                }
-            }
-            Some(clips)
-        }
+        Ok(Some(Value::Array(clips))) => Some(clips),
         Ok(_) => None,
         Err(error) => {
             log::warn!(
@@ -100,7 +91,18 @@ pub(crate) fn read_source_clips(
             );
             None
         }
+    };
+    let mut fragments = Vec::new();
+    if let Some(controller) = &source.controller {
+        match super::mannequin::annotate_fragments_and_collect_sounds(p4k, clips.as_deref_mut().unwrap_or_default(), controller) {
+            Ok(options) => fragments = options,
+            Err(error) => log::warn!("[anim] child controller {}: {error}", source.owner_entity),
+        }
+        for fragment in &mut fragments {
+            fragment["owner_entity"] = Value::String(source.owner_entity.clone());
+        }
     }
+    (clips, fragments)
 }
 
 /// The animation one rig contributes to a clip: its rig, own frame rate, own length and own
