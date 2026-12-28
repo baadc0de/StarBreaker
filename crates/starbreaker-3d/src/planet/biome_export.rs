@@ -7,7 +7,7 @@ use starbreaker_p4k::MappedP4k;
 
 use super::biome::{Biome, BiomeLayer, BiomeMesh, MeshFacts, read_mesh};
 use crate::Error;
-use crate::decomposed::{LooseTextures, TextureFlavor, package_scene_path};
+use crate::decomposed::{GlossFile, LooseTextures, package_scene_path};
 use crate::pipeline::{DecomposedExport, ExportOptions, ExportedFile, ExportedFileKind, PlacedMesh, placed_meshes_to_decomposed};
 
 /// Space between two meshes of the scene, metres.
@@ -28,7 +28,9 @@ struct LayerFiles {
     index: usize,
     diffuse: Option<String>,
     normal: Option<String>,
-    smoothness: Option<String>,
+    /// `smoothness` or `roughness`, whichever the file holds; neither key without one.
+    #[serde(flatten)]
+    gloss: Option<GlossFile>,
     height: Option<String>,
     medium_normal: Option<String>,
 }
@@ -91,11 +93,11 @@ fn layer_files(layer: &BiomeLayer, textures: &mut LooseTextures) -> LayerFiles {
     let sources = &layer.textures;
     LayerFiles {
         index: layer.index,
-        diffuse: textures.export(&sources.diffuse, TextureFlavor::Generic),
-        normal: textures.export(&sources.normal, TextureFlavor::Normal),
-        smoothness: textures.export(&sources.normal, TextureFlavor::Roughness),
-        height: textures.export(&sources.height, TextureFlavor::Generic),
-        medium_normal: sources.medium_normal.as_deref().and_then(|source| textures.export(source, TextureFlavor::Normal)),
+        diffuse: textures.picture(&sources.diffuse),
+        normal: textures.normal(&sources.normal),
+        gloss: textures.gloss(&sources.normal),
+        height: textures.picture(&sources.height),
+        medium_normal: sources.medium_normal.as_deref().and_then(|source| textures.normal(source)),
     }
 }
 
@@ -122,7 +124,20 @@ fn side_by_side(bounds: &[([f32; 3], [f32; 3])]) -> Vec<[f32; 3]> {
 
 #[cfg(test)]
 mod tests {
-    use super::side_by_side;
+    use super::{GlossFile, LayerFiles, side_by_side};
+
+    #[test]
+    fn a_layer_names_its_gloss_by_what_the_file_holds() {
+        let layer = |gloss| {
+            let none = LayerFiles { index: 3, diffuse: None, normal: None, gloss, height: None, medium_normal: None };
+            let mut json = serde_json::to_value(none).unwrap();
+            json.as_object_mut().unwrap().retain(|_, value| value.is_string());
+            json
+        };
+        assert_eq!(layer(Some(GlossFile::Smoothness("a.dds".into()))), serde_json::json!({ "smoothness": "a.dds" }));
+        assert_eq!(layer(Some(GlossFile::Roughness("a.png".into()))), serde_json::json!({ "roughness": "a.png" }));
+        assert_eq!(layer(None), serde_json::json!({}));
+    }
 
     #[test]
     fn meshes_stand_on_the_ground_and_apart() {

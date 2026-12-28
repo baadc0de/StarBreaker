@@ -73,7 +73,7 @@ impl DecomposedInput {
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum TextureFlavor {
+enum TextureFlavor {
     Generic,
     Normal,
     Roughness,
@@ -4940,8 +4940,18 @@ pub(crate) fn texture_png(
     ))
 }
 
-/// Textures that no material names (the ground layers of a planet), each as the package file that a material slot
-/// would get.
+/// The package file made of the alpha part of a `_ddna` texture, by what it holds (see [`ddna_roughness_texture_ref`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GlossFile {
+    /// DDS: the game's smoothness, in R.
+    Smoothness(String),
+    /// PNG: √(1 − smoothness), grey.
+    Roughness(String),
+}
+
+/// Textures that no material names (the ground layers of a planet), each as the package file that a material would
+/// get.
 pub(crate) struct LooseTextures<'a> {
     p4k: &'a MappedP4k,
     mip: u32,
@@ -4949,6 +4959,7 @@ pub(crate) struct LooseTextures<'a> {
     files: OutputFiles,
     png_cache: PngCache,
     known: HashMap<(String, TextureFlavor, TextureContainer), String>,
+    gloss: HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
 }
 
 impl<'a> LooseTextures<'a> {
@@ -4960,11 +4971,41 @@ impl<'a> LooseTextures<'a> {
             files: OutputFiles::new(),
             png_cache: PngCache::new(),
             known: HashMap::new(),
+            gloss: HashMap::new(),
         }
     }
 
-    /// The package path of an archive texture; `None` when the archive has none of that kind there.
-    pub(crate) fn export(&mut self, source: &str, flavor: TextureFlavor) -> Option<String> {
+    /// The package path of a picture; `None`, here and below, when the archive has none of that kind there.
+    pub(crate) fn picture(&mut self, source: &str) -> Option<String> {
+        self.export(source, TextureFlavor::Generic)
+    }
+
+    pub(crate) fn normal(&mut self, source: &str) -> Option<String> {
+        self.export(source, TextureFlavor::Normal)
+    }
+
+    /// The smoothness or roughness of a `_ddna` texture.
+    pub(crate) fn gloss(&mut self, source: &str) -> Option<GlossFile> {
+        let (reference, _) = export_ddna_roughness_asset_with_status(
+            &mut self.files,
+            self.p4k,
+            &mut self.known,
+            &mut self.gloss,
+            &mut RoughnessCache::new(),
+            source,
+            self.mip,
+            None,
+            self.container,
+        );
+        let reference = reference?;
+        Some(if reference.packed_texture_format.as_deref() == Some("smoothness") {
+            GlossFile::Smoothness(reference.export_path)
+        } else {
+            GlossFile::Roughness(reference.export_path)
+        })
+    }
+
+    fn export(&mut self, source: &str, flavor: TextureFlavor) -> Option<String> {
         export_texture_asset(
             &mut self.files, self.p4k, &mut self.png_cache, &mut self.known, source, flavor, self.mip, None, self.container,
         )

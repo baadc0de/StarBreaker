@@ -64,7 +64,7 @@ writes them.
 | Key | Value |
 | --- | --- |
 | `biome` | The biome as the planet's `.ale` and the object presets (`.opr`) describe it: its cells in the climate tables, colours, `layers` with their archive textures, and `presets` with groups, limits and placement rules. |
-| `layer_files` | For each of `biome.layers`, in their order: the package paths of `diffuse`, `normal`, `smoothness`, `height` and `medium_normal`; `null` where the archive has no such texture. |
+| `layer_files` | For each of `biome.layers`, in their order: the package paths of `diffuse`, `normal`, `height` and `medium_normal`; `null` where the archive has no such texture. The alpha part of the normal map is the same file that a material's sidecar gets, under the name of what it holds: `smoothness` (a DDS, the game's value in R) or `roughness` (a grey PNG, √(1 − smoothness): without `--dds`, or where the texture cannot be written as DDS). A layer has one of the two keys, or neither where the texture has no such part. |
 | `meshes` | Each mesh with each of its materials: `mesh`, `material` (`null`: the mesh's own), whether it is placed as `object` or `cover`, and `facts` (`own_material`, triangles of every level of detail, vertices, bounds); `facts` is `null` for a mesh that the archive lacks, and the scene leaves it out. |
 
 The format is a prototype and has no version; nothing imports it yet.
