@@ -62,6 +62,11 @@ pub(crate) fn discover_animation_sources(
             // Gear and hull geometry have no item port. A seat can supply the controller for its dashboard.
             // An ItemPort scope registers this rig with the attach host's controller.
             let controller = dashboard.filter(|_| port_path.is_some_and(|path| path.len() == 1)).cloned().or(controller);
+            let shared_state_clips = if receiver_port_path.is_some() && placement.loadout_parent.is_none() {
+                super::attachable_animation::query_state_clips(db, &node.record)
+            } else {
+                Default::default()
+            };
             sources.push(RigSource {
                 owner_entity: node.entity_name.clone(),
                 skeleton_path: path,
@@ -69,6 +74,7 @@ pub(crate) fn discover_animation_sources(
                 namespace,
                 controller,
                 receiver_port_path,
+                shared_state_clips,
             });
         }
     }
@@ -94,6 +100,7 @@ pub(crate) fn discover_animation_sources(
                         is_root: false,
                         controller: Some(controller),
                         receiver_port_path: None,
+                        shared_state_clips: Default::default(),
                     });
                 }
             }

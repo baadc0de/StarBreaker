@@ -178,6 +178,7 @@ mod tests {
                 RigSource {
                     controller: None,
                     receiver_port_path: None,
+                    shared_state_clips: Default::default(),
                     owner_entity: "broken".into(),
                     skeleton_path: "Objects/synthetic/broken.chr".into(),
                     is_root: true,
@@ -186,6 +187,7 @@ mod tests {
                 RigSource {
                     controller: None,
                     receiver_port_path: None,
+                    shared_state_clips: Default::default(),
                     owner_entity: "good".into(),
                     skeleton_path: "Objects/synthetic/good.chr".into(),
                     is_root: true,
@@ -218,6 +220,7 @@ mod tests {
             vec![RigSource {
                 controller: None,
                 receiver_port_path: None,
+                shared_state_clips: Default::default(),
                 owner_entity: "mixed".into(),
                 skeleton_path: "Objects/synthetic/mixed.chr".into(),
                 is_root: true,

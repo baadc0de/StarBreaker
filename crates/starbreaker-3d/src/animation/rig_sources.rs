@@ -7,7 +7,7 @@
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use starbreaker_p4k::MappedP4k;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone)]
 pub(crate) struct RigSource {
@@ -18,6 +18,8 @@ pub(crate) struct RigSource {
     pub controller: Option<super::AnimationControllerSource>,
     /// An independent loadout character, identified by its exact port path in the scene.
     pub receiver_port_path: Option<Vec<String>>,
+    /// Only these clips follow a vehicle-wide state rather than their own port.
+    pub shared_state_clips: HashSet<String>,
 }
 
 /// A compact ID leaves room for the action in the sidecar's ustar filename.
@@ -46,6 +48,7 @@ pub(crate) fn rig_sources(
             namespace: None,
             controller: None,
             receiver_port_path: None,
+            shared_state_clips: HashSet::new(),
         });
     }
     sources.extend(
@@ -54,6 +57,7 @@ pub(crate) fn rig_sources(
             .map(|(owner_entity, skeleton_path)| RigSource {
                 controller: None,
                 receiver_port_path: None,
+                shared_state_clips: HashSet::new(),
                 namespace: namespace_children.then(|| owner_entity.clone()),
                 owner_entity,
                 skeleton_path,
@@ -149,12 +153,25 @@ pub(crate) struct ClipCollection {
     pub clips: Vec<CollectedClip>,
     indices: HashMap<String, usize>,
 }
+
+fn clip_routing<'a>(
+    namespace: Option<&'a str>,
+    receiver: Option<&'a [String]>,
+    vehicle_action: bool,
+) -> (Option<&'a str>, Option<&'a [String]>) {
+    // An authored controller or attach host keeps its own scope.
+    (namespace, receiver.filter(|_| namespace.is_some() || !vehicle_action))
+}
+
 impl ClipCollection {
     pub fn append(&mut self, source: &RigSource, mut clip: Value) {
         let original = clip["name"].as_str().unwrap_or("").to_owned();
-        let port_namespace = source.receiver_port_path.as_deref()
+        let (namespace, receiver) = clip_routing(
+            source.namespace.as_deref(), source.receiver_port_path.as_deref(), source.shared_state_clips.contains(&original),
+        );
+        let port_namespace = receiver
             .map(|path| rig_namespace(&source.owner_entity, &source.skeleton_path, Some(path)));
-        let name = match source.namespace.as_ref().or(port_namespace.as_ref()) {
+        let name = match namespace.or(port_namespace.as_deref()) {
             Some(owner) if !original.is_empty() => {
                 let key = crate::decomposed::interior_clip_key(owner, &original);
                 // Resolve each controller-local animation ID in the same namespace as its clip.
@@ -174,7 +191,7 @@ impl ClipCollection {
                 clip["owner_entity"] = serde_json::json!(source.owner_entity);
                 clip["name"] = serde_json::json!(key);
                 let mut display_name = crate::decomposed::humanize_animation_label(&source.owner_entity, &original);
-                if let Some(path) = &source.receiver_port_path {
+                if let Some(path) = receiver {
                     display_name.push_str(&format!(" [{}]", path.join("/")));
                     clip["receiver_port_paths"] = serde_json::json!([path]);
                 }
@@ -249,7 +266,7 @@ impl ClipCollection {
                     existing.contributors.push(contributor);
                 }
             }
-            if let Some(path) = &source.receiver_port_path {
+            if let Some(path) = receiver {
                 let receiver = serde_json::json!(path);
                 if let Some(receivers) = existing.value.get_mut("receiver_port_paths").and_then(Value::as_array_mut) {
                     if !receivers.contains(&receiver) { receivers.push(receiver); }
@@ -276,6 +293,44 @@ impl ClipCollection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clip_routing_by_authored_receiver() {
+        let mount = ["mount".into()];
+        let port = Some(mount.as_slice());
+        for (kind, namespace, receiver, vehicle_action, expected) in [
+            ("hull or landing system", None, None, false, (None, None)),
+            ("seat dashboard", None, None, false, (None, None)),
+            ("item controller", Some("item"), None, false, (Some("item"), None)),
+            ("vehicle ItemPort scope", None, None, false, (None, None)),
+            ("child ItemPort scope", Some("host"), port, false, (Some("host"), port)),
+            ("parent gear action", None, port, true, (None, None)),
+            ("sibling power action", None, port, true, (None, None)),
+            ("independent action on the same item", None, port, false, (None, port)),
+        ] {
+            assert_eq!(clip_routing(namespace, receiver, vehicle_action), expected, "{kind}");
+        }
+    }
+
+    #[test]
+    fn only_state_driven_clips_on_the_item_stay_shared() {
+        let mut sources = rig_sources(Some(("ship".into(), "root.chr".into())),
+            [("left".into(), "left.chr".into()), ("right".into(), "right.chr".into())]);
+        let mut clips = ClipCollection::default();
+        for source in &mut sources[1..] {
+            source.receiver_port_path = Some(vec![source.owner_entity.clone()]);
+            source.shared_state_clips.insert("deploy".into());
+            for name in ["deploy", "open"] {
+                clips.append(source, serde_json::json!({"name":name, "bones":{"0x1":{}}}));
+            }
+        }
+        assert_eq!(clips.clips.len(), 3);
+        assert_eq!(clips.clips[0].value["name"], "deploy");
+        assert_eq!(clips.clips[0].contributors, ["left", "right"]);
+        assert!(clips.clips[0].value.get("receiver_port_paths").is_none());
+        assert!(clips.clips[1..].iter().all(|clip| clip.value["name"].as_str().unwrap().ends_with("__open")));
+    }
+
     #[test]
     fn child_fragment_animation_ids_follow_namespaced_clip() {
         let source =

@@ -2801,6 +2801,7 @@ Known gaps of the pairing (flagged, not worked around):
   several loses the events stored in the others.
 - The Blender addon ignores `sources`: it times every channel by the clip-level
   `fps` / `frame_count` and anchors it on the clip-level start pose.
+- The Blender addon ignores `receiver_port_paths`, so mounts with the same mesh can animate together.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
@@ -2828,10 +2829,14 @@ DataCore geometry-path relationship; conflicting controller definitions are
 left unresolved. Interior clips are keyed per geometry, so every placement of
 that geometry (each a rig of its own) shares them.
 
-A controller-less vehicle loadout rig has an independent character at its
-`children[].port_path`. Its clip ID includes that full path in the namespace
-hash, so two mounts of the same item receive distinct clips. The optional
-`receiver_port_paths` in the index and sidecar lists the receiving instances.
+A controller-less vehicle loadout rig's independent clips use its full
+`children[].port_path` in the namespace hash, so two mounts of the same item
+receive distinct clips. The optional `receiver_port_paths` in the index and
+sidecar lists the receiving instances. For items attached directly to the
+vehicle, states driven by a Parent modifier or a Sibling modifier by item type
+keep the shared ID for the clips their entry actions play. These are the clips
+named by a sequencer skeleton task or by an animation joint control whose
+variable the state sets. The item's other clips keep their port namespace.
 Rigs registered in an `ItemPort` scope share clip names within their attach host.
 Two hosts on different ports use distinct namespaces, even when they share a class.
 The label identifies the rig, action and port. Hull geometry, the gear in the
