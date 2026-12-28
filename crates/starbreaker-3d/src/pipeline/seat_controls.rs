@@ -1,6 +1,5 @@
 //! Authored vehicle seat controls. Role and dashboard links come from
 //! controller priority groups and tags, independent of loadout port names.
-use super::interior_interactions::query;
 use serde_json::Value as Json;
 use starbreaker_cryxml::{CryXml, CryXmlNode};
 use starbreaker_datacore::{Database, query::{record_json::value_to_json, value::Value}, types::Record};
@@ -204,14 +203,22 @@ pub(crate) fn load(
         .keys()
         .map(|port| (port.clone(), route(&ports, port)))
         .collect();
-    if let Some(Value::Array(entries)) = query(db, vehicle, "Components[SItemPortContainerComponentParams].Ports") {
-        let entries: Vec<_> = entries.iter().map(value_to_json).collect();
-        let data = collect_data_ports(entries.iter());
-        for port in data.keys() {
-            let existing = routes.entry(port.clone()).or_default();
-            if existing.can_drive.is_none() {
-                *existing = route(&data, port);
-            }
+    let path = db.compile_path::<Value>(vehicle.struct_id(), "Components[SItemPortContainerComponentParams].Ports");
+    let entries = path.and_then(|path| db.query_no_references(&path, vehicle));
+    let entries = match entries {
+        Ok(entries) => entries,
+        Err(error) => {
+            log::warn!("Seat ports of {}: {error}", db.resolve_string2(vehicle.name_offset));
+            return routes;
+        }
+    };
+    // The groups are inline. Following item references can load the entire vehicle graph.
+    let ports: Vec<_> = entries.iter().map(value_to_json).collect();
+    let data = collect_data_ports(ports.iter());
+    for port in data.keys() {
+        let existing = routes.entry(port.clone()).or_default();
+        if existing.can_drive.is_none() {
+            *existing = route(&data, port);
         }
     }
     routes
