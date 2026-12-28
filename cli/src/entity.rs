@@ -150,7 +150,7 @@ fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Re
                 continue;
             }
 
-            let spelled = path
+            let relative = path
                 .strip_prefix(output_root)
                 .map_err(|_| {
                     CliError::InvalidInput(format!(
@@ -159,14 +159,12 @@ fn collect_existing_decomposed_assets(output_root: &Path, p4k: &MappedP4k) -> Re
                     ))
                 })?
                 .to_string_lossy()
-                .replace('\\', "/");
-            let relative = spelled.to_ascii_lowercase();
+                .replace('\\', "/")
+                .to_ascii_lowercase();
             if !existing_asset_matches_source_mtime(&path, p4k, &relative)? {
                 continue;
             }
-            // In lower case to be found, and as the disk spells it to be named.
             existing.insert(relative);
-            existing.insert(spelled);
         }
     }
 
