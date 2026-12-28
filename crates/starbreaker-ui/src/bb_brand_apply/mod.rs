@@ -31,6 +31,24 @@ pub(crate) const STYLED_PARAMS_KEY: &str = "_StyledParams_";
 /// modifier does not override it, as the engine sets bound fields over the stylesheet (WP-I1 fix pass).
 pub(crate) const BOUND_IS_ACTIVE_KEY: &str = "_BoundIsActive_";
 
+/// Raw object of the fields that the styles of a canvas around a node's own set on it (`"<modifier type>:<field>"` ->
+/// true): a kit sheet, which is part of the component's own canvas, leaves them alone ([`FieldRank`]).
+pub(crate) const HOST_STYLED_FIELDS_KEY: &str = "_HostStyledFields_";
+
+/// Where a sheet stands to a widget standard's kit sheets. The game styles a node with its own canvas (a component
+/// template with its kit sheet is one) and then with each canvas around it, so an outer canvas's value stands
+/// (StarCitizen.exe 4.10.201.48085 sub_1422f1fb0). The kit is applied again after the outer canvases here, for the
+/// states known only then; the record of their fields keeps the order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FieldRank {
+    /// A list of a canvas that holds the component (shared sheet, embedded, brand or default entries).
+    Host,
+    /// A widget standard's own look: its kit sheet, its embedded and runtime entries.
+    Component,
+    /// Neither: the canvas's `style` record, which the game applies before every other list.
+    Base,
+}
+
 mod colors;
 mod conditions;
 mod modifiers;
@@ -116,6 +134,7 @@ pub fn apply_brand_modifiers(
         TextFormatRoute::Full,
         true,
         false,
+        FieldRank::Host,
     );
 }
 
@@ -129,7 +148,7 @@ pub fn apply_scene_style_entries(
     loc_fetcher: Option<&dyn LocFetcher>,
 ) {
     let palettes = PaletteSources::uniform(palette_source);
-    apply_style_entries_gated(scene, entries, &palettes, None, loc_fetcher, None, None, TextFormatRoute::Off, false, false);
+    apply_style_entries_gated(scene, entries, &palettes, None, loc_fetcher, None, None, TextFormatRoute::Off, false, false, FieldRank::Base);
 }
 
 
@@ -137,7 +156,8 @@ pub fn apply_scene_style_entries(
 /// kernel as every legacy wrapper, but the text-format route and the
 /// `__BrandIdentifier` stamp are gated EXPLICITLY by the sheet's tier instead
 /// of being inferred from the identifier prefix. `text_format_route` carries
-/// the tier-scoped route mode; `stamp_brand` is the brand-tier marker stamp.
+/// the tier-scoped route mode; `stamp_brand` is the brand-tier marker stamp;
+/// `rank` places the sheet against the kit sheets.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_style_entries_for_engine(
     scene: &mut BbScene,
@@ -151,6 +171,7 @@ pub(crate) fn apply_style_entries_for_engine(
     text_format_route: TextFormatRoute,
     stamp_brand: bool,
     shared_tier: bool,
+    rank: FieldRank,
 ) {
     let palettes = PaletteSources {
         fills: fills_palette,
@@ -167,6 +188,7 @@ pub(crate) fn apply_style_entries_for_engine(
         text_format_route,
         stamp_brand,
         shared_tier,
+        rank,
     )
 }
 
@@ -184,6 +206,7 @@ fn apply_style_entries_gated(
     text_format_route: TextFormatRoute,
     stamp_brand: bool,
     shared_tier: bool,
+    rank: FieldRank,
 ) {
     let style_probe = std::env::var("BB_A3_STYLE_PROBE").as_deref() == Ok("1");
     let record_provenance = std::env::var("SB_UI_STYLE_PROVENANCE").as_deref() == Ok("1");
@@ -349,6 +372,7 @@ fn apply_style_entries_gated(
                 palettes,
                 loc_fetcher,
                 shared_tier,
+                rank,
                 record_provenance.then_some(style_identifier.unwrap_or("?")),
             );
             record_applied_style_entry(node, entry);
@@ -364,7 +388,7 @@ fn apply_style_entries_gated(
                     entry.get("name").and_then(|v| v.as_str()).unwrap_or("?")
                 );
             }
-            apply_entry_text_format_modifiers(entry, node, palettes, loc_fetcher);
+            apply_entry_text_format_modifiers(entry, node, palettes, loc_fetcher, rank);
             record_applied_style_entry(node, entry);
         }
         // The node's own authored `inlineStyles` are the FINAL cascade stage
@@ -390,6 +414,7 @@ fn apply_style_entries_gated(
                 palettes,
                 loc_fetcher,
                 false,
+                FieldRank::Base,
                 record_provenance.then_some(style_identifier.unwrap_or("?")),
             );
             if sets_font_size
@@ -484,6 +509,7 @@ fn apply_entry_text_format_modifiers(
     node: &mut BbNode,
     palettes: &PaletteSources<'_>,
     loc_fetcher: Option<&dyn LocFetcher>,
+    rank: FieldRank,
 ) {
     let Some(modifiers) = entry.get("modifiers").and_then(|v| v.as_array()) else {
         return;
@@ -492,6 +518,9 @@ fn apply_entry_text_format_modifiers(
     for modifier in modifiers {
         if is_text_format_modifier(modifier) {
             apply_modifier(modifier, node, palettes, loc_fetcher);
+            if rank == FieldRank::Host {
+                record_host_styled_field(node, modifier);
+            }
             if serde_json::to_string(modifier)
                 .unwrap_or_default()
                 .contains("\"FontSize\"")
@@ -521,6 +550,7 @@ fn apply_entry_text_format_modifiers(
 /// styling authority for a custom shape's intrinsic fill, so their
 /// `BackgroundColor` modifier is skipped when the shape already carries an
 /// authored background colour (see `shared_background_override_suppressed`).
+/// `rank`: a component's own sheet leaves the fields its host canvases styled alone.
 ///
 /// `provenance_pass` (Some only under `SB_UI_STYLE_PROVENANCE=1`) records, for
 /// each modifier ACTUALLY applied, `node.raw["__StyleProvenance"][field] =
@@ -533,6 +563,7 @@ fn apply_entry_modifiers(
     palettes: &PaletteSources<'_>,
     loc_fetcher: Option<&dyn LocFetcher>,
     shared_tier: bool,
+    rank: FieldRank,
     provenance_pass: Option<&str>,
 ) {
     let modifiers = match entry.get("modifiers").and_then(|v| v.as_array()) {
@@ -545,12 +576,37 @@ fn apply_entry_modifiers(
         if shared_tier && shared_background_override_suppressed(modifier, node) {
             continue;
         }
+        if rank == FieldRank::Component && host_styled_field(node, modifier) {
+            continue;
+        }
         apply_modifier(modifier, node, palettes, loc_fetcher);
+        if rank == FieldRank::Host {
+            record_host_styled_field(node, modifier);
+        }
         if let Some(pass) = provenance_pass
             && let Some(field) = provenance_field(modifier)
         {
             stamp_style_provenance(node, field, &format!("{pass}/{entry_name}"));
         }
+    }
+}
+
+/// What a modifier sets: its type and, where the type alone does not say it, its field.
+fn styled_field_key(modifier: &serde_json::Value) -> Option<String> {
+    let kind = modifier.get("_Type_")?.as_str()?.trim_start_matches("BuildingBlocks_FieldModifier");
+    Some(format!("{kind}:{}", modifier.get("field").and_then(|f| f.as_str()).unwrap_or_default()))
+}
+
+fn host_styled_field(node: &BbNode, modifier: &serde_json::Value) -> bool {
+    let Some(fields) = node.raw.get(HOST_STYLED_FIELDS_KEY) else { return false };
+    styled_field_key(modifier).is_some_and(|key| fields.get(&key).is_some())
+}
+
+fn record_host_styled_field(node: &mut BbNode, modifier: &serde_json::Value) {
+    let (Some(key), Some(raw)) = (styled_field_key(modifier), node.raw.as_object_mut()) else { return };
+    let fields = raw.entry(HOST_STYLED_FIELDS_KEY).or_insert_with(|| serde_json::json!({}));
+    if let Some(fields) = fields.as_object_mut() {
+        fields.insert(key, serde_json::Value::Bool(true));
     }
 }
 

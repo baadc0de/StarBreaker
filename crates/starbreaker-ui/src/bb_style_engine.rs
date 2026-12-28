@@ -17,6 +17,7 @@
 //! gated on a tag a state-tag binding produced on the field
 //! (`bb_brand_apply::entry_references_binding_state_tag`, WOR-2254).
 
+use crate::bb_brand_apply::FieldRank;
 use crate::bb_loc::LocFetcher;
 use crate::bb_scene::{BbNodeId, BbScene};
 
@@ -38,7 +39,9 @@ pub enum Tier {
     /// The canvas's `embeddedStyles`.
     Embedded,
     /// Widget-standard module sheets (`sk_<brand>_*styles`) and the
-    /// expanded standards' own embedded entries.
+    /// expanded standards' own entries: the look of the component's own canvas.
+    /// Whenever they are applied, they leave the fields alone that a `Shared`,
+    /// `Embedded` or `Brand` sheet of a canvas around the component set.
     StandardModule,
     /// The empty finishing pass that guarantees node `inlineStyles` apply
     /// on canvases with no other containers.
@@ -140,6 +143,11 @@ fn apply_sheet(scene: &mut BbScene, sheet: &StyleSheet<'_>, loc_fetcher: Option<
         // custom shape's intrinsic authored fill — suppresses the emissions
         // separator recolour-to-Base; brand/embedded/inline still override.
         sheet.tier == Tier::Shared,
+        match sheet.tier {
+            Tier::Shared | Tier::Embedded | Tier::Brand => FieldRank::Host,
+            Tier::StandardModule => FieldRank::Component,
+            Tier::StyleLink | Tier::Inline => FieldRank::Base,
+        },
     );
 }
 

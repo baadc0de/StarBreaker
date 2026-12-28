@@ -73,6 +73,15 @@ Around the table above, per resolve level (`bb_resolve/standard_styles.rs`, `eng
 - **Modular-kit sheets are scoped to their standard** (pass 1 / the pipeline re-application): the
   `_buttonlargestyles`, `_buttonprimarystyles` and `_buttonsecondarystyles` sheets apply to the
   subtrees of large, primary and secondary button hosts respectively; other sheets stay scene-wide.
+- **A component's own look ranks under the canvases around it** (`bb_brand_apply::FieldRank`): the game styles a
+  node with its own canvas first (embedded entries, then the shared sheet and the entries of the brand container,
+  or of `defaultStyles` when no brand matches) and then with each canvas outwards, so the outer value stands
+  (StarCitizen.exe 4.10.201.48085 sub_1422f1fb0; sub_1422939c0 numbers the lists in that order for the default,
+  optimised path). A component template is such an inner canvas and its kit sheet the container's shared sheet.
+  Passes 5–7 therefore record the fields they set on a node, and a `StandardModule` sheet applied after them (pass 9,
+  the pipeline's re-application, a parent level) leaves those alone. The canvas `style` record (pass 4) records
+  nothing: the game applies it before every other list. The light panel's icons take `LightControl_Component`'s
+  `SizeY 0.55` over the kit's `RootIcon SizeY 1`.
 - **An `Ancestor` condition with `breakConditions`** tests one ancestor: the first that meets every break condition
   (StarCitizen.exe 4.10.201.48085 sub_1422f9160). A match on the way to it does not count, nor one beyond it; with no
   such ancestor the condition fails, and with no `conditions` its presence is enough. The text of a light panel's row
@@ -86,7 +95,9 @@ Around the table above, per resolve level (`bb_resolve/standard_styles.rs`, `eng
 
 Entries gated on a PENDING state tag (producing chain unresolvable at this
 level — a parent-injected param) are filtered out of passes 4–7 and re-run
-later as pass 2 of the PARENT level, against the then-resolved tags.
+later as pass 2 of the PARENT level, against the then-resolved tags. That holds
+for the containers the child's own passes 6 and 7 used, `defaultStyles` where no
+brand matches included (the light panel's selected row).
 Evidence: the offline chiclet's glow (mis-styled when evaluated with the
 tag assumed absent).
 

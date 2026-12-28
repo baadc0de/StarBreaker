@@ -64,11 +64,10 @@ fn is_linear_progress_meter(node: &crate::bb_scene::BbNode) -> bool {
 
 /// Apply the modular-kit component sheets (`sk_<kit>_*styles`) for
 /// `style_identifier` at [`Tier::StandardModule`]. Runs inside the resolve and
-/// AGAIN from the pipeline after the root style projection: the projection
-/// applies the weakest tiers (root `defaultStyles` + brand) sequentially last,
-/// and the engine is last-writer-wins, so without the re-application a canvas
-/// `defaultStyles` entry clobbers the kit chrome it should rank below (the
-/// transit button's Filled-state corner geometry — ledger 106).
+/// AGAIN from the pipeline after the root style projection, which applies the
+/// root's `defaultStyles` also where a brand replaces them. A field that a
+/// canvas around the component styled keeps that canvas's value
+/// (`bb_brand_apply::FieldRank`), whenever the sheet is applied.
 pub fn apply_modular_kit_sheets(
     scene: &mut BbScene,
     style_id: &str,
@@ -955,9 +954,9 @@ fn collect_late_state_style_entries(
     // pending-filtered: the SELECTED brand container (the power list item's
     // drak `PipBox_Fill_*` state entries — chrome fields resolve against the
     // fetched brand Style record, exactly like apply_brand_modifiers_with_-
-    // palette) and the canvas's embeddedStyles (the annunciator chiclet
-    // state entries; uniform record-value palette). defaultStyles are
-    // editor-time defaults — see apply_canvas_style_cascade.
+    // palette), or `defaultStyles` when no brand matches (the light panel's
+    // selected row), and the canvas's embeddedStyles (the annunciator chiclet
+    // state entries; uniform record-value palette).
     // Each pass carries the identifier of its ORIGIN container (the brand
     // container's `s_*` identifier vs the literal "embeddedStyles"), so the
     // deferred re-application keeps container-class semantics (the textfield
@@ -1021,6 +1020,12 @@ fn collect_late_state_style_entries(
                 brand.identifier.clone(),
                 crate::bb_style_engine::Tier::Brand,
             ));
+        }
+    } else if let Some(entries) = record_value.get("defaultStyles").and_then(|d| d.get("entries")).and_then(|v| v.as_array()) {
+        let entries = filter(entries);
+        if !entries.is_empty() {
+            let palette = record_value.clone();
+            passes.push((entries, palette.clone(), palette, "defaultStyles".to_string(), crate::bb_style_engine::Tier::Brand));
         }
     }
     passes
