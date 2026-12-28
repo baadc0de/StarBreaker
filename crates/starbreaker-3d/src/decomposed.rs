@@ -4505,7 +4505,7 @@ fn generated_ui_binding_path_for_stem(
         .unwrap_or_else(|| "unknown".to_string());
     let ship_name = generated_ui_ship_name(root_entity_name, root_manufacturer_id);
     format!(
-        "Data/UI/Generated/{ui_type}/{manufacturer}/{ship_name}/{asset_name}.png"
+        "{GENERATED_UI_ROOT}/{ui_type}/{manufacturer}/{ship_name}/{asset_name}.png"
     )
 }
 
@@ -5507,6 +5507,9 @@ pub(crate) enum StoredBytes {
     Streamed { len: u64 },
 }
 
+/// Where the renders of the UI bindings go in a package.
+const GENERATED_UI_ROOT: &str = "Data/UI/Generated";
+
 pub(crate) struct OutputFiles {
     files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
@@ -5523,12 +5526,17 @@ impl OutputFiles {
         Self::with_stream_root(None)
     }
     pub(crate) fn with_stream_root(stream_root: Option<std::path::PathBuf>) -> Self {
-        Self {
+        let mut files = Self {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
             material_palette_defaults: BTreeSet::new(),
             stream_root,
-        }
+        };
+        // The bindings name their renders by this path before they are stored, and a reader finds a file by its exact
+        // name: a texture that comes first with another spelling (`Data/ui/`, the Argo MOLE) follows it, not the
+        // other way round.
+        files.record_case(GENERATED_UI_ROOT);
+        files
     }
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.files.contains_key(key)
@@ -9133,6 +9141,15 @@ mod tests {
         let p2 = of.insert_canonical("Data/Foo/a.bin".to_string(), vec![1]);
         assert_eq!(p2, "Data/Foo/a.bin");
         assert_eq!(of.len(), 2);
+    }
+
+    #[test]
+    fn a_texture_under_another_spelling_does_not_move_the_rendered_panels() {
+        let mut files = OutputFiles::new();
+        let texture = files.insert_canonical("Data/ui/environmentalscreens/a.dds".to_string(), vec![1]);
+        assert_eq!(texture, "Data/UI/environmentalscreens/a.dds");
+        let render = "Data/UI/Generated/ship/argo/MOLE/pad.png";
+        assert_eq!(files.insert_canonical(render.to_string(), vec![2]), render);
     }
 
     #[test]
