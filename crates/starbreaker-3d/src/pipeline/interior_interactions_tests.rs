@@ -155,7 +155,7 @@ fn item_port_links_resolve_in_authored_order() {
             Value::Array(vec![link(shared("Go"), "port_b", "In"), link(shared("Go"), "port_a", "In"), link(Value::Null, "port_c", "In")]),
         )],
     );
-    let links = item_port_links(&component);
+    let links = item_port_links(&item_port_entries(&component), "test class");
     let triples: Vec<(&str, &str, &str)> =
         links.iter().map(|l| (l.source_slot.as_str(), l.target_port.as_str(), l.target_slot.as_str())).collect();
     assert_eq!(triples, [("Go", "port_b", "In"), ("Go", "port_a", "In")]);
@@ -178,7 +178,7 @@ fn a_traversal_link_to_the_vehicles_port_is_an_item_port_link() {
         link(&["ItemPort"], Some("port_c"), Some("Go"), "In"),
         link(&["ZoneHostVehicle", "ItemPort", "ItemPort"], Some("port_d"), Some("Go"), "In"),
         link(&["ZoneHostVehicle", "ItemPort"], Some("port_e"), None, "In"),
-    ]);
+    ], "test traversal");
     let ports: Vec<&str> = links.iter().map(|l| l.target_port.as_str()).collect();
     assert_eq!(ports, ["port_a", "port_b"]);
     assert_eq!((links[0].source_slot.as_str(), links[0].target_slot.as_str()), ("Go", "In"));

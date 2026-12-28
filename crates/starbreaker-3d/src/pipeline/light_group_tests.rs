@@ -36,6 +36,7 @@ fn containers(names: &[&str]) -> Option<crate::pipeline::LoadedInteriors> {
         true,
         0,
         &mut crate::socpak::light_component::LightResolver::new(&db),
+        None,
     ))
 }
 

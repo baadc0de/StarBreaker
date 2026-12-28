@@ -101,7 +101,7 @@ impl<'j> RecordGraph<'j> {
     }
 
     /// The `SSharedInteractionParams` of `SEntityInteractableParams.Interactable`, in authored order.
-    fn shared_interactions(&self) -> &'j [Value] {
+    pub(super) fn shared_interactions(&self) -> &'j [Value] {
         self.component("SEntityInteractableParams")
             .and_then(|c| c.get("Interactable"))
             .and_then(|i| i.get("SharedInteractions"))

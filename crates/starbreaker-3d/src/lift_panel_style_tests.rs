@@ -258,6 +258,7 @@ fn c2_lift_panel_style_from_game_data() {
         false,
         0,
         &mut crate::socpak::light_component::LightResolver::new(&db),
+        None,
     );
     let container = &interiors.containers[0];
     let lift = &container.lifts[0];

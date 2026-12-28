@@ -76,8 +76,11 @@ pub(crate) struct ClassFacts {
     pub transit_role: Option<&'static str>,
     /// `SGeometryResourceParams…Geometry.path`.
     pub geometry_path: Option<String>,
-    /// `SInteractionLinkParams.vehicleItemPortInteractionLinks` and a door's traversal links to the vehicle's ports.
-    pub item_port_links: Vec<ItemPortLink>,
+    /// `SInteractionLinkParams.vehicleItemPortInteractionLinks` in class index order.
+    pub(super) item_port_entries: Vec<ItemPortLinkEntry>,
+    pub(super) door_port_links: Vec<ItemPortLink>,
+    pub(super) port_traversals: Vec<super::vehicle_port_traversals::PortTraversal>,
+    pub(super) linkable_interactions: Vec<SendableInteraction>,
     /// Shared interactions with `Sendable`, with their linking tags.
     pub sendable_interactions: Vec<SendableInteraction>,
     /// The shared interactions that start a use of the class's usable (`SActorUsableParams`).
@@ -160,27 +163,57 @@ pub(crate) fn door_with_overrides(mut door: DoorTiming, overrides: &EntityOverri
     door
 }
 
-/// `vehicleItemPortInteractionLinks` of an `SInteractionLinkParams` value, in authored order; an entry without a
-/// source interaction, port or target interaction is skipped (logged).
-pub(crate) fn item_port_links(component: &Value) -> Vec<ItemPortLink> {
+/// Class row kept at its authored index, including ports supplied only by the instance.
+#[derive(Debug, Clone)]
+pub(super) struct ItemPortLinkEntry {
+    source_slot: Option<String>,
+    pub(super) target_port: String,
+    target_slot: String,
+}
+
+impl ItemPortLinkEntry {
+    pub(super) fn with_port(&self, port: &str) -> Option<ItemPortLink> {
+        if port.is_empty() || self.target_slot.is_empty() {
+            return None;
+        }
+        Some(ItemPortLink {
+            source_slot: self.source_slot.clone()?,
+            target_port: port.to_owned(),
+            target_slot: self.target_slot.clone(),
+        })
+    }
+}
+
+fn item_port_entries(component: &Value) -> Vec<ItemPortLinkEntry> {
     let Some(Value::Array(links)) = field(component, "vehicleItemPortInteractionLinks") else {
         return Vec::new();
     };
     links
         .iter()
-        .filter_map(|link| {
-            let source = interaction_name(field(link, "sourceInteraction"));
-            let port = field(link, "itemPort").and_then(text).filter(|s| !s.is_empty());
-            let target = field(link, "targetInteraction").and_then(text).filter(|s| !s.is_empty());
-            match (source, port, target) {
-                (Some(source_slot), Some(port), Some(target)) => {
-                    Some(ItemPortLink { source_slot, target_port: port.to_string(), target_slot: target.to_string() })
-                }
-                (source, port, target) => {
-                    log::warn!("item-port interaction link with an unresolved part ({source:?}, {port:?}, {target:?}) skipped");
-                    None
-                }
+        .map(|link| ItemPortLinkEntry {
+            source_slot: interaction_name(field(link, "sourceInteraction")),
+            target_port: field(link, "itemPort").and_then(text).unwrap_or_default().to_owned(),
+            target_slot: field(link, "targetInteraction").and_then(text).unwrap_or_default().to_owned(),
+        })
+        .collect()
+}
+
+fn class_item_port_entries(db: &Database, record: &Record) -> Vec<ItemPortLinkEntry> {
+    query(db, record, "Components[SInteractionLinkParams]")
+        .map(|c| item_port_entries(&c))
+        .unwrap_or_default()
+}
+
+fn item_port_links(entries: &[ItemPortLinkEntry], label: &str) -> Vec<ItemPortLink> {
+    entries
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entry)| {
+            let link = entry.with_port(&entry.target_port);
+            if link.is_none() {
+                log::warn!("[interior] {label}: unresolved item-port link at index {index}: {entry:?}");
             }
+            link
         })
         .collect()
 }
@@ -193,12 +226,12 @@ pub(crate) fn class_door(db: &Database, record: &Record) -> Option<DoorTiming> {
 /// The vehicle item-port interaction links of an entity class: the authored ones and, for a door, those its traversal
 /// tree builds ([`vehicle_port_links`]).
 pub(crate) fn class_item_port_links(db: &Database, record: &Record) -> Vec<ItemPortLink> {
-    let mut links = query(db, record, "Components[SInteractionLinkParams]").map(|c| item_port_links(&c)).unwrap_or_default();
-    if class_door(db, record).is_some()
-        && let Some(json) = super::interaction_graph::record_json(db, record)
-    {
-        let tree = super::interaction_graph::traversal_links(&super::interaction_graph::RecordGraph::new(&json));
-        for link in vehicle_port_links(&tree) {
+    let mut links = item_port_links(
+        &class_item_port_entries(db, record),
+        db.resolve_string2(record.name_offset),
+    );
+    if class_door(db, record).is_some() {
+        for link in class_door_port_links(db, record) {
             if !links.contains(&link) {
                 links.push(link);
             }
@@ -207,19 +240,38 @@ pub(crate) fn class_item_port_links(db: &Database, record: &Record) -> Vec<ItemP
     links
 }
 
+fn class_door_port_links(db: &Database, record: &Record) -> Vec<ItemPortLink> {
+    let Some(json) = super::interaction_graph::record_json(db, record) else {
+        return Vec::new();
+    };
+    let tree = super::interaction_graph::traversal_links(&super::interaction_graph::RecordGraph::new(&json));
+    vehicle_port_links(&tree, db.resolve_string2(record.name_offset))
+}
+
 /// The links of a traversal tree that reach an item port of the vehicle the entity is in: the tree goes to the vehicle
 /// (`ZoneHostVehicle`, or `RootEntity` for a part of it) and from there to the port. A link by another way (the parent
 /// entity, a port of a port) is not one.
-pub(crate) fn vehicle_port_links(links: &[TraversalLink]) -> Vec<ItemPortLink> {
+pub(crate) fn vehicle_port_links(links: &[TraversalLink], label: &str) -> Vec<ItemPortLink> {
     links
         .iter()
         .filter(|link| matches!(link.via.iter().map(String::as_str).collect::<Vec<_>>()[..], ["ZoneHostVehicle" | "RootEntity", "ItemPort"]))
         .filter_map(|link| {
-            Some(ItemPortLink {
-                source_slot: link.local_interaction.clone()?,
-                target_port: link.item_port_name.clone()?,
-                target_slot: Some(link.linked_interaction_name.clone()).filter(|s| !s.is_empty())?,
-            })
+            let port = link.item_port_name.as_deref().filter(|s| !s.is_empty());
+            let target = &link.linked_interaction_name;
+            match (link.local_interaction.as_deref(), port) {
+                (Some(source), Some(port)) if !target.is_empty() => Some(ItemPortLink {
+                    source_slot: source.to_owned(),
+                    target_port: port.to_owned(),
+                    target_slot: target.clone(),
+                }),
+                _ => {
+                    log::warn!(
+                        "[interior] {label}: unresolved traversal from {:?} to port {port:?}, slot {target:?}",
+                        link.local_interaction_path,
+                    );
+                    None
+                }
+            }
         })
         .collect()
 }
@@ -306,7 +358,10 @@ fn class_facts(db: &Database, record: &Record) -> ClassFacts {
     let name = db.resolve_string2(record.name_offset);
     let mut facts = ClassFacts { record_name: name.rsplit('.').next().unwrap_or(name).to_string(), ..Default::default() };
     facts.door = class_door(db, record);
-    facts.item_port_links = class_item_port_links(db, record);
+    facts.item_port_entries = class_item_port_entries(db, record);
+    if facts.door.is_some() {
+        facts.door_port_links = class_door_port_links(db, record);
+    }
     let mut light_group = query(db, record, "Components[SLightGroupComponentParams]").is_some();
     if let Some(interactable) = query(db, record, "Components[SEntityInteractableParams].Interactable") {
         facts.interaction_points = interaction_points(&interactable);
@@ -317,6 +372,8 @@ fn class_facts(db: &Database, record: &Record) -> ClassFacts {
             let graph = super::interaction_graph::RecordGraph::new(&json);
             let tag = |t: &serde_json::Value| super::interaction_graph::tag_name(db, t);
             facts.sendable_interactions = super::interaction_graph::sendable_interactions(&graph, &tag);
+            facts.linkable_interactions = super::vehicle_port_traversals::linkable_interactions(&graph, &tag);
+            facts.port_traversals = super::vehicle_port_traversals::port_traversals(&graph);
             facts.usable_interactions = super::interaction_graph::usable_interactions(&graph);
             facts.usable = super::usables::read(&graph, &|channel| super::usables::channel_tag(db, channel));
             facts.state_machine = graph.component("SInteractionStateMachineParams").is_some();
@@ -436,16 +493,23 @@ impl<'a> InteractionResolver<'a> {
         points
     }
 
-    /// Traversal links with their local interaction resolved to the class's shared interaction name.
-    pub(crate) fn traversal_names(&mut self, guid: Option<&str>, links: &[TraversalLink]) -> Vec<TraversalLink> {
-        let shared = self.class(guid).map(|f| f.shared_interactions.clone()).unwrap_or_default();
-        links
+    /// Resolve a placed traversal link's local slot in the effective shared interaction array.
+    pub(crate) fn traversal_names(&mut self, guid: Option<&str>, overrides: &EntityOverrides) -> Vec<TraversalLink> {
+        let shared = self.class(guid).map_or(&[][..], |f| f.shared_interactions.as_slice());
+        overrides.traversal_links
             .iter()
             .map(|link| {
                 let mut link = link.clone();
                 link.local_interaction = shared_index(&link.local_interaction_path)
-                    .and_then(|i| shared.get(i).cloned())
-                    .filter(|s| !s.is_empty());
+                    .and_then(|index| {
+                        match overrides.shared_interaction_names.iter().find(|(i, _)| *i == index) {
+                            Some((_, name)) => Some(name),
+                            None if !overrides.replaces_shared_interactions => shared.get(index),
+                            None => None,
+                        }
+                    })
+                    .filter(|name| !name.is_empty())
+                    .cloned();
                 link
             })
             .collect()
