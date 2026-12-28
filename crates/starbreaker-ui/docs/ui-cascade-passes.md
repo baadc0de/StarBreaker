@@ -73,6 +73,10 @@ Around the table above, per resolve level (`bb_resolve/standard_styles.rs`, `eng
 - **Modular-kit sheets are scoped to their standard** (pass 1 / the pipeline re-application): the
   `_buttonlargestyles`, `_buttonprimarystyles` and `_buttonsecondarystyles` sheets apply to the
   subtrees of large, primary and secondary button hosts respectively; other sheets stay scene-wide.
+- **An `Ancestor` condition with `breakConditions`** tests one ancestor: the first that meets every break condition
+  (StarCitizen.exe 4.10.201.48085 sub_1422f9160). A match on the way to it does not count, nor one beyond it; with no
+  such ancestor the condition fails, and with no `conditions` its presence is enough. The text of a light panel's row
+  thus asks the row's root for `selected`, not the filled box around the text. Without breaks any ancestor will do.
 - **Styled component parameters, second pass** (after the kit sheets, before
   `finalize_widget_standard_fields`): slots set by entries the probe could not see (state-gated ones) are
   routed and their state tags rebuilt. Hosts expanded by a child canvas are not reached from a parent
