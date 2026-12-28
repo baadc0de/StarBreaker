@@ -422,7 +422,11 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
         builder.trigger(t);
     }
     let steps: BTreeSet<&str> = crate::character::player::footsteps::triggers(&scene["player"]["footsteps"]).collect();
-    let existing_media: BTreeSet<u32> = builder.resolver().out.media_homes.keys().copied().collect();
+    let existing_media: BTreeSet<u32> = if steps.is_empty() {
+        BTreeSet::new()
+    } else {
+        builder.resolver().out.media_homes.keys().copied().collect()
+    };
     for trigger in &steps {
         let status = builder.trigger(trigger);
         if status != "playable" {

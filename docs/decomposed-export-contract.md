@@ -173,6 +173,11 @@ assets (`decomposed_physics.rs`):
   `radius`), `cylinder` / `capsule` (`center`, `axis`, `radius`, `half_height`), `trimesh` (`mesh` = index of an
   unreferenced one-primitive glTF mesh, `vertices`, `triangles` counts), or `damage_mesh` / `sdf` (`bytes` only:
   Star Engine damage physics, not collision).
+- `material_slot` is the collider's authored submaterial index when present. A trimesh primitive's optional
+  `extras.sc_material_slots` points to an unsigned-byte scalar accessor, in triangle order. Index 255 takes the
+  collider's own slot. A material sidecar's `collision_surfaces` is the original submaterial array, including
+  hidden slots, or a string for a single material used by every index. An attachment's own table can appear as
+  `attachment_surfaces` on its record. Render slots carry `surface_type` from the submaterial.
 - `class` is present when the node name gives one (`physics_class.rs`, the engine's naming convention; the chunk
   itself carries no filter): `interaction` (`$IP_*` interaction volumes), `tires_only`
   (`TIRES_ONLY_COLLISION(S)`), `player_only` (`PLAYER_ONLY_COLLISIONS`), `no_terrain` (`IGNORE_TERRAIN_COLLIDE` /
@@ -4039,6 +4044,11 @@ The verifier requires every armed standing state to have looping movement querie
 with the same base as its idle and validates all clip/blend-space references.
 
 ## Audio (WP-A1)
+
+`player.footsteps` in a player-kit scene carries its equipped `FoleyFootstepDefinition` with the source
+field names, `definition` (record name), `item` (entity or null), resolved `footBones` names and
+`default_surface` from `SurfaceTypes.xml`. The trigger dictionary and Ogg payloads include the
+definition's own and its `surfaceMap.audioSurfaces` triggers.
 
 A decomposed package carries the game's audio for what it contains: `Packages/<package name>/audio.json` and the
 media it references under the shared `Audio/` root (`Audio/<media id>.ogg`, `Audio/ir/<media id>.f32`), reused

@@ -65,7 +65,18 @@ fn attach_character_physics_from(
         let entries = read_physics(&part_bytes).map_err(|e| Error::Other(format!("{geometry_path}: {}: {e}", part.path)))?;
         if let Some(entries) = entries.filter(|e| !e.is_empty()) {
             let source = crate::nmc::parse_nmc_full(&part_bytes).map(|(nodes, _)| nodes);
-            parts.push(AttachmentPhysics { path: part.path, bone: part.bone_name, entries, source });
+            let geom = crate::pipeline::datacore_path_to_p4k(&part.path);
+            let mut surfaces = Value::Null;
+            let name = part.material_override.as_deref().map(str::to_owned).or_else(|| crate::mtl::extract_mtl_name(&part_bytes));
+            if let Some(name) = name {
+                let path = crate::pipeline::resolve_mtl_p4k_path(&name, &geom);
+                match read(&path).and_then(|bytes| bytes.map(|b| crate::mtl::parse_mtl(&b)).transpose()) {
+                    Ok(Some(material)) => surfaces = crate::decomposed::collision_surfaces(&material),
+                    Ok(None) => {}
+                    Err(failure) => log::warn!("[physics] {}: {path}: {failure}", part.path),
+                }
+            }
+            parts.push(AttachmentPhysics { path: part.path, bone: part.bone_name, entries, source, surfaces });
         }
     }
     if parts.is_empty() {
@@ -83,6 +94,8 @@ pub(crate) struct AttachmentPhysics {
     pub entries: Vec<PhysicsEntry>,
     /// The part file's NMC (physics keys index it); none of its nodes are in the character's GLB.
     pub source: Option<Vec<NmcNode>>,
+    /// The attachment's own source material slots, when its material resolves independently of its owner.
+    pub surfaces: Value,
 }
 
 /// Where a source's dropped NMC roots and its `$physics_object` hang.
@@ -107,7 +120,7 @@ pub(crate) fn attach_character_physics(glb: Vec<u8>, parts: &[AttachmentPhysics]
         let anchor = bone_node.map_or(Anchor::Object, Anchor::Node);
         let source = part.source.as_deref().unwrap_or(&[]);
         let mut aligned = vec![None; source.len()];
-        add_records(&mut root, &mut bin, &part.entries, source, &mut aligned, anchor, Some(&part.path))
+        add_records(&mut root, &mut bin, &part.entries, source, &mut aligned, anchor, Some(part))
             .map_err(|e| Error::Other(format!("{}: {e}", part.path)))?;
     }
     finish_glb(root, bin)
@@ -149,7 +162,7 @@ fn add_records(
     source: &[NmcNode],
     aligned: &mut [Option<usize>],
     anchor: Anchor,
-    origin: Option<&str>,
+    origin: Option<&AttachmentPhysics>,
 ) -> Result<(), Error> {
     let geometry_nodes: Vec<usize> = (0..source.len()).filter(|&i| source[i].geometry_type == 0).collect();
     let object_node = (geometry_nodes.len() == 1).then(|| geometry_nodes[0]);
@@ -166,15 +179,19 @@ fn add_records(
         // collider (`physics_class`): their own record, after the solid one. A node whose name gives a class
         // keeps one record, and so does a trimesh without a surface on any triangle (nothing marks a cap in it).
         let mut cap = None;
+        let mut solid = None;
         if let (None, PhysicsGeometry::Trimesh { vertices, triangles, material_ids }) = (name_class, &e.geometry) {
             let is_cap = |i: usize| material_ids.get(i) == Some(&crate::physics_class::NO_SURFACE);
             let caps: Vec<[u16; 3]> = triangles.iter().enumerate().filter(|(i, _)| is_cap(*i)).map(|(_, t)| *t).collect();
             if !caps.is_empty() && caps.len() < triangles.len() {
-                let mesh = push_trimesh(root, bin, vertices, &caps, e)?;
+                let mesh = push_trimesh(root, bin, vertices, &caps, &[], e)?;
                 let mut r = json!({"kind": "trimesh", "mesh": mesh, "vertices": vertices.len(), "triangles": caps.len(),
                                    "part": e.part, "class": crate::physics_class::NO_SURFACE_CLASS});
-                if let Some(origin) = origin { r["source"] = json!(origin); }
-                cap = Some((r, triangles.iter().enumerate().filter(|(i, _)| !is_cap(*i)).map(|(_, t)| *t).collect::<Vec<_>>()));
+                if let Some(origin) = origin { r["source"] = json!(origin.path); }
+                cap = Some(r);
+                let (tris, ids): (Vec<_>, Vec<_>) = triangles.iter().copied().zip(material_ids.iter().copied())
+                    .filter(|(_, id)| *id != crate::physics_class::NO_SURFACE).unzip();
+                solid = Some((tris, ids));
             }
         }
         let mut r = match &e.geometry {
@@ -184,23 +201,29 @@ fn add_records(
                 json!({"kind": "cylinder", "center": center, "axis": axis, "radius": radius, "half_height": half_height}),
             PhysicsGeometry::Capsule { center, axis, radius, half_height } =>
                 json!({"kind": "capsule", "center": center, "axis": axis, "radius": radius, "half_height": half_height}),
-            PhysicsGeometry::Trimesh { vertices, triangles, .. } => {
-                let triangles = cap.as_ref().map_or(triangles, |(_, solid)| solid);
-                let mesh = push_trimesh(root, bin, vertices, triangles, e)?;
+            PhysicsGeometry::Trimesh { vertices, triangles, material_ids } => {
+                let (triangles, material_ids) = solid.as_ref().map_or((triangles, material_ids), |(tris, ids)| (tris, ids));
+                let mesh = push_trimesh(root, bin, vertices, triangles, material_ids, e)?;
                 json!({"kind": "trimesh", "mesh": mesh, "vertices": vertices.len(), "triangles": triangles.len()})
             }
             PhysicsGeometry::DamageMesh { bytes } => json!({"kind": "damage_mesh", "bytes": bytes}),
             PhysicsGeometry::Sdf { bytes } => json!({"kind": "sdf", "bytes": bytes}),
         };
         r["part"] = json!(e.part);
+        if let Some(surface) = e.surface {
+            r["material_slot"] = json!(surface);
+        }
         if let Some(class) = name_class {
             r["class"] = json!(class);
         }
         if let Some(origin) = origin {
-            r["source"] = json!(origin);
+            r["source"] = json!(origin.path);
+            if !origin.surfaces.is_null() {
+                r["attachment_surfaces"] = origin.surfaces.clone();
+            }
         }
         records.push((target, r));
-        if let Some((r, _)) = cap {
+        if let Some(r) = cap {
             records.push((target, r));
         }
     }
@@ -320,14 +343,16 @@ fn invert_affine(m: &[f64]) -> Option<Vec<f64>> {
     Some(out)
 }
 
-fn push_trimesh(root: &mut Value, bin: &mut Vec<u8>, vertices: &[[f32; 3]], triangles: &[[u16; 3]], e: &PhysicsEntry) -> Result<usize, Error> {
+fn push_trimesh(root: &mut Value, bin: &mut Vec<u8>, vertices: &[[f32; 3]], triangles: &[[u16; 3]], materials: &[u8], e: &PhysicsEntry) -> Result<usize, Error> {
     if vertices.is_empty() || triangles.is_empty() { return Err(Error::Other("physics: empty trimesh".into())); }
-    let view = |root: &mut Value, bin: &mut Vec<u8>, data: &[u8], target: u32| {
+    let view = |root: &mut Value, bin: &mut Vec<u8>, data: &[u8], target: Option<u32>| {
         while bin.len() % 4 != 0 { bin.push(0); }
         let offset = bin.len();
         bin.extend_from_slice(data);
         let views = root["bufferViews"].as_array_mut().unwrap();
-        views.push(json!({"buffer": 0, "byteOffset": offset, "byteLength": data.len(), "target": target}));
+        let mut info = json!({"buffer": 0, "byteOffset": offset, "byteLength": data.len()});
+        if let Some(target) = target { info["target"] = json!(target); }
+        views.push(info);
         views.len() - 1
     };
     if !root["bufferViews"].is_array() { root["bufferViews"] = json!([]); }
@@ -337,15 +362,25 @@ fn push_trimesh(root: &mut Value, bin: &mut Vec<u8>, vertices: &[[f32; 3]], tria
     let indices: Vec<u8> = triangles.iter().flatten().flat_map(|i| i.to_le_bytes()).collect();
     let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
     for v in vertices { for k in 0..3 { min[k] = min[k].min(v[k]); max[k] = max[k].max(v[k]); } }
-    let pv = view(root, bin, &positions, 34962);
-    let iv = view(root, bin, &indices, 34963);
+    let pv = view(root, bin, &positions, Some(34962));
+    let iv = view(root, bin, &indices, Some(34963));
     let accessors = root["accessors"].as_array_mut().unwrap();
     accessors.push(json!({"bufferView": pv, "componentType": 5126, "count": vertices.len(), "type": "VEC3", "min": min, "max": max}));
     accessors.push(json!({"bufferView": iv, "componentType": 5123, "count": triangles.len() * 3, "type": "SCALAR"}));
     let (pa, ia) = (accessors.len() - 2, accessors.len() - 1);
+    let mut primitive = json!({"attributes": {"POSITION": pa}, "indices": ia, "mode": 4});
+    if materials.iter().any(|&id| id != crate::physics_class::NO_SURFACE) {
+        if materials.len() != triangles.len() {
+            return Err(Error::Other("physics: material count differs from triangle count".into()));
+        }
+        let mv = view(root, bin, materials, None);
+        let accessors = root["accessors"].as_array_mut().unwrap();
+        primitive["extras"] = json!({"sc_material_slots": accessors.len()});
+        accessors.push(json!({"bufferView": mv, "componentType": 5121, "count": materials.len(), "type": "SCALAR"}));
+    }
     let meshes = root["meshes"].as_array_mut().unwrap();
     let name = format!("physics_{}_part{}", e.node.map_or("object".to_string(), |n| n.to_string()), e.part);
-    meshes.push(json!({"name": name, "primitives": [{"attributes": {"POSITION": pa}, "indices": ia, "mode": 4}]}));
+    meshes.push(json!({"name": name, "primitives": [primitive]}));
     Ok(meshes.len() - 1)
 }
 
