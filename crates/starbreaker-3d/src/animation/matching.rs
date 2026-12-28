@@ -1,9 +1,10 @@
 //! Chrparams event → animation data pairing (`caf_anchored_remap`, `clips_for_caf_path`), plus
 //! the small name / attribute helpers the Mannequin annotator shares.
 //!
-//! An event plays the CAF its resolved path names. That CAF is the tracks-database entry of the
-//! same name (entry `i` owns key block `i`), or else the loose `.caf` file at that path. Nothing
-//! else decides the pairing: not the bones a block animates, not the words in a name.
+//! An event plays the CAF its resolved path names. That CAF is the entry of the same name in the
+//! rig's own tracks database (entry `i` owns key block `i`), or else the loose `.caf` file at that
+//! path, or else the entry of the database that the archive's index names for it. Nothing else
+//! decides the pairing: not the bones a block animates, not the words in a name.
 
 use std::collections::{HashMap, HashSet};
 
@@ -37,12 +38,14 @@ pub(super) fn parse_f32_attr(raw: Option<&str>) -> Option<f32> {
 }
 
 /// Where a paired clip's keys came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ClipOrigin {
-    /// A chrparams event whose CAF is an entry of the tracks database.
+    /// A chrparams event whose CAF is an entry of the rig's own tracks database.
     DatabaseEvent,
     /// A chrparams event whose CAF is a loose file.
     LooseCafEvent,
+    /// A chrparams event whose CAF is an entry of this database, which the rig does not declare.
+    OtherDatabaseEvent(String),
     /// A tracks-database entry no event of this rig names; keeps its database name.
     DatabaseOnly,
 }
@@ -50,6 +53,14 @@ pub(super) enum ClipOrigin {
 pub(super) struct PairedClip {
     pub clip: AnimationClip,
     pub origin: ClipOrigin,
+}
+
+/// The animation data a CAF path names outside the rig's own tracks database: none when nothing is stored there.
+#[derive(Default)]
+pub(crate) struct StoredCaf {
+    pub clips: Vec<AnimationClip>,
+    /// The tracks database that holds it; `None` for a loose file.
+    pub database: Option<String>,
 }
 
 /// Comparison key of an engine animation path: case-insensitive, either separator.
@@ -67,16 +78,15 @@ pub(crate) fn clip_for_caf_path<'a>(
 }
 
 /// The animation data a CAF path names: the tracks-database entry of that name, else whatever
-/// `load_loose_caf` finds stored at that path. The loose file is not consulted for a path the
-/// database holds.
+/// `load_stored_caf` finds, which is not asked for a path the database holds.
 pub(crate) fn clips_for_caf_path(
     db: &AnimationDatabase,
     caf_path: &str,
-    load_loose_caf: impl FnOnce(&str) -> Vec<AnimationClip>,
+    load_stored_caf: impl FnOnce(&str) -> StoredCaf,
 ) -> Vec<AnimationClip> {
     match clip_for_caf_path(db, caf_path) {
         Some(clip) => vec![clip.clone()],
-        None => load_loose_caf(caf_path),
+        None => load_stored_caf(caf_path).clips,
     }
 }
 
@@ -119,8 +129,8 @@ pub(super) fn bind_database_wildcards(
 /// Name the clips of one rig after its `.chrparams` events.
 ///
 /// Each event takes the database entry its resolved CAF path names; events naming the same CAF
-/// all get it. An event whose CAF is not in the database takes what `load_loose_caf` returns for
-/// that path, and an event whose CAF exists in neither gets no clip: the game has no animation
+/// all get it. An event whose CAF is not in the database takes what `load_stored_caf` returns for
+/// that path, and an event whose CAF is stored nowhere gets no clip: the game has no animation
 /// to play for it either.
 ///
 /// With `include_unmatched`, database entries no event names follow under their database names.
@@ -132,7 +142,7 @@ pub(super) fn caf_anchored_remap(
     db: &AnimationDatabase,
     chrparams: &crate::chrparams::ChrParams,
     include_unmatched: bool,
-    mut load_loose_caf: impl FnMut(&str) -> Vec<AnimationClip>,
+    mut load_stored_caf: impl FnMut(&str) -> StoredCaf,
 ) -> Vec<PairedClip> {
     let mut index_by_path: HashMap<String, usize> = HashMap::new();
     for (index, clip) in db.clips.iter().enumerate() {
@@ -150,13 +160,14 @@ pub(super) fn caf_anchored_remap(
             });
             continue;
         }
-        let loose = load_loose_caf(caf_path);
-        if loose.is_empty() {
+        let stored = load_stored_caf(caf_path);
+        if stored.clips.is_empty() {
             log::debug!("[anim] event '{event_name}' names no stored animation ({caf_path})");
         }
-        paired.extend(loose.into_iter().map(|clip| PairedClip {
+        let origin = stored.database.map_or(ClipOrigin::LooseCafEvent, ClipOrigin::OtherDatabaseEvent);
+        paired.extend(stored.clips.into_iter().map(|clip| PairedClip {
             clip: AnimationClip { name: event_name.clone(), ..clip },
-            origin: ClipOrigin::LooseCafEvent,
+            origin: origin.clone(),
         }));
     }
 

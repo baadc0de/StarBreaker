@@ -62,6 +62,27 @@ loose[20:44] = pack('<HHIIHHII', 3, 0x8000, 0, rot_offset, 3, 0xC000, 0, pos_off
 loose[:4] = pack('<I', len(loose))
 loose_caf = header + pack('<IIQIIQ', 0xA9496CB5, 0x900, 48, 0x4733C6ED, 0x900, 48 + len(loose)) + bytes(loose) + info
 empty_ivo = b'#ivo' + pack('<III', 0x900, 0, 16)
+def database(clips):
+    """A tracks database of one-bone clips (path, last X): `synthetic_latch` moves 0 -> half -> last along X."""
+    data, pool = bytearray(4 + len(clips) * 40), bytearray()
+    for i, (_, last) in enumerate(clips):
+        block, ctrl = 4 + i * 40, 4 + i * 40 + 16
+        data[block:ctrl] = b'#dba' + pack('<HHI', 1, 0xAA55, 40) + pack('<I', zlib.crc32(b'synthetic_latch'))
+        offset = len(data) + len(pool) - ctrl
+        pool += pack('<4f', 0, 0, 0, 1) * 3 + b''.join(pack('<3f', x, 0, 0) for x in (0, last / 2, last))
+        data[ctrl:ctrl + 24] = pack('<HHIIHHII', 3, 0x8000, 0, offset, 3, 0xC000, 0, offset + 48)
+    data += pool
+    data[:4] = pack('<I', len(data))
+    names = pack('<II', len(clips), 0) + info * len(clips)
+    names += b''.join(path.encode() + b'\0' for path, _ in clips)
+    return header + pack('<IIQIIQ', 0x194FBC50, 0x900, 48, 0xF7351608, 0x902, 48 + len(data)) + bytes(data) + names
+def animation_index(rows):
+    """`Animations.img`: one record per CAF (path, its database or None for a loose file)."""
+    records = pack('<I', len(rows))
+    for path, dba in rows:
+        records += pack('<I260sI', 0, path.encode(), zlib.crc32(dba.encode()) if dba else 0).ljust(308, b'\0')
+    return b'#ivo' + pack('<III', 0x900, 1, 16) + pack('<IIQ', 0x370275B7, 0x902, 32) + records
+hull_dba, other_dba, test_dba = (f'animations/synthetic/{name}.dba' for name in ('hull', 'other', 'test'))
 # Small deterministic stored ZIP readable by MappedP4k, with one broken rig.
 # Everything inside is generated above; this is not a game archive.
 import zipfile
@@ -77,5 +98,12 @@ with zipfile.ZipFile(p/'rigs.zip', 'w', compression=zipfile.ZIP_STORED) as archi
         ('Data/Objects/synthetic/mixed.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('$TracksDatabase', 'animations/synthetic/test.dba'), ('a_loose', 'loose.caf'), ('latch_cycle', 'cycle.caf')])),
         ('Data/Animations/synthetic/loose.caf', loose_caf),
         ('Data/Animations/synthetic/torn.caf', empty_ivo),
+        # A hull that lists hull.dba, and its part that lists none. `twice` is in two databases, `cycle` also in the hull's.
+        ('Data/Objects/synthetic/hull.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('$TracksDatabase', hull_dba), ('hull_idle', 'idle.caf')])),
+        ('Data/Objects/synthetic/part.chrparams', chrparams([('#filepath', 'animations/synthetic'), ('absent', 'absent.caf'), ('open', 'part_open.caf'), ('twice', 'twice.caf')])),
+        ('Data/Animations/synthetic/hull.dba', database([(f'animations/synthetic/{name}.caf', last) for name, last in (('idle', 1), ('part_open', 6), ('twice', 7), ('cycle', 9))])),
+        ('Data/Animations/synthetic/other.dba', database([('animations/synthetic/twice.caf', 3)])),
+        ('Data/Animations/Animations.img', animation_index([(f'animations/synthetic/{name}.caf', dba) for name, dba in (
+            ('cycle', test_dba), ('spare', test_dba), ('loose', None), ('idle', hull_dba), ('part_open', hull_dba), ('twice', other_dba))])),
     ]:
         archive.writestr(zipfile.ZipInfo(name, (2000, 1, 1, 0, 0, 0)), payload)

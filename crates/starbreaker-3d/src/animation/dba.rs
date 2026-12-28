@@ -2,7 +2,7 @@
 //! metadata-only inspection modes.
 //!
 //! DBA files pack multiple animation clips; block-level parsing is shared
-//! with CAF via [`super::caf::parse_animation_blocks_mode`]. The metadata
+//! with CAF via [`super::caf::parse_animation_blocks_where`]. The metadata
 //! chunk is a table of [`AnimInfo`] clip headers plus clip names; entry `i`
 //! names block `i`, and an undecodable block leaves a gap instead of
 //! shifting the rest.
@@ -13,7 +13,7 @@
 //!   truncated metadata chunk, where [`parse_dba`] stays lenient.
 
 use super::anim_info::{ANIM_INFO_SIZE, AnimInfo};
-use super::caf::parse_animation_blocks_mode;
+use super::caf::parse_animation_blocks_where;
 use super::chunk_types;
 use super::{AnimationClip, AnimationDatabase, BoneChannel};
 use crate::error::Error;
@@ -25,6 +25,13 @@ pub fn parse_dba(data: &[u8]) -> Result<AnimationDatabase, Error> {
 }
 
 pub(super) fn parse_dba_mode(data: &[u8], endpoints: bool) -> Result<AnimationDatabase, Error> {
+    parse_dba_where(data, endpoints, |_| true)
+}
+
+/// The clips whose name `wanted` accepts (and any block without a name): the other blocks are not decoded.
+pub(super) fn parse_dba_where(
+    data: &[u8], endpoints: bool, wanted: impl Fn(&str) -> bool,
+) -> Result<AnimationDatabase, Error> {
     let chunk_file = ChunkFile::from_bytes(data)?;
     let ivo = match &chunk_file {
         ChunkFile::Ivo(ivo) => ivo,
@@ -50,7 +57,9 @@ pub(super) fn parse_dba_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
         .map(|c| parse_dba_metadata(ivo.chunk_data(c)))
         .unwrap_or_default();
 
-    let mut blocks = parse_animation_blocks_mode(data_bytes, endpoints)?;
+    let mut blocks = parse_animation_blocks_where(data_bytes, endpoints, |index| {
+        meta_entries.get(index).is_none_or(|(name, _)| wanted(name))
+    })?;
     if !meta_entries.is_empty() && blocks.len() > meta_entries.len() {
         log::warn!(
             "DBA parse produced {} blocks but metadata lists {}; truncating to metadata count",

@@ -1,7 +1,9 @@
 //! Shared full/sparse extraction of one rig's clips: its chrparams events paired with the
 //! tracks database (.dba) entries or loose CAF files their paths name. `load_tracks_database`
-//! and `loose_caf_clips` are the two sources every consumer of that pairing reads from.
-use super::matching::{ClipOrigin, bind_database_wildcards, caf_anchored_remap};
+//! (the rig's own database) and `StoredCafs` (loose files and every other database) are the two
+//! sources every consumer of that pairing reads from.
+use super::caf_index::CafIndex;
+use super::matching::{ClipOrigin, StoredCaf, bind_database_wildcards, caf_anchored_remap, caf_path_key};
 use super::serialise::{annotate_animation_json_source, database_to_animations_json};
 use super::{AnimationClip, AnimationDatabase, pose::bone_name_hash};
 use crate::error::Error;
@@ -19,6 +21,17 @@ pub fn extract_animations_for_skeleton_json(
         false,
         None,
     )
+    .map(|clips| clips.map(|clips| clips.clips))
+}
+
+/// The clips of one rig.
+pub(crate) struct RigClips {
+    /// A JSON array, one clip each.
+    pub clips: serde_json::Value,
+    /// The tracks database the rig declares.
+    pub database: Option<String>,
+    /// The CAF paths of the clips that a database the rig does not declare holds.
+    pub borrowed: Vec<String>,
 }
 
 pub(crate) fn extract_skeleton_json(
@@ -27,7 +40,7 @@ pub(crate) fn extract_skeleton_json(
     include_unmatched_dba_blocks: bool,
     endpoints: bool,
     controller: Option<&super::AnimationControllerSource>,
-) -> Result<Option<serde_json::Value>, Error> {
+) -> Result<Option<RigClips>, Error> {
     let mut candidate_paths = Vec::new();
     if let Some(path) = swap_extension(skeleton_path, ".chrparams") {
         candidate_paths.push(path);
@@ -120,9 +133,8 @@ pub(crate) fn extract_skeleton_json(
             }
         }
     }
-    let paired = caf_anchored_remap(&db, &chrparams, include_unmatched_dba_blocks, |caf_path| {
-        loose_caf_clips(p4k, caf_path, endpoints)
-    });
+    let mut stored = StoredCafs::new(p4k, endpoints);
+    let paired = caf_anchored_remap(&db, &chrparams, include_unmatched_dba_blocks, |caf_path| stored.read(caf_path));
     if paired.is_empty() && dba_path.is_none() {
         return Ok(None);
     }
@@ -137,6 +149,10 @@ pub(crate) fn extract_skeleton_json(
             _ => chrparams.animations.get(&p.clip.name).cloned().unwrap_or_default(),
         })
         .collect();
+    let borrowed = paired.iter().zip(&caf_paths)
+        .filter(|(paired, _)| matches!(paired.origin, ClipOrigin::OtherDatabaseEvent(_)))
+        .map(|(_, caf_path)| caf_path.clone())
+        .collect();
     let (clips, origins): (Vec<_>, Vec<_>) = paired
         .into_iter()
         .map(|paired| (paired.clip, paired.origin))
@@ -146,18 +162,20 @@ pub(crate) fn extract_skeleton_json(
     attach_audio_events(p4k, &chrparams, &mut value, &caf_paths);
     if endpoints {
         for (clip, origin) in value.as_array_mut().into_iter().flatten().zip(origins) {
-            clip["catalogue_source"] = serde_json::json!(match origin {
-                ClipOrigin::DatabaseEvent => "Chrparams",
-                ClipOrigin::LooseCafEvent => "Caf",
-                ClipOrigin::DatabaseOnly => "DbaOnly",
-            });
+            let (source, database) = match &origin {
+                ClipOrigin::DatabaseEvent => ("Chrparams", dba_path.as_ref()),
+                ClipOrigin::OtherDatabaseEvent(database) => ("Chrparams", Some(database)),
+                ClipOrigin::LooseCafEvent => ("Caf", None),
+                ClipOrigin::DatabaseOnly => ("DbaOnly", dba_path.as_ref()),
+            };
+            clip["catalogue_source"] = serde_json::json!(source);
             clip["chrparams_path"] = serde_json::json!(chrparams_path);
-            if let (Some(dba_path), false) = (&dba_path, origin == ClipOrigin::LooseCafEvent) {
-                clip["dba_path"] = serde_json::json!(dba_path);
+            if let Some(database) = database {
+                clip["dba_path"] = serde_json::json!(database);
             }
         }
     }
-    Ok(Some(value))
+    Ok(Some(RigClips { clips: value, database: dba_path, borrowed }))
 }
 
 /// Put each clip's audio events (`audio_events[]`, from the rig's `$AnimEventDatabase`, keyed by the clip's CAF) on
@@ -192,9 +210,9 @@ fn attach_audio_events(
     }
 }
 
-/// The tracks database (.dba) a rig's chrparams declares. It holds the rig's CAFs; a rig that
-/// declares none stores each CAF loose and gets an empty database. A declared database that
-/// cannot be read or decoded is an error.
+/// The tracks database (.dba) a rig's chrparams declares: empty when it declares none, and when
+/// the archive has none of that name (the rig's CAFs can still be stored elsewhere). A stored
+/// database that cannot be read or decoded is an error.
 pub(crate) fn load_tracks_database(
     p4k: &starbreaker_p4k::MappedP4k,
     chrparams: &crate::chrparams::ChrParams,
@@ -203,11 +221,58 @@ pub(crate) fn load_tracks_database(
     let Some(dba_path) = chrparams.tracks_database.as_deref() else {
         return Ok(AnimationDatabase { clips: Vec::new() });
     };
+    let Some(entry) = p4k.entry_case_insensitive(&crate::pipeline::datacore_path_to_p4k(dba_path)) else {
+        log::warn!("[anim] tracks database {dba_path} is not in the archive");
+        return Ok(AnimationDatabase { clips: Vec::new() });
+    };
     let dba_data = p4k
-        .entry_case_insensitive(&crate::pipeline::datacore_path_to_p4k(dba_path))
-        .and_then(|e| p4k.read(e).ok())
-        .ok_or_else(|| Error::Other(format!("Cannot load tracks database: {dba_path}")))?;
+        .read(entry)
+        .map_err(|error| Error::Other(format!("Cannot load tracks database {dba_path}: {error}")))?;
     super::dba::parse_dba_mode(&dba_data, endpoints)
+}
+
+/// The CAFs of the archive outside a rig's own tracks database: the loose file at a path, else the
+/// entry of the database that the archive's index names for it ([`CafIndex`]). A database is read
+/// once for all events of the rig, and only the entries they name are decoded.
+pub(crate) struct StoredCafs<'a> {
+    p4k: &'a starbreaker_p4k::MappedP4k,
+    endpoints: bool,
+    databases: HashMap<String, Vec<u8>>,
+}
+
+impl<'a> StoredCafs<'a> {
+    pub(crate) fn new(p4k: &'a starbreaker_p4k::MappedP4k, endpoints: bool) -> Self {
+        Self { p4k, endpoints, databases: HashMap::new() }
+    }
+
+    pub(crate) fn read(&mut self, caf_path: &str) -> StoredCaf {
+        let loose = loose_caf_clips(self.p4k, caf_path, self.endpoints);
+        if !loose.is_empty() {
+            return StoredCaf { clips: loose, database: None };
+        }
+        let index = CafIndex::of(self.p4k);
+        let Some(database) = index.database_of(caf_path) else { return StoredCaf::default() };
+        let data = self.databases.entry(database.to_owned()).or_insert_with(|| {
+            self.p4k.read_file(&crate::pipeline::datacore_path_to_p4k(database)).unwrap_or_else(|error| {
+                log::warn!("[anim] cannot read tracks database {database}: {error}");
+                Vec::new()
+            })
+        });
+        if data.is_empty() {
+            return StoredCaf::default();
+        }
+        let key = caf_path_key(caf_path);
+        match super::dba::parse_dba_where(data, self.endpoints, |name| caf_path_key(name) == key) {
+            Ok(db) => StoredCaf {
+                clips: super::matching::clip_for_caf_path(&db, caf_path).cloned().into_iter().collect(),
+                database: Some(database.to_owned()),
+            },
+            Err(error) => {
+                log::warn!("[anim] tracks database {database}: {error}");
+                StoredCaf::default()
+            }
+        }
+    }
 }
 
 /// The clips of the loose `.caf` stored at `caf_path`: none when no file is stored there (the
@@ -229,7 +294,7 @@ pub(crate) fn read_loose_caf(
 
 /// [`read_loose_caf`] for the pairing: a stored but unusable CAF is reported and yields no clip,
 /// so one damaged file costs its own event, not the rig.
-pub(crate) fn loose_caf_clips(
+fn loose_caf_clips(
     p4k: &starbreaker_p4k::MappedP4k,
     caf_path: &str,
     endpoints: bool,
@@ -312,6 +377,7 @@ mod tests {
             .unwrap()
             .unwrap();
         let names: Vec<&str> = value
+            .clips
             .as_array()
             .unwrap()
             .iter()
