@@ -33,6 +33,12 @@ pub(crate) fn rig_namespace(owner: &str, path: &str, port_path: Option<&[String]
     format!("item_{}", digest[..16].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
+/// An owner's name for a label: its own, or the file's stem of a geometry path.
+fn owner_label(owner: &str) -> &str {
+    let Some((_, file)) = owner.rsplit_once(['/', '\\']) else { return owner };
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem)
+}
+
 /// Preserve exporter order and rootless-interior namespace rules.
 pub(crate) fn rig_sources(
     root: Option<(String, String)>,
@@ -231,7 +237,7 @@ impl ClipCollection {
                 }
                 clip["owner_entity"] = serde_json::json!(source.owner_entity);
                 clip["name"] = serde_json::json!(key);
-                let mut display_name = crate::decomposed::humanize_animation_label(&source.owner_entity, &original);
+                let mut display_name = crate::decomposed::humanize_animation_label(owner_label(&source.owner_entity), &original);
                 if let Some(path) = receiver {
                     display_name.push_str(&format!(" [{}]", path.join("/")));
                     clip["receiver_port_paths"] = serde_json::json!([path]);

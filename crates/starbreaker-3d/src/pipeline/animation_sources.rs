@@ -93,20 +93,25 @@ pub(crate) fn discover_animation_sources(
                 if let Some(path) = resolve_rig(p4k, &entry.name, Some(&entry.cgf_path), || {
                     Ok(entry.cgf_path.clone())
                 }) {
-                    sources.push(RigSource {
-                        owner_entity: entry.name.clone(),
-                        namespace: Some(rig_namespace(&entry.name, &path, None)),
-                        skeleton_path: path,
-                        is_root: false,
-                        controller: Some(controller),
-                        receiver_port_path: None,
-                        shared_state_clips: Default::default(),
-                    });
+                    sources.push(interior_source(&entry.cgf_path, path, controller));
                 }
             }
         }
     }
     sources
+}
+
+/// The rig of an interior's geometry. Its placements are known by the geometry's path, and so is the owner of its clips.
+fn interior_source(geometry: &str, skeleton_path: String, controller: crate::animation::AnimationControllerSource) -> RigSource {
+    RigSource {
+        owner_entity: geometry.to_owned(),
+        namespace: Some(rig_namespace(geometry, &skeleton_path, None)),
+        skeleton_path,
+        is_root: false,
+        controller: Some(controller),
+        receiver_port_path: None,
+        shared_state_clips: Default::default(),
+    }
 }
 
 fn has_item_port_scope(db: &Database, record: &Record) -> bool {
@@ -190,6 +195,17 @@ fn resolve_rig(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_clips_of_an_interior_s_geometry_name_it_as_its_placements_do() {
+        // A loadout's geometry has its file's stem for a name; its placements have the path (`cgf_path`).
+        let geometry = "objects/gadgets/extinguisher.cdf";
+        let source = interior_source(geometry, "objects/gadgets/extinguisher.chr".into(), Default::default());
+        let mut collection = crate::animation::rig_sources::ClipCollection::default();
+        collection.append(&source, serde_json::json!({ "name": "open", "bones": { "0x1": {} } }));
+        let clip = &collection.clips[0].value;
+        assert_eq!(clip["owner_entity"], geometry);
+        assert_eq!(clip["display_name"], "Extinguisher — Open");
+    }
     #[test]
     fn unresolved_child_geometry_uses_fallback_or_skips() {
         let archive = MappedP4k::open(

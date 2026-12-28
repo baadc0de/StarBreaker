@@ -2841,7 +2841,8 @@ inline geometry; the first class-spawned placement of a geometry supplies it
 when the geometry also appears as raw `IncludedObjects`), otherwise an exact
 DataCore geometry-path relationship; conflicting controller definitions are
 left unresolved. Interior clips are keyed per geometry, so every placement of
-that geometry (each a rig of its own) shares them.
+that geometry (each a rig of its own) shares them; their owner is the geometry's
+path, as in the placements' `cgf_path`.
 
 A controller-less vehicle loadout rig's independent clips use its full
 `children[].port_path` in the namespace hash, so two mounts of the same item
