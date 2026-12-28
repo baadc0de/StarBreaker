@@ -60,7 +60,7 @@ pub fn entity_light_catalogue(
         .as_ref()
         .map_or(fallback.as_slice(), |r| r.children.as_slice());
     let mut light_resolver = crate::socpak::light_component::LightResolver::new(db);
-    let mut interiors = load_interiors(db, p4k, record, &opts, &mut light_resolver);
+    let mut interiors = load_interiors(db, p4k, record, &opts, &mut light_resolver, None);
     let names = interiors
         .containers
         .iter()

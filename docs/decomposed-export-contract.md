@@ -754,8 +754,19 @@ Placements also carry how the entity is operated
   `AnimationParams` of another `__type` replaces the class's struct and its
   tags). A value the data does not supply (or an empty tag) is `null`, never a
   default.
-- `item_port_links[]` (cache format 39) — the class's vehicle item-port
-  interaction links, as on [children](#child-scene-instances) (empty when none).
+- `item_port_links[]` (cache format 39) contains vehicle item-port interaction
+  links as on [children](#child-scene-instances). From cache format 61 this
+  includes placed traversal links. The instance can replace a port name by
+  node index in the class tree. An empty replacement clears the port. An
+  instance that supplies the whole tree replaces the class tree. A placed
+  traversal's local slot uses the instance's `SharedInteractions`, with class
+  names filling unmodified entries of a sparse array. A tree can also link
+  sendable and linkable interactions with the same tag. Instances can
+  supply `SInteractionLinkParams.vehicleItemPortInteractionLinks[i].itemPort`
+  by array index. The class entry still supplies the source and target slots.
+  Ports are resolved in the vehicle's loadout hierarchy. Empty ports and
+  ambiguous or absent items are reported with the placement name and the link
+  is omitted.
 - `usable_interactions[]` (cache format 43) — the class's shared interactions
   that start a use of its usable: each `SActorUsableParams.useSlots[]`
   `useChannelInstances[].interaction`, by `Name`, distinct, in authored order
@@ -791,8 +802,9 @@ have no placement: lift path nodes (`SCItemElevatorPathNodeParams`, `kind:
 "path_node"`), transit gateways and limbo nodes (`TransitGatewayParams` /
 `TransitLimboNodeParams`, `"transit_gateway"` / `"transit_limbo"`), and
 entities whose geometry is helpers only but that offer interactions and send
-interaction links (`"interaction"`, e.g. a call button outside the hull).
-Recognised by component, never by class name. Each carries `entity_id`,
+interaction links or, from cache format 61, vehicle item-port links
+(`"interaction"`, e.g. a call button outside the hull). A door is never listed
+for its port links alone. Recognised by component, never by class name. Each carries `entity_id`,
 `entity_name`, `entity_class_guid`, `entity_class`, `kind`, `transform`
 (container-local), `links[]`, `interaction_links[]`, `parent_attachment`,
 `interaction_points[]` (with `helper_transform`: the helper's frame in the
@@ -802,9 +814,10 @@ builds at run time from the entity's `SEntityTraversingTreeParams`,
 `{via[], item_port_name, linked_interaction_name, local_interaction_path,
 local_interaction}` (`via`: the traversal node types without the
 `SEntityTraversingNodeType` prefix; `local_interaction`: the class's shared
-interaction the path indexes, e.g. `GatewayOpen`). What an `item_port_name`
-such as `hardpoint_Elevator_Exterior_Door` resolves to at run time is not
-exported.
+interaction the path indexes, e.g. `GatewayOpen`). Resolved outbound
+links are in `item_port_links[]`, using the item-port path with segments
+separated by `/`. The raw tree links also preserve unsupported traversal
+paths.
 
 Cache format 39 adds two kinds, also by component:
 
@@ -834,7 +847,8 @@ Cache format 39 adds two kinds, also by component:
   interaction to a light group (the C2 top deck's panel and light group both
   link `ChipSet_LightControl-014`). Light-control chipsets were skipped by a
   class-name rule before; they are now kept like any geometry-less entity.
-  Proximity sensors (`SCItemProximitySensorParams`) stay in
+  From cache format 61, vehicle item-port links also qualify an entity without
+  a door or interaction points. Proximity sensors (`SCItemProximitySensorParams`) stay in
   `proximity_sensors[]` only.
 
 Entities of these kinds (and any other entity with sendable interactions)
@@ -849,8 +863,8 @@ hull: the call button and the floor buttons send `Open` to it, the carriage
 door of the hull (the Corsair's
 `Door_Ship_Exterior_DRAK_Corsair_Elevator_Shaft_Int` → port
 `hardpoint_elevator_door_ext_lower`). Any entity whose class is a door, of
-whatever kind, carries `door` as on placements, and `item_port_links[]` when it
-has some; both are omitted otherwise.
+whatever kind, carries `door` as on placements. An entity of any kind
+with outbound vehicle item-port links carries `item_port_links[]`.
 
 `lifts[]` lists one entry per entity whose class has `SCItemElevatorParams` (a
 lift carriage):
