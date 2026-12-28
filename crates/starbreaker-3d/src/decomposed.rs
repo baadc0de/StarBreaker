@@ -5698,12 +5698,13 @@ impl OutputFiles {
         std::fs::write(&path, bytes)?;
         Ok(bytes.len() as u64)
     }
-    /// The name of an asset that an earlier export left (`existing`: lower-case paths), spelled as this package spells its
-    /// folders: the one it was stored under. `None`: it is not there.
+    /// The name of an asset that an earlier export left. `existing` has its path in lower case and, when the caller read it
+    /// from the disk, as it is spelled there: this package's spelling of the folders, or the asked one of an older export.
+    /// `None`: it is not there.
     fn reused_path(&self, existing: Option<&HashSet<String>>, requested_path: &str) -> Option<String> {
-        existing
-            .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
-            .then(|| self.canonicalize_case(requested_path))
+        let paths = existing.filter(|paths| paths.contains(&requested_path.to_ascii_lowercase()))?;
+        let canonical = self.canonicalize_case(requested_path);
+        Some(if !paths.contains(&canonical) && paths.contains(requested_path) { requested_path.to_string() } else { canonical })
     }
     /// O(depth) replacement for the old `canonicalize_output_path_case` scan.
     fn canonicalize_case(&self, requested_path: &str) -> String {
@@ -9232,6 +9233,10 @@ mod tests {
         let named = files.reused_path(Some(&left), "Data/ui/environmentalscreens/b.dds");
         assert_eq!(named.as_deref(), Some("Data/UI/environmentalscreens/b.dds"));
         assert_eq!(files.reused_path(Some(&left), "Data/ui/environmentalscreens/c.dds"), None);
+        // An older export spelled the folder as the asked path does: the file keeps that name.
+        let older = HashSet::from(["data/ui/environmentalscreens/b.dds", "Data/ui/environmentalscreens/b.dds"].map(String::from));
+        let named = files.reused_path(Some(&older), "Data/ui/environmentalscreens/b.dds");
+        assert_eq!(named.as_deref(), Some("Data/ui/environmentalscreens/b.dds"));
     }
 
     #[test]
