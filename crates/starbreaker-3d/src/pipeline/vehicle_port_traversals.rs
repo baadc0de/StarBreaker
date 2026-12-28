@@ -12,7 +12,6 @@ enum Operation {
         target: String,
     },
     Tagged,
-    Inverse(Vec<String>),
 }
 
 /// An operation at an ItemPort node, with the path to each port in the class tree.
@@ -88,18 +87,6 @@ pub(super) fn port_traversals(graph: &RecordGraph) -> Vec<PortTraversal> {
                     Some("SEntityTraversingNodeExecuteLinkAllTaggedInteractions") => {
                         Operation::Tagged
                     }
-                    // The inverse operation syncs the placed entity when the linked item acts.
-                    // StarCitizen.exe 4.10.201.48085 sub_1428aa510.
-                    Some("SInverseInteractionLinkExecuteCreateInteractionLinkNode") => {
-                        Operation::Inverse(
-                            list(exec, "inverseInteractionEntries")
-                                .iter()
-                                .filter_map(|e| {
-                                    text(e.get("interactionEntry")?, "Name").map(str::to_owned)
-                                })
-                                .collect(),
-                        )
-                    }
                     _ => continue,
                 };
                 result.push(PortTraversal {
@@ -170,9 +157,6 @@ pub(super) fn placed_port_links(
     traversal_links: &[crate::types::TraversalLink],
     label: &str,
 ) -> Vec<ItemPortLink> {
-    let mut links = facts.item_port_links.clone();
-    let Some(vehicle) = vehicle else { return links };
-
     let warn = |port: &str, reason: &str| {
         log::warn!(
             "[interior] {label} ({}): traversal to port {port:?}: {reason}",
@@ -184,18 +168,43 @@ pub(super) fn placed_port_links(
             links.push(link);
         }
     };
+    let mut links = Vec::new();
+    for (index, entry) in facts.item_port_entries.iter().enumerate() {
+        let port = overrides.item_port_overrides.iter()
+            .find(|(i, _)| *i == index)
+            .map_or(entry.target_port.as_str(), |(_, port)| port.as_str());
+        let Some(link) = entry.with_port(port) else {
+            log::warn!(
+                "[interior] {label} ({}): unresolved item-port link at index {index} to port {port:?}",
+                facts.record_name,
+            );
+            continue;
+        };
+        if vehicle.is_some_and(|children| occupant(children, port).is_none()) {
+            warn(port, "no unique loadout item for the item-port link");
+        } else {
+            links.push(link);
+        }
+    }
+    for (index, port) in &overrides.item_port_overrides {
+        if *index >= facts.item_port_entries.len() {
+            log::warn!(
+                "[interior] {label} ({}): item-port override to port {port:?} has no class entry at index {index}",
+                facts.record_name,
+            );
+        }
+    }
+    for link in &facts.door_port_links {
+        append(&mut links, link.clone());
+    }
+    let Some(vehicle) = vehicle else { return links };
+
     let class_traversals = if overrides.replaces_traversal_tree {
         &[][..]
     } else {
         &facts.port_traversals
     };
     for traversal in class_traversals {
-        let authored = traversal
-            .ports
-            .iter()
-            .map(|(_, p)| p.as_str())
-            .collect::<Vec<_>>()
-            .join("/");
         let effective = traversal
             .ports
             .iter()
@@ -211,28 +220,6 @@ pub(super) fn placed_port_links(
         let target = occupant(vehicle, &effective);
 
         match &traversal.operation {
-            Operation::Inverse(names) => {
-                if effective == authored {
-                    continue;
-                }
-                // The switch's explicit outbound slots follow the same item as its inverse sync.
-                links.retain_mut(|link| {
-                    if !link.target_port.eq_ignore_ascii_case(&authored)
-                        || !names.contains(&link.source_slot)
-                    {
-                        return true;
-                    }
-                    if target.is_none() {
-                        warn(
-                            &effective,
-                            "no unique loadout item for the overridden command",
-                        );
-                        return false;
-                    }
-                    link.target_port.clone_from(&effective);
-                    true
-                });
-            }
             Operation::Forward {
                 source: Some(source),
                 target: slot,

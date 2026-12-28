@@ -178,11 +178,12 @@ fn placed_switches_use_the_instance_port() {
     let options = crate::ExportOptions::default();
     let mut lights = crate::socpak::light_component::LightResolver::new(&db);
     for (ship, switches) in [
-        ("DRAK_Caterpillar", [
+        ("DRAK_Caterpillar", &[
+            ("Door_Ship_Switch-028", "hardpoint_door_MainElevator"),
             ("Switch_Module04_Starboard_Lower", "hardpoint_door_Room4_Right"),
             ("Switch_Module04_Port_Upper", "hardpoint_door_Room4_Left"),
-        ]),
-        ("DRAK_Cutlass_Black", [
+        ] as &[_]),
+        ("DRAK_Cutlass_Black", &[
             ("DRAK_Cutlass_Switch_SideDoor-001-Left", "hardpoint_door_left"),
             ("DRAK_Cutlass_Switch_SideDoor-002-Right", "hardpoint_door_right"),
         ]),
@@ -193,7 +194,7 @@ fn placed_switches_use_the_instance_port() {
         let interiors = super::super::interiors::load_interiors(
             &db, &p4k, record, &options, &mut lights, Some(&root.children),
         );
-        for (name, port) in switches {
+        for &(name, port) in switches {
             let (links, points) = interiors.containers.iter().find_map(|c| {
                 c.placements.iter().find(|p| p.identity.entity_name.as_deref() == Some(name))
                     .map(|p| (&p.identity.item_port_links, &p.identity.interaction_points))
@@ -201,10 +202,10 @@ fn placed_switches_use_the_instance_port() {
                         .map(|e| (&e.item_port_links, &e.interaction_points)))
             }).unwrap_or_else(|| panic!("missing {name}"));
             for command in ["Open", "Close"] {
-                assert!(links.iter().any(|l| l.target_port == port && l.source_slot == command), "{name}: {links:?}");
+                assert!(links.iter().any(|l| l.target_port == port && l.source_slot == command && l.target_slot == command), "{name}: {links:?}");
                 assert!(points.iter().flat_map(|p| &p.interactions).any(|p| p.name == command), "{name}: {points:?}");
             }
-            assert!(!links.iter().any(|l| l.target_port == "hardpoint_door_MainElevator" || l.target_port == "hardpoint_door_rear"), "{name}: {links:?}");
+            assert!(!links.iter().any(|l| l.target_port != port && (l.target_port == "hardpoint_door_MainElevator" || l.target_port == "hardpoint_door_rear")), "{name}: {links:?}");
         }
     }
 }

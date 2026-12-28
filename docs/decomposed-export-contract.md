@@ -759,10 +759,12 @@ Placements also carry how the entity is operated
   includes placed traversal links. The instance can replace a port name by
   node index in the class tree. An empty replacement clears the port. A tree
   can name interactions explicitly or link the source's sendable interactions
-  to the target's linkable interactions with the same tag. An override of an
-  inverse sync port also retargets the class's outbound links for the same
-  interactions. Ports are resolved in the vehicle's loadout hierarchy.
-  An ambiguous or absent item is reported and the traversal link is omitted.
+  to the target's linkable interactions with the same tag. Instances can also
+  supply `SInteractionLinkParams.vehicleItemPortInteractionLinks[i].itemPort`
+  by array index. The class entry still supplies the source and target slots.
+  Ports are resolved in the vehicle's loadout hierarchy. Empty ports and
+  ambiguous or absent items are reported with the placement name and the link
+  is omitted.
 - `usable_interactions[]` (cache format 43) — the class's shared interactions
   that start a use of its usable: each `SActorUsableParams.useSlots[]`
   `useChannelInstances[].interaction`, by `Name`, distinct, in authored order

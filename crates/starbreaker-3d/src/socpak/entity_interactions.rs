@@ -10,7 +10,7 @@
 //!   container item port the entity occupies.
 //! - [`overrides`]: `PropertiesDataCore` values by component `__type`
 //!   (`SCItemDoorParams`, `SCItemElevatorPathNodeParams`,
-//!   `SEntityTraversingTreeParams`).
+//!   `SInteractionLinkParams`, `SEntityTraversingTreeParams`).
 //!
 //! Nothing here consults an entity class or name: the components are known by
 //! their authored `__type`.
@@ -166,6 +166,17 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
                 });
             }
         }
+    }
+    if let Some(links) = component(xml, entity, "SInteractionLinkParams")
+        .and_then(|c| child(xml, c, "vehicleItemPortInteractionLinks"))
+    {
+        out.item_port_overrides = children(xml, links)
+            .filter_map(|link| {
+                let index = attr(xml, link, "__index")?.parse().ok()?;
+                let port = attr(xml, link, "itemPort")?;
+                Some((index, port.to_owned()))
+            })
+            .collect();
     }
     if let Some(tree) = component(xml, entity, "SEntityTraversingTreeParams")
         && let Some(nodes) = child(xml, tree, "TraversingNodes")

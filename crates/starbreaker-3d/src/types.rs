@@ -1538,6 +1538,9 @@ pub struct EntityOverrides {
     pub traversal_ports: Vec<(Vec<usize>, String)>,
     /// The instance supplies the entire root node array.
     pub replaces_traversal_tree: bool,
+    /// `SInteractionLinkParams.vehicleItemPortInteractionLinks[i].itemPort` by `__index`.
+    /// An empty port clears the class value.
+    pub item_port_overrides: Vec<(usize, String)>,
     /// `SEntityInteractableParams…InteractionPoints[i].Interactions` authored
     /// as an empty array: the instance offers nothing at class point `i`.
     pub cleared_interaction_points: Vec<usize>,
