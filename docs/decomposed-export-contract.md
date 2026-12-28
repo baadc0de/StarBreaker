@@ -173,16 +173,18 @@ assets (`decomposed_physics.rs`):
   `radius`), `cylinder` / `capsule` (`center`, `axis`, `radius`, `half_height`), `trimesh` (`mesh` = index of an
   unreferenced one-primitive glTF mesh, `vertices`, `triangles` counts), or `damage_mesh` / `sdf` (`bytes` only:
   Star Engine damage physics, not collision).
-- `class` is present when the node name gives one (`physics_class.rs`, the engine's naming convention; the chunk
-  itself carries no filter): `interaction` (`$IP_*` interaction volumes), `tires_only`
+- `class` is present when the node gives one (`physics_class.rs`; the physics chunk itself carries no filter). By the
+  node's compiled flags (u32 at +184 of its NMC entry, bit `0x40`): `grid_volume`, a volume of the vehicle's local
+  physics grid, no obstacle: the grid reaches as far as the volume does, in the pose of the part that carries it. By
+  the node's name (the engine's naming convention): `interaction` (`$IP_*` interaction volumes), `tires_only`
   (`TIRES_ONLY_COLLISION(S)`), `player_only` (`PLAYER_ONLY_COLLISIONS`), `no_terrain` (`IGNORE_TERRAIN_COLLIDE` /
-  `_COLLISION`, `NO_TERRAIN_COLLISION`), `grid_volume` (`physicsgrid_` / `localgrid_allow_no_collide*`). Absent:
-  an ordinary collider.
+  `_COLLISION`, `NO_TERRAIN_COLLISION`), `no_surface` (a name with `allow_no_collide` on a node without the flag).
+  Absent: an ordinary collider.
 - One class comes from the geometry: in a trimesh that has triangles with a surface and triangles without one
   (per-triangle sub-material index 255), the latter are split off into a second `trimesh` record on the same
   node, same `part`, `class: "no_surface"`, after the record of the triangles with a surface. On vehicle hulls
   they are the faces that close the collider over an opening another part fills (ramp, door, canopy, gear bay,
-  engine nozzle): no obstacle to what passes the opening. A node whose name gives a class keeps one record; so
+  engine nozzle): no obstacle to what passes the opening. A node that gives a class keeps one record; so
   does a trimesh without a surface on any triangle (an ordinary collider).
 - Nodes the export drops (`filter_nmc_hierarchy`, e.g. `$proxy_*`) that carry colliders are recreated as
   transform-only nodes. Whole-object physics (`0xFFFF`) sits on the object's single geometry node, else on a

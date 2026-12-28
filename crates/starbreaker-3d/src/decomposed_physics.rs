@@ -8,14 +8,14 @@
 //! whole-object physics (`0xFFFF`) belongs to the object's single geometry node when it has exactly one (NMC
 //! geometry type 0: 96 of 111 sampled `.cga` with whole-object physics, none also with per-node physics), so it
 //! moves with that node (an animated door leaf); otherwise it sits on a `$physics_object` child of the first content
-//! root whose matrix undoes that root's, so its frame is the object's. A record whose node name gives a collision
+//! root whose matrix undoes that root's, so its frame is the object's. A record whose node gives a collision
 //! class ([`crate::physics_class`]) carries it as `class`; the triangles without a surface of a trimesh
 //! that also has triangles with one are a record of their own, class `no_surface`. A CryXmlB character definition (`.cdf`) has no chunks:
 //! [`attach_character_physics`] adds its attachments' physics, a `CA_BONE` part's in its bone's glTF node, each
 //! record carrying its part file as `source`. Contract: docs/decomposed-export-contract.md.
 use crate::error::Error;
 use crate::ivo::physics::{PhysicsEntry, PhysicsGeometry, read_physics};
-use crate::nmc::{NmcNode, NodeMeshCombo};
+use crate::nmc::{NmcNode, NodeMeshCombo, parse_node_flags};
 use serde_json::{Value, json};
 use starbreaker_p4k::MappedP4k;
 
@@ -42,7 +42,8 @@ pub(crate) fn attach_physics_from(
     match read_physics(&bytes).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))? {
         Some(entries) if !entries.is_empty() => {
             let source = crate::nmc::parse_nmc_full(&bytes).map(|(nodes, _)| nodes);
-            attach_physics(glb, &entries, source.as_deref(), nmc).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))
+            let flags = parse_node_flags(&bytes).unwrap_or_default();
+            attach_physics(glb, &entries, source.as_deref(), &flags, nmc).map_err(|e| Error::Other(format!("{geometry_path}: {e}")))
         }
         _ => Ok(glb),
     }
@@ -65,7 +66,8 @@ fn attach_character_physics_from(
         let entries = read_physics(&part_bytes).map_err(|e| Error::Other(format!("{geometry_path}: {}: {e}", part.path)))?;
         if let Some(entries) = entries.filter(|e| !e.is_empty()) {
             let source = crate::nmc::parse_nmc_full(&part_bytes).map(|(nodes, _)| nodes);
-            parts.push(AttachmentPhysics { path: part.path, bone: part.bone_name, entries, source });
+            let flags = parse_node_flags(&part_bytes).unwrap_or_default();
+            parts.push(AttachmentPhysics { path: part.path, bone: part.bone_name, entries, source, flags });
         }
     }
     if parts.is_empty() {
@@ -83,6 +85,8 @@ pub(crate) struct AttachmentPhysics {
     pub entries: Vec<PhysicsEntry>,
     /// The part file's NMC (physics keys index it); none of its nodes are in the character's GLB.
     pub source: Option<Vec<NmcNode>>,
+    /// The flags of its nodes ([`parse_node_flags`]).
+    pub flags: Vec<u32>,
 }
 
 /// Where a source's dropped NMC roots and its `$physics_object` hang.
@@ -107,15 +111,22 @@ pub(crate) fn attach_character_physics(glb: Vec<u8>, parts: &[AttachmentPhysics]
         let anchor = bone_node.map_or(Anchor::Object, Anchor::Node);
         let source = part.source.as_deref().unwrap_or(&[]);
         let mut aligned = vec![None; source.len()];
-        add_records(&mut root, &mut bin, &part.entries, source, &mut aligned, anchor, Some(&part.path))
+        add_records(&mut root, &mut bin, &part.entries, source, &part.flags, &mut aligned, anchor, Some(&part.path))
             .map_err(|e| Error::Other(format!("{}: {e}", part.path)))?;
     }
     finish_glb(root, bin)
 }
 
 /// Add `entries` to a GLB written by `crate::gltf::write_glb` for one mesh asset. `source` is the file's full
-/// NMC (physics keys index it), `kept` the filtered NMC the GLB was written with (glTF node `i` = kept node `i`).
-pub(crate) fn attach_physics(glb: Vec<u8>, entries: &[PhysicsEntry], source: Option<&[NmcNode]>, kept: Option<&NodeMeshCombo>) -> Result<Vec<u8>, Error> {
+/// NMC (physics keys index it) with its nodes' `flags`, `kept` the filtered NMC the GLB was written with (glTF node `i` =
+/// kept node `i`).
+pub(crate) fn attach_physics(
+    glb: Vec<u8>,
+    entries: &[PhysicsEntry],
+    source: Option<&[NmcNode]>,
+    flags: &[u32],
+    kept: Option<&NodeMeshCombo>,
+) -> Result<Vec<u8>, Error> {
     let (mut root, mut bin) = split_glb(&glb)?;
     let nodes_len = root["nodes"].as_array().map_or(0, Vec::len);
     let kept: &[NmcNode] = kept.map_or(&[], |n| &n.nodes);
@@ -136,17 +147,19 @@ pub(crate) fn attach_physics(glb: Vec<u8>, entries: &[PhysicsEntry], source: Opt
     if next != kept.len() {
         return Err(Error::Other(format!("physics: GLB nodes do not follow the source NMC ({next} of {} aligned)", kept.len())));
     }
-    add_records(&mut root, &mut bin, entries, source, &mut aligned, Anchor::Object, None)?;
+    add_records(&mut root, &mut bin, entries, source, flags, &mut aligned, Anchor::Object, None)?;
     finish_glb(root, bin)
 }
 
-/// Place `entries` (keys index `source`; `aligned[i]` is source node `i`'s glTF node, if written) in the GLB.
+/// Place `entries` (keys index `source` and its `flags`; `aligned[i]` is source node `i`'s glTF node, if written) in the GLB.
 /// `origin`, when given, is recorded as each record's `source`.
+#[allow(clippy::too_many_arguments)]
 fn add_records(
     root: &mut Value,
     bin: &mut Vec<u8>,
     entries: &[PhysicsEntry],
     source: &[NmcNode],
+    flags: &[u32],
     aligned: &mut [Option<usize>],
     anchor: Anchor,
     origin: Option<&str>,
@@ -161,12 +174,13 @@ fn add_records(
             Some(n) => return Err(Error::Other(format!("physics: node {n} outside the NMC ({} nodes)", source.len()))),
             None => None,
         };
-        let name_class = source_node.and_then(|n| crate::physics_class::collision_class(&source[n].name));
+        let node_class = source_node
+            .and_then(|n| crate::physics_class::collision_class(&source[n].name, flags.get(n).copied().unwrap_or(0)));
         // Triangles without a surface, in a trimesh that also has triangles with one, cap the openings of the
-        // collider (`physics_class`): their own record, after the solid one. A node whose name gives a class
+        // collider (`physics_class`): their own record, after the solid one. A node that gives a class
         // keeps one record, and so does a trimesh without a surface on any triangle (nothing marks a cap in it).
         let mut cap = None;
-        if let (None, PhysicsGeometry::Trimesh { vertices, triangles, material_ids }) = (name_class, &e.geometry) {
+        if let (None, PhysicsGeometry::Trimesh { vertices, triangles, material_ids }) = (node_class, &e.geometry) {
             let is_cap = |i: usize| material_ids.get(i) == Some(&crate::physics_class::NO_SURFACE);
             let caps: Vec<[u16; 3]> = triangles.iter().enumerate().filter(|(i, _)| is_cap(*i)).map(|(_, t)| *t).collect();
             if !caps.is_empty() && caps.len() < triangles.len() {
@@ -193,7 +207,7 @@ fn add_records(
             PhysicsGeometry::Sdf { bytes } => json!({"kind": "sdf", "bytes": bytes}),
         };
         r["part"] = json!(e.part);
-        if let Some(class) = name_class {
+        if let Some(class) = node_class {
             r["class"] = json!(class);
         }
         if let Some(origin) = origin {
