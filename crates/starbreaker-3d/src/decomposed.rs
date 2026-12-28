@@ -2397,6 +2397,7 @@ pub(crate) fn write_decomposed_export(
     );
     phase_start = Instant::now();
 
+    let mut sound_only_fragments = Vec::new();
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
         let dashboard_controllers: HashMap<_, _> = child_instances.iter()
@@ -2418,8 +2419,16 @@ pub(crate) fn write_decomposed_export(
             if let Some(controller) = dashboard_controllers.get(source.owner_entity.as_str()) {
                 source.controller = Some(controller.clone());
             }
-            for clip in crate::animation::rig_sources::read_source_clips(p4k, &source, false).into_iter().flatten() {
+            let (clips, fragments) = crate::animation::rig_sources::read_source_clips(
+                p4k, &source, false, input.root_animation_controller.as_ref(),
+            );
+            for clip in clips.into_iter().flatten() {
                 collection.append(&source, clip);
+            }
+            for fragment in fragments {
+                if !sound_only_fragments.contains(&fragment) {
+                    sound_only_fragments.push(fragment);
+                }
             }
         }
         let mut clips: Vec<serde_json::Value> = collection.clips.into_iter().map(|clip| clip.value).collect();
@@ -2448,16 +2457,15 @@ pub(crate) fn write_decomposed_export(
             );
         }
 
+        if let Some(source) = input.root_animation_controller.as_ref() {
+            match crate::animation::mannequin::annotate_fragments_and_collect_sounds(p4k, &mut clips, source) {
+                Ok(fragments) => sound_only_fragments.extend(fragments),
+                Err(error) => log::warn!("[anim] failed to annotate Mannequin fragments: {error}"),
+            }
+        }
         if clips.is_empty() {
             None
         } else {
-            if let Some(source) = input.root_animation_controller.as_ref() {
-                if let Err(error) =
-                    crate::animation::annotate_animation_fragments_json(p4k, &mut clips, source)
-                {
-                    log::warn!("[anim] failed to annotate Mannequin fragments: {error}");
-                }
-            }
             // Phase 35: split each clip into a lightweight index record
             // (kept inline in `scene.json`) and a heavy sidecar body
             // written to `Packages/<entity>/animations/<clip>.json`.
@@ -2519,6 +2527,9 @@ pub(crate) fn write_decomposed_export(
     );
     if let Some(world) = world {
         scene_manifest["world"] = world;
+    }
+    if !sound_only_fragments.is_empty() {
+        scene_manifest["root_entity"]["fragments"] = serde_json::Value::Array(sound_only_fragments);
     }
     scene_manifest["root_entity"]["lights"] = serde_json::json!(
         entity_light_records.remove(&input.entity_name).unwrap_or_default());
@@ -2933,6 +2944,8 @@ fn scene_instance_fields_json(instance: &SceneInstanceRecord) -> serde_json::Val
         "interaction_points": instance.seat_data.interaction_points,
         "seat": instance.seat_data.seat,
         "seat_access": instance.seat_data.access,
+        "actor_iks": instance.seat_data.actor_iks,
+        "seat_joint_controls": instance.seat_data.joint_controls,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }

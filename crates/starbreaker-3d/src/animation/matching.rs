@@ -5,7 +5,7 @@
 //! same name (entry `i` owns key block `i`), or else the loose `.caf` file at that path. Nothing
 //! else decides the pairing: not the bones a block animates, not the words in a name.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub use super::extraction::extract_animations_for_skeleton_json;
 use super::{AnimationClip, AnimationDatabase};
@@ -77,6 +77,42 @@ pub(crate) fn clips_for_caf_path(
     match clip_for_caf_path(db, caf_path) {
         Some(clip) => vec![clip.clone()],
         None => load_loose_caf(caf_path),
+    }
+}
+
+/// Materialize the filename events a controller requests and a rig's wildcard declares.
+/// The same CAF can also have an explicit event with a different name.
+pub(super) fn bind_database_wildcards(
+    params: &mut crate::chrparams::ChrParams,
+    db: &AnimationDatabase,
+    requested: &[String],
+) {
+    if params.wildcard_rules.is_empty() || requested.is_empty() {
+        return;
+    }
+    let explicit: HashSet<_> = params.animations.keys().map(|name| name.to_ascii_lowercase()).collect();
+    let wanted: HashMap<_, _> = requested.iter()
+        .filter(|name| !name.contains(['/', '\\']))
+        .map(|name| (name.to_ascii_lowercase(), name))
+        .filter(|(key, _)| !explicit.contains(key))
+        .collect();
+    let mut matched = HashMap::new();
+    for clip in &db.clips {
+        let path = caf_path_key(&clip.name);
+        let Some(stem) = path.rsplit('/').next().and_then(|file| file.strip_suffix(".caf")) else { continue };
+        let Some(&event) = wanted.get(stem) else { continue };
+        if params.wildcard_rules.iter().any(|rule| crate::chrparams::wildcard_match(rule, &path)) {
+            matched.entry(event).and_modify(|candidate: &mut Option<&str>| {
+                if candidate.is_some_and(|existing| caf_path_key(existing) != path) {
+                    *candidate = None;
+                }
+            }).or_insert(Some(clip.name.as_str()));
+        }
+    }
+    for (event, path) in matched {
+        if let Some(path) = path {
+            params.animations.insert(event.clone(), path.to_owned());
+        }
     }
 }
 
