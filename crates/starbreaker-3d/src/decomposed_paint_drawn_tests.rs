@@ -106,3 +106,22 @@ fn paint_family_is_the_root_mtl_and_the_paint_mtls_only() {
     assert!(ids.for_materials(Some(&other)).is_empty());
     assert!(PaintDrawnIds::new(Some(&default), &[]).for_materials(Some(&default)).is_empty());
 }
+
+#[test]
+fn a_part_paint_keeps_hidden_faces_in_every_shared_sidecar() {
+    let (root, variant) = family();
+    let part = mtl("part.mtl", vec![submaterial("proxy", true); 4]);
+    let part_paint = mtl("part_blue.mtl", vec![
+        submaterial("proxy", true), submaterial("proxy", true),
+        submaterial("proxy", true), submaterial("blue", false),
+    ]);
+    let mut ids = PaintDrawnIds::new(Some(&root), std::slice::from_ref(&variant));
+    ids.include(Some(&part), [variant.materials.as_ref().unwrap(), &part_paint].into_iter());
+    for member in [&root, &part, &part_paint] {
+        assert_eq!(sidecar_material_view(Some(member), false, ids.for_materials(Some(member))).1, [0, 1, 2, 3]);
+    }
+    let mesh = sample_mesh(vec![submesh(3, 0)]);
+    let view = build_decomposed_material_view(&mesh, Some(&part), None, false, false, ids.for_materials(Some(&part)));
+    assert_eq!(view.mesh.submeshes[0].source_material_id, Some(3));
+    assert!(view.sidecar_materials.unwrap().materials[3].is_nodraw);
+}

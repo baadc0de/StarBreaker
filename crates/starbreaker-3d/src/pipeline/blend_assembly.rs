@@ -946,8 +946,7 @@ pub fn write_decomposed_export_blend(
         opts.format,
     );
     // Submaterial IDs a paint of the entity draws stay in its .mtl family's meshes.
-    let paint_drawn =
-        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let paint_drawn = input.paint_drawn();
     let root_material_view = crate::decomposed::build_decomposed_material_view(
         &input.root_mesh,
         input.root_materials.as_ref(),

@@ -177,6 +177,13 @@ pub fn write_glb_with_progress(
     opts: &GlbOptions,
     progress: Option<&Progress>,
 ) -> Result<Vec<u8>, Error> {
+    write_glb_with_child_palette_fallback(input, loaders, opts, progress, true)
+}
+
+pub(crate) fn write_glb_with_child_palette_fallback(
+    input: GlbInput, loaders: &mut GlbLoaders<'_>, opts: &GlbOptions,
+    progress: Option<&Progress>, child_palette_fallback: bool,
+) -> Result<Vec<u8>, Error> {
     let mut builder = GlbBuilder::new();
     builder.preserve_material_slots = opts.preserve_material_slots;
     // The root's instance name; decomposed GLBs are shared assets and carry
@@ -247,7 +254,7 @@ pub fn write_glb_with_progress(
             child,
             &scene_nodes,
             opts.material_mode,
-            opts.fallback_palette.as_ref(),
+            opts.fallback_palette.as_ref().filter(|_| child_palette_fallback),
             loaders.load_textures,
             None,
         );

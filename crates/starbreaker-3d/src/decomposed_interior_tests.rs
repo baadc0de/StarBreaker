@@ -67,6 +67,7 @@ fn interior_export(
         root_animation_controller: None,
         children: vec![],
         paint_variants: vec![],
+        child_looks: Vec::new(),
         animations: vec![],
         physics_grid: None,
         inventory_containers: vec![],

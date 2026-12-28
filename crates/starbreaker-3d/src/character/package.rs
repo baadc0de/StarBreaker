@@ -345,6 +345,7 @@ fn export_package(
         children,
         interiors: Default::default(),
         paint_variants: Vec::new(),
+        child_looks: Vec::new(),
         animations: rig.animations.clone(),
         physics_grid: None,
         inventory_containers: Vec::new(),

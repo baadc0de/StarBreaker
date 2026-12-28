@@ -47,6 +47,7 @@ fn final_decomposed_export_classifies_dds_as_reusable_textures() {
         children: vec![],
         interiors: LoadedInteriors::default(),
         paint_variants: vec![],
+        child_looks: Vec::new(),
         animations: vec![],
         physics_grid: None,
         inventory_containers: Vec::new(),

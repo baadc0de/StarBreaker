@@ -60,6 +60,7 @@ pub(crate) use self::weapon_assembly::*;
 pub(crate) mod palette;
 pub(crate) mod material_palette;
 mod paint_port;
+pub(crate) mod part_look;
 mod paint_variants;
 pub use self::paint_variants::enumerate_paint_variants_for_entity;
 pub(crate) use self::paint_variants::resolve_paint_override;
@@ -739,6 +740,7 @@ where
         children,
         interiors,
         paint_variants: Vec::new(),
+        child_looks: Vec::new(),
         animations: Vec::new(),
         physics_grid: None,
         inventory_containers: Vec::new(),

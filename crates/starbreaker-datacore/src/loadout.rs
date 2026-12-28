@@ -757,16 +757,9 @@ fn apply_host_paint(db: &Database, children: &mut [LoadoutNode], tag: &str) {
     for child in children {
         let variants = sub_geometry_variants(db, &child.record);
         let material = crate::material_variants::material_node(db, &child.record);
-        if let Some((geometry, material)) = host_paint_variant(&variants, material.as_ref(), tag) {
-            child.geometry_path = geometry.or(child.geometry_path.take());
-            child.material_path = material.or(child.material_path.take());
+        // The paint tag reaches direct ports. It selects a look, not a mesh.
+        if host_paint_variant(&variants, material.as_ref(), tag).is_some() {
             child.paint_tag = Some(tag.to_owned());
-        }
-        let inherits = !child.children.is_empty() && db.compile_path::<bool>(
-            child.record.struct_id(), "Components[SGeometryResourceParams].inheritModelTagFromHost",
-        ).ok().and_then(|path| db.query_single::<bool>(&path, &child.record).ok().flatten()).unwrap_or(false);
-        if inherits {
-            apply_host_paint(db, &mut child.children, tag);
         }
     }
 }

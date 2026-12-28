@@ -79,24 +79,21 @@ pub(crate) fn derive_screen_helper_name(
 
 /// Try loading an entity's mesh data from its resolved geometry/material paths,
 /// falling back to DataCore record lookup.
-pub(crate) fn load_child_mesh(
+type ChildMesh = (
+    crate::types::Mesh, Option<mtl::MtlFile>, Option<nmc::NodeMeshCombo>, Option<mtl::TintPalette>,
+    Vec<crate::skeleton::Bone>, String, String, Option<String>,
+);
+
+fn load_child_mesh_with_look(
     child: &crate::types::ResolvedNode,
     db: &Database,
     p4k: &MappedP4k,
     opts: &ExportOptions,
-) -> Option<(
-    crate::types::Mesh,
-    Option<mtl::MtlFile>,
-    Option<nmc::NodeMeshCombo>,
-    Option<mtl::TintPalette>,
-    Vec<crate::skeleton::Bone>,
-    String,
-    String,
-    Option<String>,
-)> {
+    plan: Option<&super::part_look::PartPlan>,
+) -> Option<ChildMesh> {
     let result = if child.geometry_path.is_some() {
         let gp = child.geometry_path.as_deref().unwrap_or("");
-        let mp = child.material_path.as_deref().unwrap_or("");
+        let mp = child_material_path(child, plan);
         export_entity_from_paths(p4k, gp, mp, opts)
             .map_err(|e| {
                 log::warn!("  {} -> load from paths failed: {e}", child.entity_name);
@@ -121,10 +118,14 @@ pub(crate) fn load_child_mesh(
                 bones,
                 skeleton_source_path,
             )| {
-                let resolved_palette = child.paint_tag.as_deref()
+                let resolved_palette = if let Some(plan) = plan {
+                    plan.default.palette.clone().or_else(|| {
+                        (opts.kind == ExportKind::Bundled).then(|| super::material_palette::material_default(db, mtl.as_ref())).flatten()
+                    })
+                } else { child.paint_tag.as_deref()
                     .and_then(|tag| query_geometry_variant_palette(db, &child.record, tag))
                     .or(palette)
-                    .or_else(|| query_tint_palette(db, &child.record));
+                    .or_else(|| query_tint_palette(db, &child.record)) };
                 (
                     mesh,
                     mtl,
@@ -137,6 +138,13 @@ pub(crate) fn load_child_mesh(
                 )
             },
         )
+}
+
+fn child_material_path<'a>(child: &'a crate::types::ResolvedNode, plan: Option<&'a super::part_look::PartPlan>) -> &'a str {
+    match plan {
+        Some(plan) if !plan.manifest.keep_material => plan.default.material.as_deref(),
+        _ => child.material_path.as_deref(),
+    }.unwrap_or("")
 }
 
 pub(crate) struct ChildPayloadSpec {
@@ -182,6 +190,7 @@ pub(crate) struct LandingGearAsset {
     pub(crate) material_path: String,
     pub(crate) bones: Vec<crate::skeleton::Bone>,
     pub(crate) skeleton_source_path: Option<String>,
+    pub(crate) palette: Option<mtl::TintPalette>,
 }
 
 pub(crate) fn collect_child_payload_specs(
@@ -251,13 +260,21 @@ pub(crate) fn load_child_payload_asset(
     final_material_mode: MaterialMode,
     existing_asset_paths: Option<&HashSet<String>>,
 ) -> Option<LoadedChildPayload> {
+    load_child_payload_asset_with_look(child, db, p4k, mesh_opts, final_material_mode, existing_asset_paths, None)
+}
+
+fn load_child_payload_asset_with_look(
+    child: &crate::types::ResolvedNode, db: &Database, p4k: &MappedP4k,
+    mesh_opts: &ExportOptions, final_material_mode: MaterialMode, existing_asset_paths: Option<&HashSet<String>>,
+    plan: Option<&super::part_look::PartPlan>,
+) -> Option<LoadedChildPayload> {
     if mesh_opts.kind == ExportKind::Decomposed {
         if let Some(geometry_path) = child.geometry_path.as_deref() {
             if let Some(mesh_asset_path) = decomposed_mesh_asset_path(p4k, geometry_path) {
                 if existing_asset_paths
                     .is_some_and(|paths| paths.contains(&mesh_asset_path.to_ascii_lowercase()))
                 {
-                    let material_path = child.material_path.as_deref().unwrap_or("");
+                    let material_path = child_material_path(child, plan);
                     let (nmc, materials) = load_nmc_and_material(p4k, geometry_path, material_path);
                     // UI-render-target geometry must keep real vertex positions so
                     // each screen's physical display aspect can be measured
@@ -280,8 +297,10 @@ pub(crate) fn load_child_payload_asset(
                             materials,
                             textures: None,
                             nmc,
-                            palette: child.paint_tag.as_deref()
-                                .and_then(|tag| query_geometry_variant_palette(db, &child.record, tag)),
+                            palette: match plan {
+                                Some(plan) => plan.default.palette.clone(),
+                                None => child.paint_tag.as_deref().and_then(|tag| query_geometry_variant_palette(db, &child.record, tag)),
+                            },
                             bones: Vec::new(),
                             geometry_path: geometry_path.to_string(),
                             material_path: material_path.to_string(),
@@ -294,7 +313,7 @@ pub(crate) fn load_child_payload_asset(
     }
 
     let (mesh, mtl, nmc, palette, bones, geometry_path, material_path, skeleton_source_path) =
-        load_child_mesh(child, db, p4k, mesh_opts)?;
+        load_child_mesh_with_look(child, db, p4k, mesh_opts, plan)?;
     let textures = if final_material_mode.include_textures() {
         mtl.as_ref().map(|materials| {
             let mut png_cache = PngCache::new();
@@ -333,6 +352,15 @@ pub(crate) fn load_child_payloads(
     final_material_mode: MaterialMode,
     existing_asset_paths: Option<&HashSet<String>>,
 ) -> Vec<crate::types::EntityPayload> {
+    load_child_payloads_with_looks(specs, db, p4k, mesh_opts, final_material_mode, existing_asset_paths, None)
+        .into_iter().map(|(payload, _)| payload).collect()
+}
+
+pub(crate) fn load_child_payloads_with_looks(
+    specs: Vec<ChildPayloadSpec>, db: &Database, p4k: &MappedP4k,
+    mesh_opts: &ExportOptions, final_material_mode: MaterialMode, existing_asset_paths: Option<&HashSet<String>>,
+    ship: Option<&super::part_look::ShipLooks>,
+) -> Vec<(crate::types::EntityPayload, super::part_look::PartLooks)> {
     use rayon::prelude::*;
 
     // Pre-resolve physical screen canvases for each unique parent entity, keyed
@@ -454,19 +482,28 @@ pub(crate) fn load_child_payloads(
     let mut unique_child_indices = std::collections::HashMap::new();
     let mut spec_asset_indices = Vec::with_capacity(specs.len());
 
-    for spec in &specs {
+    let mut warned_geometry = HashSet::new();
+    let plans: Vec<_> = specs.iter().map(|spec| ship.map(|ship| {
+        let mut plan = ship.plan(db, &spec.child, spec.port_path.as_ref().is_some_and(|path| path.len() == 1), &mut warned_geometry);
+        if !spec.child.has_geometry { plan.manifest.paints.clear(); }
+        plan
+    })).collect();
+    for (spec_index, spec) in specs.iter().enumerate() {
         let child = &spec.child;
         if !child.has_geometry {
             spec_asset_indices.push(None);
             continue;
         }
 
-        let cache_key = build_child_payload_cache_key(child);
+        let direct_port = spec.port_path.as_ref().is_some_and(|path| path.len() == 1);
+        // A record at a direct port can use the ship paint tag. The same record
+        // on another part can still follow the root but selects its own base node.
+        let cache_key = (build_child_payload_cache_key(child), ship.map(|_| (direct_port, child.item_port_name.is_none())));
         let unique_index = if let Some(&index) = unique_child_indices.get(&cache_key) {
             index
         } else {
             let index = unique_children.len();
-            unique_children.push(child.clone_payload_source());
+            unique_children.push(spec_index);
             unique_child_indices.insert(cache_key, index);
             index
         };
@@ -475,22 +512,24 @@ pub(crate) fn load_child_payloads(
 
     let loaded_assets: Vec<Option<LoadedChildPayload>> = unique_children
         .into_par_iter()
-        .map(|child| {
-            load_child_payload_asset(
-                &child,
+        .map(|index| {
+            load_child_payload_asset_with_look(
+                &specs[index].child,
                 db,
                 p4k,
                 mesh_opts,
                 final_material_mode,
                 existing_asset_paths,
+                plans[index].as_ref(),
             )
         })
         .collect();
 
     specs
         .into_iter()
+        .zip(plans)
         .enumerate()
-        .filter_map(|(spec_index, spec)| {
+        .filter_map(|(spec_index, (spec, plan))| {
             let child = &spec.child;
             let entity_category = entity_record_category(db, &child.record);
             let attach_def_type = entity_record_attach_def_type(db, &child.record);
@@ -515,7 +554,7 @@ pub(crate) fn load_child_payloads(
                     ui_bindings.push(binding);
                 }
             }
-            if child.has_geometry {
+            let payload = if child.has_geometry {
                 let asset_index = spec_asset_indices[spec_index]?;
                 let loaded = loaded_assets.get(asset_index)?.as_ref()?;
                 if ui_bindings.iter().any(|b| {
@@ -645,7 +684,8 @@ pub(crate) fn load_child_payloads(
                 })
             } else {
                 None
-            }
+            };
+            payload.map(|payload| (payload, plan.map(|plan| plan.manifest).unwrap_or_default()))
         })
         .collect()
 }

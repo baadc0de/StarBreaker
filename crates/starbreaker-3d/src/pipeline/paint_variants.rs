@@ -76,7 +76,7 @@ pub(crate) struct PaintMaterials {
 }
 
 impl PaintMaterials {
-    fn own_material(&mut self, p4k: &MappedP4k, geometry: &str) -> Option<String> {
+    pub(super) fn own_material(&mut self, p4k: &MappedP4k, geometry: &str) -> Option<String> {
         let geometry = datacore_path_to_p4k(geometry);
         self.geometries.entry(geometry.to_ascii_lowercase()).or_insert_with(|| {
             let bytes = crate::socpak::read_geometry_file(p4k, &geometry)?;
@@ -87,7 +87,11 @@ impl PaintMaterials {
     }
 
     fn load(&mut self, p4k: &MappedP4k, path: &str) -> Option<mtl::MtlFile> {
-        crate::decomposed::load_mtl_cached(p4k, &mut self.materials, path).map(|mtl| (*mtl).clone())
+        self.shared_load(p4k, path).map(|mtl| (*mtl).clone())
+    }
+
+    pub(super) fn shared_load(&mut self, p4k: &MappedP4k, path: &str) -> Option<std::sync::Arc<mtl::MtlFile>> {
+        crate::decomposed::load_mtl_cached(p4k, &mut self.materials, path)
     }
 }
 

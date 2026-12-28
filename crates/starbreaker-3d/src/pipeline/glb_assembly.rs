@@ -165,6 +165,11 @@ pub fn assemble_glb_with_loadout_with_progress(
         populate_palette_display_name(palette, &paint_display_names);
     }
 
+    let paint_variants = if opts.kind == ExportKind::Decomposed {
+        super::paint_variants::enumerate_with_materials(db, p4k, record, &tree.root, &paint_display_names, &mut paint_materials)
+    } else { Vec::new() };
+    let equipped_tag = starbreaker_datacore::loadout::equipped_paint(db, &tree.root.children).and_then(|(_, tag)| tag);
+    let ship_looks = super::part_look::ShipLooks::new(db, record, equipped_tag, &paint_variants);
     // Load landing gear as separate child entities attached to NMC nodes.
     // Landing gear CDF geometry attaches to NMC helper bones (e.g. hardpoint_landing_gear_front).
     // Adding them as EntityPayloads lets the existing scene graph handle positioning.
@@ -176,10 +181,12 @@ pub fn assemble_glb_with_loadout_with_progress(
     };
     let gear_parts = query_landing_gear(db, record);
     let mut child_payloads: Vec<EntityPayload> = Vec::new();
+    let mut child_looks = Vec::new();
     report_progress(progress, FLATTEN_STAGE_START, "Flattening attachments")?;
     let phase_start = Instant::now();
     if opts.include_attachments {
         let mut gear_cache: HashMap<String, LandingGearAsset> = HashMap::new();
+        let gear_look = ship_looks.as_ref().map(super::part_look::ShipLooks::xml_plan);
         for super::vehicle::LandingGearPart { geometry: gear_path, bone: bone_name, scope_context } in &gear_parts {
             let asset = if let Some(cached) = gear_cache.get(gear_path.as_str()) {
                 log::info!("  mesh cache hit for landing gear '{gear_path}'");
@@ -197,13 +204,19 @@ pub fn assemble_glb_with_loadout_with_progress(
                         gear_bones,
                         gear_skeleton_source_path,
                     )) => {
+                        let palette = match &gear_look {
+                            Some(plan) => plan.default.palette.clone().or_else(|| {
+                                (opts.kind == ExportKind::Bundled).then(|| super::material_palette::material_default(db, gear_mtl.as_ref())).flatten()
+                            }),
+                            None => root_palette.clone(),
+                        };
                         let textures = if child_payload_material_mode.include_textures() {
                             gear_mtl.as_ref().map(|materials| {
                                 let mut png_cache = PngCache::new();
                                 load_material_textures(
                                     p4k,
                                     materials,
-                                    root_palette.as_ref(),
+                                    palette.as_ref(),
                                     opts.texture_mip,
                                     &mut png_cache,
                                     child_payload_material_mode.include_normals(),
@@ -222,6 +235,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                             material_path: gear_material_path,
                             bones: gear_bones,
                             skeleton_source_path: gear_skeleton_source_path,
+                            palette,
                         };
                         gear_cache.insert(gear_path.clone(), new_asset.clone());
                         Some(new_asset)
@@ -239,7 +253,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                     materials: asset.materials,
                     textures: asset.textures,
                     nmc: asset.nmc,
-                    palette: root_palette.clone(),
+                    palette: asset.palette,
                     geometry_path: asset.geometry_path,
                     material_path: asset.material_path,
                     bones: asset.bones,
@@ -265,6 +279,7 @@ pub fn assemble_glb_with_loadout_with_progress(
                     scope_context: scope_context.clone(),
                     ui_bindings: Vec::new(),
                 });
+                child_looks.push(ship_looks.as_ref().map(|ship| ship.xml_plan().manifest).unwrap_or_default());
                 log::info!("  landing gear '{gear_path}' → '{bone_name}', {verts} verts");
             }
         }
@@ -276,17 +291,15 @@ pub fn assemble_glb_with_loadout_with_progress(
         if let Some(controller) = root_animation_controller.as_mut() {
             controller.child_contexts = child_payloads.iter().filter_map(|child| child.scope_context.clone()).collect();
         }
-        flatten_resolved_tree(
-            &resolved.children,
-            &resolved.entity_name,
-            None,
-            db,
-            p4k,
-            &child_opts,
-            child_payload_material_mode,
-            existing_asset_paths,
-            &mut child_payloads,
-        );
+        let mut specs = Vec::new();
+        collect_child_payload_specs(&resolved.children, &resolved.entity_name, None, &mut specs);
+        for (payload, mut looks) in load_child_payloads_with_looks(
+            specs, db, p4k, &child_opts, child_payload_material_mode, existing_asset_paths, ship_looks.as_ref(),
+        ) {
+            looks.load_materials(p4k, &payload, &mut paint_materials);
+            child_payloads.push(payload);
+            child_looks.push(looks);
+        }
     }
     log::info!(
         "[timing] load_landing_gear + flatten_tree: {:.2}s",
@@ -477,8 +490,6 @@ pub fn assemble_glb_with_loadout_with_progress(
         for palette in &mut available_palettes {
             populate_palette_display_name(palette, &paint_display_names);
         }
-        let paint_variants =
-            super::paint_variants::enumerate_with_materials(db, p4k, record, &tree.root, &paint_display_names, &mut paint_materials);
         let decomposed_progress =
             progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
 
@@ -528,6 +539,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             children: child_payloads,
             interiors: loaded_interiors,
             paint_variants,
+            child_looks,
             animations: Vec::new(),
             physics_grid,
             inventory_containers,
@@ -566,7 +578,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     let glb_progress =
         progress.map(|progress| progress.sub(ASSEMBLY_STAGE_START, ASSEMBLY_STAGE_END));
     let phase_start = Instant::now();
-    let glb = crate::gltf::write_glb_with_progress(
+    let glb = crate::gltf::write_glb_with_child_palette_fallback(
         crate::gltf::GlbInput {
             root_mesh: Some(root_mesh),
             root_materials: root_mtl,
@@ -603,6 +615,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             fallback_palette: root_palette,
         },
         glb_progress.as_ref(),
+        ship_looks.is_none(),
     )?;
     log::info!(
         "[timing] write_glb_with_progress: {:.2}s",

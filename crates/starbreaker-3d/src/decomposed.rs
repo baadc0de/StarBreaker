@@ -45,6 +45,7 @@ pub(crate) struct DecomposedInput {
     pub interiors: LoadedInteriors,
     /// All available paint variants for this entity, populated from SubGeometry entries.
     pub paint_variants: Vec<crate::mtl::PaintVariant>,
+    pub child_looks: Vec<crate::pipeline::part_look::PartLooks>,
     /// Animation clips over the root skeleton and morph targets.
     pub animations: Vec<crate::clip::Clip>,
     /// `root_entity.physics_grid` (see [`crate::physics_grid`]); only with `include_physics`.
@@ -57,6 +58,16 @@ pub(crate) struct DecomposedInput {
     pub root_item: serde_json::Map<String, serde_json::Value>,
     /// `root_entity.landing` (see [`crate::landing`]); vehicles only.
     pub landing: Option<serde_json::Value>,
+}
+
+impl DecomposedInput {
+    pub(crate) fn paint_drawn(&self) -> crate::paint_drawn::PaintDrawnIds {
+        let mut drawn = crate::paint_drawn::PaintDrawnIds::new(self.root_materials.as_ref(), &self.paint_variants);
+        for (child, looks) in self.children.iter().zip(&self.child_looks) {
+            drawn.include(child.materials.as_ref(), looks.paints.iter().filter_map(|paint| paint.materials.as_deref()));
+        }
+        drawn
+    }
 }
 
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
@@ -833,6 +844,8 @@ fn normalize_package_subdir(subdir: &str) -> Option<String> {
 #[path = "decomposed_interior_layout.rs"]
 mod interior_layout;
 use interior_layout::InteriorMeshLayout;
+#[path = "decomposed_part_looks.rs"]
+mod part_looks;
 
 /// Mesh-free projection of [`build_decomposed_material_view`]: just the
 /// `(sidecar_materials, sidecar_original_indices)` pair. Both values are pure
@@ -1443,8 +1456,7 @@ pub(crate) fn write_decomposed_export(
 
     // Submaterial IDs a paint of this entity draws: kept in the meshes and
     // sidecars of the entity's .mtl family even where that .mtl hides them.
-    let paint_drawn =
-        crate::paint_drawn::PaintDrawnIds::new(input.root_materials.as_ref(), &input.paint_variants);
+    let paint_drawn = input.paint_drawn();
     let (root_sidecar_materials, root_sidecar_original_indices) = sidecar_material_view(
         input.root_materials.as_ref(),
         opts.include_nodraw,
@@ -1679,6 +1691,7 @@ pub(crate) fn write_decomposed_export(
     }
     let t_ui = ui_render_start.elapsed();
     let child_seats = crate::pipeline::seat_records::loadout_children(db, p4k, &input.entity_name, &input.children, opts.include_animations);
+    let mut child_paint_looks = Vec::with_capacity(input.children.len());
     for (index, (child, seat_data)) in input.children.iter().zip(child_seats).enumerate() {
         let (child_sidecar_materials, child_sidecar_original_indices) = sidecar_material_view(
             child.materials.as_ref(), opts.include_nodraw,
@@ -1737,6 +1750,15 @@ pub(crate) fn write_decomposed_export(
                 )
             }
         }).map(|path| normalize_material_source_for_manifest(p4k, &path));
+        child_paint_looks.push(input.child_looks.get(index).map(|look| {
+            part_looks::PartLookWriter {
+                files: &mut files, p4k, png_cache: &mut png_cache, texture_cache: &mut texture_cache,
+                ddna_status_cache: &mut ddna_status_cache, roughness_cache: &mut roughness_cache,
+                palette_records: &mut palette_records, palettes_manifest_path: &palettes_manifest_path,
+                existing_asset_paths, mtl_cache: &mut mtl_cache, shader_graphs: shader_graphs.as_mut(),
+                paint_drawn: &paint_drawn, opts,
+            }.write(child, look, material_sidecar.as_deref(), root_material_sidecar.as_deref(), &paint_variant_json)
+        }).unwrap_or_default());
         if should_export_engine_glow_targets(child) {
             engine_glow_targets.extend(build_thruster_engine_glow_targets(
                 &child.mesh,
@@ -2514,7 +2536,12 @@ pub(crate) fn write_decomposed_export(
     if let Some(landing) = &input.landing {
         scene_manifest["root_entity"]["landing"] = landing.clone();
     }
-    for child in scene_manifest["children"].as_array_mut().expect("children array") {
+    for (index, child) in scene_manifest["children"].as_array_mut().expect("children array").iter_mut().enumerate() {
+        child["follows_root_look"] = serde_json::json!(input.child_looks.get(index).is_some_and(|looks| looks.follows_root));
+        let looks = std::mem::take(&mut child_paint_looks[index]);
+        if !looks.is_empty() {
+            child["paint_looks"] = serde_json::Value::Array(looks);
+        }
         let name = child["entity_name"].as_str().expect("child name").to_owned();
         child["lights"] = serde_json::json!(entity_light_records.remove(&name).unwrap_or_default());
         child["vehicle_light_ports"] = serde_json::json!(light_ports.get(&name).cloned().unwrap_or_default());
@@ -9641,6 +9668,7 @@ mod tests {
             children: Vec::new(),
             interiors: LoadedInteriors::default(),
             paint_variants: Vec::new(),
+            child_looks: Vec::new(),
             animations: Vec::new(),
             physics_grid: None,
             inventory_containers: vec![container.clone()],
@@ -9742,6 +9770,7 @@ mod tests {
             children: vec![first, second, nested],
             interiors: LoadedInteriors::default(),
             paint_variants: Vec::new(),
+            child_looks: Vec::new(),
             animations: Vec::new(),
             physics_grid: None,
             inventory_containers: vec![container],

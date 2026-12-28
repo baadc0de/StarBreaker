@@ -2,11 +2,11 @@
 //!
 //! `resolve_loadout_meshes` is the public entry point: given a DataCore entity record
 //! and its loadout tree, it resolves all child attachment geometries into a flat
-//! `ResolvedLoadout`. `resolve_children` and `flatten_resolved_tree` walk the
+//! `ResolvedLoadout`. `resolve_children` walks the
 //! loadout tree recursively. `expand_loadout_into_placements` converts the resolved
 //! tree into interior-style CGF placements for decomposed export.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::Record;
@@ -43,29 +43,6 @@ fn vehicle_subpart_anchor_offset(
 
     let (_, _, translation) = world_transforms[node_index].to_scale_rotation_translation();
     [-translation.x, -translation.y, -translation.z]
-}
-
-pub(crate) fn flatten_resolved_tree(
-    children: &[crate::types::ResolvedNode],
-    parent_entity_name: &str,
-    override_attachment: Option<(&str, bool)>,
-    db: &Database,
-    p4k: &MappedP4k,
-    mesh_opts: &ExportOptions,
-    final_material_mode: MaterialMode,
-    existing_asset_paths: Option<&HashSet<String>>,
-    out: &mut Vec<crate::types::EntityPayload>,
-) {
-    let mut specs = Vec::new();
-    collect_child_payload_specs(children, parent_entity_name, override_attachment, &mut specs);
-    out.extend(load_child_payloads(
-        specs,
-        db,
-        p4k,
-        mesh_opts,
-        final_material_mode,
-        existing_asset_paths,
-    ));
 }
 
 // ── Shared loadout resolution ────────────────────────────────────────────────
@@ -474,9 +451,6 @@ fn port_selected_geometry(
         PortSubGeometry, record_geometry_paths, select_port_sub_geometry, sub_geometry_variants,
     };
     let loadout_pick = || (node.geometry_path.clone(), node.material_path.clone());
-    if node.paint_tag.is_some() {
-        return loadout_pick();
-    }
     let Some(selector) = port_selectors.get(&node.item_port_name.to_ascii_lowercase()) else {
         return loadout_pick();
     };

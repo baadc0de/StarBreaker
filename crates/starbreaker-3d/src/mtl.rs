@@ -5,13 +5,13 @@ use starbreaker_chunks::ChunkFile;
 
 /// Default paint palette colors for a ship entity.
 /// Queried from DataCore TintPaletteTree via the entity's TintPaletteRef.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TintPaletteFinishEntry {
     pub specular: Option<[f32; 3]>,
     pub glossiness: Option<f32>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct TintPaletteFinish {
     pub primary: TintPaletteFinishEntry,
     pub secondary: TintPaletteFinishEntry,

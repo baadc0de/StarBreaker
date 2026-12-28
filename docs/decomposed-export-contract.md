@@ -10,7 +10,7 @@ Within that export root:
 - `Packages/<package name>/scene.json` describes the root entity, child attachments, interior placements, light definitions, and shared asset references. The package name is the cleaned entity label plus `_LOD<n>_TEX<m>` (e.g. `RSI Aurora Mk2_LOD0_TEX0`).
 - `Packages/<package name>/palettes.json` contains shared palette identities that scene instances reference by `palette_id`. It also includes the `DefaultPalette` records named by material sidecars (role `material_default`) and the game's no-palette record `palette/default` (role `no_palette_default`). The material default uses the record id without a trailing `.xml`.
 - `Packages/<package name>/liveries.json` groups scene and material usage by shared palette identity.
-- `Packages/<package name>/paints.json` (only when the entity has paint variants) lists each variant's `subgeometry_tag`, `palette_id`, `palette_source`, `display_name`, and `exterior_material_sidecar`. The addon treats it as optional. Each paint keeps its own non-empty `palette_id`. The record under that id contains the paint node's palette (`paint`), its material's default (`material_default`), or the game's no-palette record (`no_palette_default`), in that order. Paint tags come from `SubGeometry` and `Material.materialVariants`. A hull with a paint port lists the tags selected by items that fit the port, including its equipped paint. An attached part that lists the equipped tag takes that variant. The inherit-model-tag flag controls whether the part passes the tag to its children.
+- `Packages/<package name>/paints.json` (only when the entity has paint variants) lists each variant's `subgeometry_tag`, `palette_id`, `palette_source`, `display_name`, and `exterior_material_sidecar`. The addon treats it as optional. Each paint keeps its own non-empty `palette_id`. The record under that id contains the paint node's palette (`paint`), its material's default (`material_default`), or the game's no-palette record (`no_palette_default`), in that order. Paint tags come from `SubGeometry` and `Material.materialVariants`. A hull with a paint port lists the tags selected by items that fit the port, including its equipped paint. See [Attached part looks](#attached-part-looks) for how a paint affects the children in `scene.json`.
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
 - `Packages/<package name>/audio.json` holds the package's audio: triggers resolved to Wwise playable trees, attenuations, buses, rooms and their reverb environments (see [Audio](#audio-wp-a1)); the media are `Audio/<id>.ogg` and `Audio/ir/<id>.f32`.
 - `Packages/<package name>/weapon_assembly_diagnostics.json` is written only for FPS weapon assemblies that produced diagnostics.
@@ -1720,16 +1720,52 @@ Current retained compatibility aliases and fallbacks:
   migrated consumers should prefer `local_transform_sc` and
   `resolved_no_rotation`.
 
+### Attached part looks
+
+The equipped paint's `@Tag` reaches the ship and the parts on its direct
+ports. Items on those parts select their base nodes. The tag selects a
+matching `Material.materialVariants` or `Geometry.SubGeometry` node and
+the corresponding base node is used when there is no match. A tagged
+look can change the material and palette of a part's base mesh.
+
+A part with `SItemPortContainerComponentParams` follows the ship when
+its `SGeometryResourceParams` sets `rootOverridePaint` or
+`inheritMaterialFromSpawnHost`. The game takes the first node that names
+a material or palette, in this order.
+
+1. The root ship's selected Material node.
+2. The part's own selected Material node.
+3. The root ship's selected Geometry or SubGeometry node.
+4. The part's own selected Geometry or SubGeometry node.
+
+For other parts the game uses only their own two nodes, in the same order.
+The material and palette come from that one node. If it has no material,
+the part uses its geometry's material. If it has no palette, use that
+material's `DefaultPalette`. The root nodes contribute only their explicit
+look. Parts defined in vehicle XML follow the root's palette and keep
+their own material.
+
+`scene.json` children have a `follows_root_look` boolean. On paint selection,
+apply the paint's palette to the root and to followers. A follower whose
+default `material_sidecar` is the root's also takes the paint's
+`exterior_material_sidecar` when present. Other children and interior
+placements keep their look. A child's optional `paint_looks` entry with
+the matching `subgeometry_tag` takes precedence. It supplies both
+`material_sidecar` and `palette_id`. A null `palette_id` selects the
+default palette of that sidecar. Omitted `paint_looks` means there are no
+exceptions for that child. A part's default mesh and its sidecars preserve
+slots drawn by any material in its paint family.
+
 ## Material Sidecars
 
 A palette-only `SubGeometry` paint uses the material named in its geometry
 file. A palette-only `materialVariants` entry keeps the hull's material.
 
-An entity's `SGeometryResourceParams.Material` can override its geometry's
-material. The Material node supplies the palette when it names either a
-material or a palette. Otherwise the geometry supplies the palette. A
-palette-only Material node keeps the geometry's material. The same rule
-applies to rigid worn items.
+For standalone entities and rigid worn items, `SGeometryResourceParams.Material`
+can override the geometry's material. The Material node supplies the palette
+when it names either a material or a palette. Otherwise the geometry supplies
+the palette. A palette-only Material node keeps the geometry's material.
+Vehicle attachments use the [attached part look rule](#attached-part-looks).
 
 Interior entries distinguish placements that share a geometry but use
 different materials. An existing material file named by the placed instance

@@ -18,6 +18,11 @@ static NO_IDS: BTreeSet<u32> = BTreeSet::new();
 /// the submaterial IDs any member of it draws.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct PaintDrawnIds {
+    families: Vec<Family>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Family {
     /// Normalised source paths of the family members.
     family: BTreeSet<String>,
     /// IDs drawn (not hidden) by at least one member.
@@ -28,31 +33,41 @@ impl PaintDrawnIds {
     /// The family of `root` and the `.mtl` of each paint variant. Empty when
     /// the entity has no paint with its own material file.
     pub(crate) fn new(root: Option<&MtlFile>, paints: &[PaintVariant]) -> Self {
-        let members: Vec<&MtlFile> = paints.iter().filter_map(|paint| paint.materials.as_ref()).collect();
-        if members.is_empty() {
-            return Self::default();
-        }
         let mut ids = Self::default();
+        ids.include(root, paints.iter().filter_map(|paint| paint.materials.as_ref()));
+        ids
+    }
+
+    /// Families with a common sidecar share the same visible slot union.
+    pub(crate) fn include<'a>(&mut self, root: Option<&'a MtlFile>, members: impl Iterator<Item = &'a MtlFile>) {
+        let mut members = members.peekable();
+        if members.peek().is_none() { return; }
+        let mut family = Family::default();
         for member in root.into_iter().chain(members) {
             if let Some(path) = member.source_path.as_deref() {
-                ids.family.insert(normalise(path));
+                family.family.insert(normalise(path));
             }
             for (index, material) in member.materials.iter().enumerate() {
                 if !material.should_hide() {
-                    ids.drawn.insert(index as u32);
+                    family.drawn.insert(index as u32);
                 }
             }
         }
-        ids
+        self.families.retain_mut(|other| {
+            if other.family.is_disjoint(&family.family) { return true; }
+            family.family.append(&mut other.family);
+            family.drawn.append(&mut other.drawn);
+            false
+        });
+        self.families.push(family);
     }
 
     /// The IDs to keep for a mesh or sidecar bound to `materials`: the family's
     /// drawn IDs when `materials` is a member, else none.
     pub(crate) fn for_materials(&self, materials: Option<&MtlFile>) -> &BTreeSet<u32> {
-        let member = materials
-            .and_then(|materials| materials.source_path.as_deref())
-            .is_some_and(|path| self.family.contains(&normalise(path)));
-        if member { &self.drawn } else { &NO_IDS }
+        let Some(path) = materials.and_then(|materials| materials.source_path.as_deref()) else { return &NO_IDS; };
+        let path = normalise(path);
+        self.families.iter().find(|family| family.family.contains(&path)).map_or(&NO_IDS, |family| &family.drawn)
     }
 }
 
