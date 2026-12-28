@@ -912,6 +912,9 @@ pub(crate) fn build_interiors_from_payloads(
                             }).clone()
                         {
                             source::apply_overrides(&mut definition, &im.entity.overrides.ladder_fields);
+                            if let Some(points) = &im.entity.overrides.ladder_mid_points {
+                                definition["midAccessPoints"] = serde_json::json!(points);
+                            }
                             let motion = ladder_motion.get_or_insert_with(|| {
                                 let index = entity_index.get_or_insert_with(|| {
                                     starbreaker_datacore::loadout::EntityIndex::new(db)

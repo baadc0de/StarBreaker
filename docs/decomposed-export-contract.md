@@ -4230,7 +4230,7 @@ dependencies. Clip names are requested as a deduplicated, case-insensitive set.
 ### Interior ladder placements
 
 An interior placement whose entity class has `LadderComponentParams` can carry a `ladder` object.
-`definition` holds the class component with scalar and mount-radius overrides from the .soc placement applied.
+`definition` holds the class component with scalar settings, mount radii and middle access points overridden by the .soc placement.
 `motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed end and
 middle mounts, climb, look, slide and dismount fragments selected from the player's third-person
 Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,

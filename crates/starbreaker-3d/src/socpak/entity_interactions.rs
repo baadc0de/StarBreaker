@@ -96,6 +96,39 @@ fn component<'a>(xml: &CryXml<'a>, entity: &CryXmlNode, type_name: &str) -> Opti
     xml.node_children(properties).find(|c| attr(xml, c, "__type") == Some(type_name))
 }
 
+fn ladder_mid_points(xml: &CryXml, ladder: &CryXmlNode) -> Option<Vec<serde_json::Value>> {
+    let points = child(xml, ladder, "midAccessPoints")?;
+    xml.node_children(points).map(|point| {
+        let rung = attr(xml, point, "rungNumber")?.parse::<i32>().ok()?;
+        let mut row = serde_json::json!({"rungNumber": rung});
+        for (enabled, params) in [
+            ("directionIncludesFront", "frontEntryParams"),
+            ("directionIncludesLeft", "leftEntryParams"),
+            ("directionIncludesRight", "rightEntryParams"),
+        ] {
+            if let Some(value) = attr(xml, point, enabled).and_then(xml_bool) {
+                row[enabled] = value.into();
+            }
+            if let Some(entry) = child(xml, point, params) {
+                let mut fields = serde_json::Map::new();
+                for key in ["autoMountRadius", "autoMountRadiusOffset", "approachAngle", "facingAngle"] {
+                    if let Some(number) = attr(xml, entry, key)
+                        .and_then(|v| v.parse().ok())
+                        .and_then(serde_json::Number::from_f64)
+                    {
+                        fields.insert(key.into(), number.into());
+                    }
+                }
+                if let Some(value) = attr(xml, entry, "enterAnimWillGoUnderneath").and_then(xml_bool) {
+                    fields.insert("enterAnimWillGoUnderneath".into(), value.into());
+                }
+                row[params] = fields.into();
+            }
+        }
+        Some(row)
+    }).collect()
+}
+
 /// Instance overrides of the components this exporter reads.
 pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
     let mut out = EntityOverrides::default();
@@ -110,6 +143,7 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
                 .filter(|(key, _)| !key.starts_with("__"))
                 .map(|(key, value)| (format!("{group}.{key}"), value.to_owned())));
         }
+        out.ladder_mid_points = ladder_mid_points(xml, ladder);
     }
     if let Some(door) = component(xml, entity, "SCItemDoorParams") {
         out.door_animation_speed = attr(xml, door, "DoorAnimationSpeed").and_then(|v| v.parse().ok());
@@ -211,4 +245,32 @@ fn traverse(xml: &CryXml, node: &CryXmlNode, via: &mut Vec<String>, port: Option
         }
     }
     via.pop();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ladder_mid_access_overrides() {
+        let bytes = crate::test_xml::encode(r#"<Entity><PropertiesDataCore>
+          <Ladder __type="LadderComponentParams">
+            <autoMountableRadiusParametersAtBottom __type="AutoMountRadiusParams" radiusWhenWalking="0.45" />
+            <midAccessPoints>
+              <Element __type="LadderAccessPointParams" rungNumber="13" directionIncludesLeft="1">
+                <leftEntryParams __type="LadderAccessClimbParams" autoMountRadius="0.85"
+                  autoMountRadiusOffset="-0.2" approachAngle="55" facingAngle="62" />
+              </Element>
+            </midAccessPoints>
+          </Ladder>
+        </PropertiesDataCore></Entity>"#);
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let values = overrides(&xml, xml.root());
+        assert_eq!(values.ladder_fields["autoMountableRadiusParametersAtBottom.radiusWhenWalking"], "0.45");
+        assert_eq!(values.ladder_mid_points.unwrap(), vec![serde_json::json!({
+            "rungNumber": 13,
+            "directionIncludesLeft": true,
+            "leftEntryParams": {"autoMountRadius": 0.85, "autoMountRadiusOffset": -0.2, "approachAngle": 55.0, "facingAngle": 62.0}
+        })]);
+    }
 }
