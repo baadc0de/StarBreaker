@@ -255,10 +255,7 @@ pub(crate) fn loadout_children(
     }
     let index = EntityIndex::new(db);
     let root_name = root.rsplit('.').next().unwrap_or(root);
-    let routing = index
-        .find_record(root_name)
-        .map(|record| seat_controls::load(db, p4k, record))
-        .unwrap_or_default();
+    let mut routing = BTreeMap::new();
     let mut interactions = InteractionResolver::new(db, Some(p4k));
     let mut records: Vec<_> = children
         .iter()
@@ -279,11 +276,18 @@ pub(crate) fn loadout_children(
                 )
                 .map(|transform| transform.to_cols_array_2d());
             }
-            let routed = (port.len() == 1)
-                .then(|| port[0].to_ascii_lowercase())
-                .and_then(|name| routing.get(&name));
             let seat = query(db, record, "Components[SCItemSeatParams]")
-                .map(|seat| seat_json(db, record, &seat, routed));
+                .map(|seat| {
+                    let path: Vec<_> = port.iter().map(|name| name.to_ascii_lowercase()).collect();
+                    if let Some((_, owner)) = path.split_last() {
+                        routing.entry(owner.to_vec()).or_insert_with(|| {
+                            let name = if owner.is_empty() { Some(root_name) } else { addresses.get(owner).copied() };
+                            name.and_then(|name| index.find_record(name))
+                                .map(|owner| seat_controls::load(db, p4k, owner)).unwrap_or_default()
+                        });
+                    }
+                    seat_json(db, record, &seat, seat_controls::seat_route(&routing, &path))
+                });
             let access = query(db, record, "Components[SCItemSeatAccessParams]").map(|access| {
                 let port = port
                     .iter()

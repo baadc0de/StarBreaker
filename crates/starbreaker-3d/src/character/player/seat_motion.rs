@@ -48,6 +48,10 @@ impl<'a> SeatMotion<'a> {
         let tags: Vec<_> = class_tag.into_iter().map(str::to_owned).collect();
         let mut query_tags = tags.clone();
         query_tags.push(LOOK_SCOPE.into());
+        let transition_template = seat["transition_template"].as_str();
+        let control_template = seat["control_template"].as_str();
+        let template_free = transition_template.is_none() && control_template.is_none()
+            && seat["animation_based_transition"].as_bool() == Some(true) && class_tag.is_some();
         let mut fragments = Vec::new();
         motion::adb(
             self.p4k,
@@ -59,13 +63,19 @@ impl<'a> SeatMotion<'a> {
             &mut self.docs,
         )?;
 
-        let mut requests = BTreeSet::new();
-        if let Some(template) = seat["transition_template"].as_str() {
-            requests.extend(transition_queries(template, entrances));
+        // Without template tags, only this seat class's own fragments are meaningful.
+        if template_free {
+            fragments.retain(|fragment| fragment["tags"].as_array().into_iter().flatten().any(|tag| {
+                tag.as_str().zip(class_tag).is_some_and(|(tag, class)| tag.eq_ignore_ascii_case(class))
+            }));
         }
-        if let Some(template) = seat["control_template"].as_str() {
+        let mut requests = BTreeSet::new();
+        if template_free || transition_template.is_some() {
+            requests.extend(transition_queries(transition_template, entrances));
+        }
+        if template_free || control_template.is_some() {
             for state in ["Deploy", "Retract", "Select", "Deselect", "Idle"] {
-                let mut query = vec![template.to_owned()];
+                let mut query: Vec<_> = control_template.into_iter().map(str::to_owned).collect();
                 if state != "Idle" {
                     query.push(state.to_owned());
                 }
@@ -75,7 +85,12 @@ impl<'a> SeatMotion<'a> {
         let mut out = Vec::new();
         for (state, request) in requests {
             for (look, query) in [(false, &tags), (true, &query_tags)] {
-                if let Some(chosen) = select(&fragments, query, &request, look) {
+                let required_state = (template_free && state != "Idle").then_some(state);
+                let mut look_request = request.clone();
+                if template_free && look && state == "Idle" {
+                    look_request.push(state.into());
+                }
+                if let Some(chosen) = select_action(&fragments, query, &look_request, look, required_state) {
                     let mut chosen = chosen.clone();
                     chosen["state"] = json!(state);
                     chosen["look_layer"] = json!(look);
@@ -90,7 +105,7 @@ impl<'a> SeatMotion<'a> {
 }
 
 fn transition_queries(
-    template: &str,
+    template: Option<&str>,
     entrances: &[&Value],
 ) -> BTreeSet<(&'static str, Vec<String>)> {
     entrances
@@ -103,7 +118,8 @@ fn transition_queries(
                     step["interaction"]
                         .as_str()
                         .filter(|name| !name.is_empty())?;
-                    let mut query = vec![template.to_owned(), state.to_owned()];
+                    let mut query: Vec<_> = template.into_iter().map(str::to_owned).collect();
+                    query.push(state.to_owned());
                     if let Some(tags) = step["fragment_tags"].as_str() {
                         query.extend(ports::words(tags));
                     }
@@ -113,11 +129,12 @@ fn transition_queries(
         .collect()
 }
 
-fn select<'a>(
+fn select_action<'a>(
     fragments: &'a [Value],
     tags: &[String],
     request: &[String],
     look: bool,
+    required_state: Option<&str>,
 ) -> Option<&'a Value> {
     fragments.iter().find(|fragment| {
         let is_look = fragment["tags"]
@@ -128,7 +145,12 @@ fn select<'a>(
                 tag.as_str()
                     .is_some_and(|tag| tag.eq_ignore_ascii_case(LOOK_SCOPE))
             });
-        is_look == look && motion::matches_query(fragment, SEAT_FRAGMENT, tags, request)
+        let has_state = required_state.is_none_or(|state| {
+            fragment["frag_tags"].as_array().into_iter().flatten().any(|tag| {
+                tag.as_str().is_some_and(|tag| tag.eq_ignore_ascii_case(state))
+            })
+        });
+        is_look == look && has_state && motion::matches_query(fragment, SEAT_FRAGMENT, tags, request)
     })
 }
 

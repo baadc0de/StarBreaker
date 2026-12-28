@@ -55,6 +55,31 @@ fn remap(
 }
 
 #[test]
+fn a_controller_can_request_a_wildcard_name_even_when_the_caf_has_an_explicit_alias() {
+    let mut params = ChrParams::from_entries([
+        ("#filepath", "Animations/Test"),
+        ("*", "*/*.caf"),
+        ("seat_open", "canopy.caf"),
+        ("Hatch", "different.caf"),
+    ]);
+    let db = AnimationDatabase {
+        clips: vec![
+            block("animations/test/canopy.caf", "canopy_node", 10.0),
+            block("animations/test/different.caf", "hatch_node", 20.0),
+            block("animations/test/hatch.caf", "other_node", 30.0),
+            block("animations/test/unused.caf", "unused_node", 40.0),
+            block("animations/elsewhere/outside.caf", "outside_node", 50.0),
+            block("animations/test/ambiguous.caf", "first_node", 60.0),
+            block("animations/test/nested/ambiguous.caf", "second_node", 70.0),
+        ],
+    };
+    super::bind_database_wildcards(&mut params, &db, &["Canopy", "hatch", "outside", "ambiguous"].map(str::to_owned));
+    let clips = remap(&db, &params, &[], false);
+    let keys: BTreeMap<_, _> = clips.iter().map(|clip| (clip.name.as_str(), marker(clip))).collect();
+    assert_eq!(keys, BTreeMap::from([("Canopy", 10.0), ("Hatch", 20.0), ("seat_open", 10.0)]));
+}
+
+#[test]
 fn event_takes_the_block_its_caf_path_names_whatever_the_bones_are_called() {
     // The second block animates a bone whose name repeats every word of the event; the event's
     // CAF path still names the first.

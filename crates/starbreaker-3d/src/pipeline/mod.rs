@@ -72,6 +72,7 @@ mod interior_animation;
 pub(crate) mod interior_entities;
 pub(crate) mod interior_interactions;
 pub(crate) mod interaction_graph;
+mod vehicle_port_traversals;
 mod usables;
 pub(crate) mod xml_loadouts;
 pub(crate) mod lifts;
@@ -490,6 +491,7 @@ pub fn socpaks_to_glb(
         opts.include_lights,
         opts.lod_level,
         &mut crate::socpak::light_component::LightResolver::new(db),
+        None,
     );
 
     let no_tex_opts = ExportOptions {
@@ -683,6 +685,7 @@ where
         opts.include_lights,
         opts.lod_level,
         &mut crate::socpak::light_component::LightResolver::new(db),
+        None,
     );
     // Animated interior entities (`.cga` doors/elevators with a sibling
     // `.chrparams`) become decomposed children so their skeletal `.caf` clips are
@@ -956,6 +959,7 @@ pub fn dump_hierarchy(
         record,
         &ExportOptions::default(),
         &mut crate::socpak::light_component::LightResolver::new(db),
+        None,
     );
     let _ = write!(out, "  \"interiors\": [\n");
     for container in &interiors.containers {
