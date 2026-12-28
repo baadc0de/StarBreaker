@@ -67,42 +67,81 @@ pub(crate) fn rig_sources(
     sources
 }
 
+/// What one rig source brings.
+#[derive(Default)]
+pub(crate) struct SourceClips {
+    /// `None`: the rig declares no animation data, or none that can be read.
+    pub clips: Option<Vec<Value>>,
+    /// The tracks database the rig declares.
+    pub database: Option<String>,
+    /// Audio options of the rig's own controller without an animation.
+    pub sound_only_fragments: Vec<Value>,
+    /// The CAF paths of the clips that a tracks database of another rig holds.
+    pub borrowed: Vec<String>,
+}
+
 /// Malformed/missing rig animation data must not hide other rigs' clips or this controller's sounds.
 pub(crate) fn read_source_clips(
     p4k: &MappedP4k,
     source: &RigSource,
     endpoints: bool,
     root_controller: Option<&super::AnimationControllerSource>,
-) -> (Option<Vec<Value>>, Vec<Value>) {
+) -> SourceClips {
     let controller = source.controller.as_ref().or_else(|| if source.is_root { root_controller } else { None });
-    let mut clips = match super::extraction::extract_skeleton_json(
+    let mut out = SourceClips::default();
+    match super::extraction::extract_skeleton_json(
         p4k,
         &source.skeleton_path,
         source.is_root,
         endpoints,
         controller,
     ) {
-        Ok(Some(Value::Array(clips))) => Some(clips),
-        Ok(_) => None,
-        Err(error) => {
-            log::warn!(
-                "[anim] failed to extract animations for skeleton '{}': {error}",
-                source.skeleton_path
-            );
-            None
+        Ok(Some(rig)) => {
+            if let Value::Array(clips) = rig.clips {
+                out.clips = Some(clips);
+                out.database = rig.database;
+                out.borrowed = rig.borrowed;
+            }
         }
-    };
-    let mut fragments = Vec::new();
+        Ok(None) => {}
+        Err(error) => log::warn!(
+            "[anim] failed to extract animations for skeleton '{}': {error}",
+            source.skeleton_path
+        ),
+    }
     if let Some(controller) = &source.controller {
-        match super::mannequin::annotate_fragments_and_collect_sounds(p4k, clips.as_deref_mut().unwrap_or_default(), controller) {
-            Ok(options) => fragments = options,
+        match super::mannequin::annotate_fragments_and_collect_sounds(p4k, out.clips.as_deref_mut().unwrap_or_default(), controller) {
+            Ok(options) => out.sound_only_fragments = options,
             Err(error) => log::warn!("[anim] child controller {}: {error}", source.owner_entity),
         }
-        for fragment in &mut fragments {
+        for fragment in &mut out.sound_only_fragments {
             fragment["owner_entity"] = Value::String(source.owner_entity.clone());
         }
     }
-    (clips, fragments)
+    out
+}
+
+/// Which clips only repeat what a part plays: an entry of the hull's tracks database that no event
+/// of the hull names (its name is its CAF path), that a part's event plays from there (`borrowed`),
+/// and that the vehicle's own controller does not play by that entry. `clips` carry the fragments
+/// of every controller.
+pub(crate) fn repeats_a_part_clip(clips: &[Value], borrowed: &[String]) -> Vec<bool> {
+    use super::matching::{caf_path_key, clip_name_lookup_keys};
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_ascii_lowercase();
+    let borrowed: HashSet<String> = borrowed.iter().map(|path| caf_path_key(path)).collect();
+    let names: HashSet<String> = if borrowed.is_empty() { HashSet::new() } else { clips.iter().map(|clip| text(&clip["name"])).collect() };
+    clips.iter().map(|clip| {
+        let name = clip["name"].as_str().unwrap_or_default();
+        if !borrowed.contains(&caf_path_key(name)) {
+            return false;
+        }
+        // A fragment names an animation by its event or by its file. An event that a clip here has plays that clip.
+        let own = clip_name_lookup_keys(name);
+        !clip["fragments"].as_array().into_iter().flatten()
+            .flat_map(|fragment| fragment["animations"].as_array().into_iter().flatten())
+            .map(|animation| text(&animation["name"]))
+            .any(|animation| !names.contains(&animation) && clip_name_lookup_keys(&animation).iter().any(|key| own.contains(key)))
+    }).collect()
 }
 
 /// The animation one rig contributes to a clip: its rig, own frame rate, own length and own
@@ -295,6 +334,23 @@ impl ClipCollection {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hull_entry_that_a_part_plays_goes_unless_the_vehicle_s_controller_plays_it() {
+        let played = |animation: &str| serde_json::json!([{"animations":[{"name":animation}]}]);
+        let clips = [
+            serde_json::json!({"name":"animations/ship/hatch.caf"}),
+            // The vehicle's controller names the file; no clip here has an event of that name.
+            serde_json::json!({"name":"animations/ship/gear.caf", "fragments":played("Gear")}),
+            // It names an event that the part has: that clip plays.
+            serde_json::json!({"name":"animations/ship/wing.caf", "fragments":played("wing")}),
+            serde_json::json!({"name":"Wing", "fragments":played("wing")}),
+            serde_json::json!({"name":"animations/ship/spare.caf"}),
+        ];
+        let borrowed = ["hatch", "gear", "wing"].map(|name| format!("Animations/Ship/{name}.caf"));
+        assert_eq!(repeats_a_part_clip(&clips, &borrowed), [true, false, true, false, false]);
+        assert_eq!(repeats_a_part_clip(&clips, &[]), [false; 5]);
+    }
 
     #[test]
     fn clip_routing_by_authored_receiver() {

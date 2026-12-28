@@ -2400,14 +2400,16 @@ pub(crate) fn write_decomposed_export(
     let mut sound_only_fragments = Vec::new();
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
+        let mut borrowed = Vec::new();
         for source in &input.animation_sources {
-            let (clips, fragments) = crate::animation::rig_sources::read_source_clips(
+            let read = crate::animation::rig_sources::read_source_clips(
                 p4k, source, false, input.root_animation_controller.as_ref(),
             );
-            for clip in clips.into_iter().flatten() {
+            borrowed.extend(read.borrowed);
+            for clip in read.clips.into_iter().flatten() {
                 collection.append(source, clip);
             }
-            for fragment in fragments {
+            for fragment in read.sound_only_fragments {
                 if !sound_only_fragments.contains(&fragment) {
                     sound_only_fragments.push(fragment);
                 }
@@ -2445,6 +2447,8 @@ pub(crate) fn write_decomposed_export(
                 Err(error) => log::warn!("[anim] failed to annotate Mannequin fragments: {error}"),
             }
         }
+        let mut repeated = crate::animation::rig_sources::repeats_a_part_clip(&clips, &borrowed).into_iter();
+        clips.retain(|_| !repeated.next().unwrap_or(false));
         if clips.is_empty() {
             None
         } else {

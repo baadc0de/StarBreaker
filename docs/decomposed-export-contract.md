@@ -2740,15 +2740,23 @@ Animations are discovered by:
    are case-insensitive, and the prefix is always joined to the event's path by
    exactly one separator (an empty `#filepath` leaves the path as given).
 3. Pairing every event with the CAF its resolved path names
-   (`animation/matching.rs`): the tracks-database entry of that name — entry `i`
-   of the database's metadata owns key block `i` — or else the loose `.caf` file
-   at that path. Nothing else decides the pairing: not the bones a block
-   animates, not the words in a name. An event whose CAF is stored in neither
-   place gets no clip. For the root rig, database entries that no event names
-   follow under their database path as the clip name. A key block that cannot be
-   decoded yields no clip and leaves a gap: the blocks after it keep their index
-   and so their own metadata entry. A loose CAF that is stored but cannot be read
-   or decoded is logged as a warning and costs only its own event.
+   (`animation/matching.rs`): the entry of that name in the tracks database that
+   the rig's file declares — entry `i` of the database's metadata owns key block
+   `i` — or else the loose `.caf` file at that path, or else the entry in the
+   tracks database that the game's own index names for the CAF
+   (`Animations/Animations.img`, `animation/caf_index.rs`). That is how a part's
+   event finds a CAF that only the ship's rig file declares the database of. The
+   index names one database for a CAF, and the client plays it from that one,
+   whichever rig file declared it (StarCitizen.exe 4.10.201.48085 sub_146a45360,
+   sub_1469fa090 and sub_1469d7840). Nothing else decides the pairing: not the
+   bones a block animates, not the words in a name. An event whose CAF is stored
+   in none of these places gets no clip. For the root rig, database entries that
+   no event names follow under their database path as the clip name, but not one
+   that is a part's clip already, unless the vehicle's own controller plays it. A
+   key block that cannot be decoded yields no clip and leaves a gap: the blocks
+   after it keep their index and so their own metadata entry. A CAF or database
+   that is stored but cannot be read or decoded is logged as a warning and costs
+   only its own events.
 
 The default-pose bake resolves its event by the same rule (`clips_for_caf_path`),
 loose CAFs included.
@@ -2794,11 +2802,13 @@ names keep their declared paths, including explicit aliases of the same CAF.
 
 Known gaps of the pairing (flagged, not worked around):
 
-- The engine's global CAF index (`Animations/Animations.img`) is not parsed, so
-  an event whose CAF lives only in a tracks database its own chrparams does not
-  declare gets no clip.
-- Only the last `$TracksDatabase` of a chrparams is read; a file declaring
-  several loses the events stored in the others.
+- Twelve tracks databases of 4.10.2 are declared by no rig file, so the client
+  never loads them. An event whose CAF the index places in one (some 40, of
+  weapons, power plants and fridges) still gets its clip.
+- Only the last `$TracksDatabase` of a chrparams is read. The events stored in
+  the others are found by the index, their entries that no event names are not.
+- A wildcard rule finds only CAFs of the rig's own database. Three rigs of
+  4.10.2 have such rules for CAFs of another database and no events.
 - The Blender addon ignores `sources`: it times every channel by the clip-level
   `fps` / `frame_count` and anchors it on the clip-level start pose.
 - The Blender addon ignores `receiver_port_paths`, so mounts with the same mesh can animate together.
@@ -2821,7 +2831,11 @@ Child `SAnimationControllerParams` are resolved before merging. Their IDs use
 rig path, preserving sidecar names within ustar limits. Fragment animation IDs use
 the same namespace, and the sidecar carries `owner_entity`; `display_name` remains
 human-readable. This prevents a child's `door_open` from selecting an unrelated
-root animation. Interior controllers come from entity-class identity where
+root animation. A clip with an `owner_entity` is one for that owner's rigs (for
+those at its `receiver_port_paths` when it has them), not for another item's
+whose nodes have the same names. A clip without one is ordered by the vehicle
+and is for every part whose nodes it keys. Interior controllers come from
+entity-class identity where
 available (a `.soc` entity's `EntityClassGUID`, kept when the entity authors
 inline geometry; the first class-spawned placement of a geometry supplies it
 when the geometry also appears as raw `IncludedObjects`), otherwise an exact

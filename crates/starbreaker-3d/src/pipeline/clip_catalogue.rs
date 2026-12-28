@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     animation::{
         catalogue::{Catalogue, SkeletonInfo},
-        rig_sources::{ClipCollection, RigSource, read_source_clips},
+        rig_sources::{ClipCollection, RigSource, read_source_clips, repeats_a_part_clip},
     },
     error::Error,
 };
@@ -87,6 +87,7 @@ fn catalogue_from_sources(
 ) -> Result<Catalogue, Error> {
     let mut seen = HashSet::new();
     let mut collection = ClipCollection::default();
+    let mut borrowed = Vec::new();
     for source in sources {
         if !seen.insert((
             source.owner_entity.clone(),
@@ -101,7 +102,9 @@ fn catalogue_from_sources(
             .ok()
             .and_then(|data| crate::skeleton::parse_rig_node_names(&data))
             .unwrap_or_default();
-        let (values, _) = read_source_clips(p4k, &source, true, controller.as_ref());
+        let read = read_source_clips(p4k, &source, true, controller.as_ref());
+        borrowed.extend(read.borrowed);
+        let values = read.clips;
         if names.is_empty() && values.is_none() {
             continue;
         }
@@ -112,12 +115,7 @@ fn catalogue_from_sources(
             chrparams_path: first
                 .and_then(|v| v["chrparams_path"].as_str())
                 .map(str::to_owned),
-            // Clips from loose CAFs carry no `dba_path`; any database-backed clip names it.
-            dba_path: values
-                .iter()
-                .flatten()
-                .find_map(|v| v["dba_path"].as_str())
-                .map(str::to_owned),
+            dba_path: read.database,
             bone_count: names.len(),
         };
         if !catalogue.skeletons.contains(&skeleton) {
@@ -138,7 +136,8 @@ fn catalogue_from_sources(
             }
         }
     }
-    for (value, collected) in values.iter().zip(collection.clips) {
+    let repeated = repeats_a_part_clip(&values, &borrowed);
+    for ((value, collected), _) in values.iter().zip(collection.clips).zip(repeated).filter(|(_, repeated)| !repeated) {
         match crate::animation::catalogue::summarize(value, &collected.owner_entity) {
             Ok(mut clip) => {
                 for owner in collected.contributors {
@@ -234,5 +233,38 @@ mod tests {
             catalogue.skeletons[0].dba_path.as_deref(),
             Some("animations/synthetic/test.dba")
         );
+    }
+
+    #[test]
+    fn a_part_s_clip_does_not_stay_a_clip_of_the_hull_too() {
+        // hull.chrparams names only `idle.caf` of hull.dba; part.chrparams names `part_open.caf` of it, and
+        // `twice.caf`, which plays from other.dba.
+        let archive = MappedP4k::open(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/clip_catalogue/rigs.zip"),
+        )
+        .unwrap();
+        let source = |owner: &str, is_root: bool, port: Option<&str>| RigSource {
+            controller: None,
+            receiver_port_path: port.map(|port| vec![port.to_owned()]),
+            shared_state_clips: Default::default(),
+            owner_entity: owner.into(),
+            skeleton_path: format!("Objects/synthetic/{owner}.chr"),
+            is_root,
+            namespace: None,
+        };
+        let catalogue = catalogue_from_sources(
+            &archive,
+            Catalogue { entity: "hull".into(), skeletons: vec![], clips: vec![] },
+            vec![source("hull", true, None), source("part", false, Some("mount"))],
+            None,
+        )
+        .unwrap();
+        let mut owned: Vec<_> = catalogue.clips.iter()
+            .map(|clip| (clip.owner_entity.as_str(), clip.id.rsplit("__").next().unwrap())).collect();
+        owned.sort();
+        assert_eq!(owned, [
+            ("hull", "animations/synthetic/cycle.caf"), ("hull", "hull_idle"), ("part", "open"), ("part", "twice"),
+        ]);
     }
 }
