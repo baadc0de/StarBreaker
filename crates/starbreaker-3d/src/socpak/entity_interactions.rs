@@ -10,7 +10,7 @@
 //!   container item port the entity occupies.
 //! - [`overrides`]: `PropertiesDataCore` values by component `__type`
 //!   (`SCItemDoorParams`, `SCItemElevatorPathNodeParams`,
-//!   `SEntityTraversingTreeParams`).
+//!   `SInteractionLinkParams`, `SEntityTraversingTreeParams`).
 //!
 //! Nothing here consults an entity class or name: the components are known by
 //! their authored `__type`.
@@ -174,12 +174,22 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
             })
         });
     }
-    // Instance interaction-point overrides by `__index`: an `Interactions` array authored empty clears the point.
-    if let Some(interactable) = component(xml, entity, "SEntityInteractableParams")
-        .and_then(|c| child(xml, c, "Interactable"))
-        .and_then(|i| child(xml, i, "InteractionPoints"))
-    {
-        for point in children(xml, interactable) {
+    let interactable = component(xml, entity, "SEntityInteractableParams")
+        .and_then(|c| child(xml, c, "Interactable"));
+    if let Some(shared) = interactable.and_then(|i| child(xml, i, "SharedInteractions")) {
+        out.replaces_shared_interactions = attr(xml, shared, "__fullyInstanced") == Some("1")
+            || attr(xml, shared, "__arraySize") == Some("0");
+        out.shared_interaction_names = children(xml, shared)
+            .filter_map(|entry| {
+                let index = attr(xml, entry, "__index")?.parse().ok()?;
+                let name = attr(xml, entry, "Name")?;
+                Some((index, name.to_owned()))
+            })
+            .collect();
+    }
+    // An `Interactions` array authored empty clears the point at that index.
+    if let Some(points) = interactable.and_then(|i| child(xml, i, "InteractionPoints")) {
+        for point in children(xml, points) {
             let (Some(index), Some(list)) = (attr(xml, point, "__index").and_then(|i| i.parse().ok()), child(xml, point, "Interactions")) else {
                 continue;
             };
@@ -207,14 +217,50 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
             }
         }
     }
+    if let Some(links) = component(xml, entity, "SInteractionLinkParams")
+        .and_then(|c| child(xml, c, "vehicleItemPortInteractionLinks"))
+    {
+        out.item_port_overrides = children(xml, links)
+            .filter_map(|link| {
+                let index = attr(xml, link, "__index")?.parse().ok()?;
+                let port = attr(xml, link, "itemPort")?;
+                Some((index, port.to_owned()))
+            })
+            .collect();
+    }
     if let Some(tree) = component(xml, entity, "SEntityTraversingTreeParams")
         && let Some(nodes) = child(xml, tree, "TraversingNodes")
     {
         for node in children(xml, nodes) {
             traverse(xml, node, &mut Vec::new(), None, &mut out.traversal_links);
         }
+        out.replaces_traversal_tree = attr(xml, nodes, "__fullyInstanced") == Some("1")
+            || attr(xml, nodes, "__arraySize") == Some("0");
+        if !out.replaces_traversal_tree {
+            traversal_ports(xml, nodes, &mut Vec::new(), &mut out.traversal_ports);
+        }
     }
     out
+}
+
+/// A sparse instance tree carries only the changed fields under each `__index`.
+fn traversal_ports(
+    xml: &CryXml, nodes: &CryXmlNode, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, String)>,
+) {
+    for node in children(xml, nodes) {
+        let Some(index) = attr(xml, node, "__index").and_then(|i| i.parse().ok()) else { continue };
+        path.push(index);
+        if let Some(kind) = child(xml, node, "entityTraversingType")
+            && attr(xml, kind, "__type") == Some("SEntityTraversingNodeTypeItemPort")
+            && let Some(port) = attr(xml, kind, "itemPortName")
+        {
+            out.push((path.clone(), port.to_string()));
+        }
+        if let Some(next) = child(xml, node, "nextNodes") {
+            traversal_ports(xml, next, path, out);
+        }
+        path.pop();
+    }
 }
 
 /// Walks one `SEntityTraversingNodeBase`: its type joins the path, its

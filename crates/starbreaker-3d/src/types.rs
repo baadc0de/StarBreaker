@@ -1536,6 +1536,17 @@ pub struct EntityOverrides {
     /// `SEntityTraversingTreeParams`: the interaction links the game builds at
     /// run time by walking the tree (`SInteractionLinkExecuteCreateInteractionLinkNode`).
     pub traversal_links: Vec<TraversalLink>,
+    /// Item port names patched into the class traversal tree, by node indices from the root array.
+    pub traversal_ports: Vec<(Vec<usize>, String)>,
+    /// The instance supplies the entire root node array.
+    pub replaces_traversal_tree: bool,
+    /// `SInteractionLinkParams.vehicleItemPortInteractionLinks[i].itemPort` by `__index`.
+    /// An empty port clears the class value.
+    pub item_port_overrides: Vec<(usize, String)>,
+    /// `SharedInteractions[i].Name` supplied by the instance, by `__index`.
+    pub shared_interaction_names: Vec<(usize, String)>,
+    /// The instance supplies the entire shared interaction array.
+    pub replaces_shared_interactions: bool,
     /// `SEntityInteractableParams…InteractionPoints[i].Interactions` authored
     /// as an empty array: the instance offers nothing at class point `i`.
     pub cleared_interaction_points: Vec<usize>,
