@@ -149,10 +149,13 @@ pub fn export_player_with_shader_graphs(
     scene["player"] = json!({"gender":request.gender.to_ascii_lowercase(),"loadout":loadout,"skeleton":skeleton,"hand_ports":hand_ports,
         "camera_bone":PLAYER_CAMERA_BONE,"root_motion_bone":bones.iter().find(|b|b.parent_index.is_none()).ok_or_else(||error("root joint missing"))?.name,
         "weapon_selection":request.weapons,"spare_attachments":request.spare_attachments,"weapons":weapons,"flashlights":flashlights,"motion":motion,"blend_spaces":spaces,"diagnostics":diagnostics});
-    scene["player"]["footsteps"] = super::footsteps::of(&idx, player, &tree)?;
-    if scene["player"]["footsteps"].is_object() {
-        scene["player"]["footsteps"]["jump_landings"] = super::jump_landing_audio::of(p4k, db, player, &controller)?;
+    let mut footsteps = super::footsteps::of(&idx, player, &tree)?;
+    if footsteps.is_object() {
+        let (takeoff, landings) = super::jump_landing_audio::of(p4k, db, player, &controller)?;
+        footsteps["jump_takeoff"] = takeoff;
+        footsteps["jump_landings"] = landings;
     }
+    scene["player"]["footsteps"] = footsteps;
     export.files[scene_index].bytes = serde_json::to_vec_pretty(&scene).map_err(|e| error(e.to_string()))?;
     // WP-A1: the package audio again, now that the rigid items (flashlight, weapons) are children of the scene.
     if let Some(package_name) = package.strip_prefix("Packages/") {
