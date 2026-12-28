@@ -1,4 +1,12 @@
-//! Read the native precision of a planet's global elevation texture and locate a body-frame direction on it.
+//! A planet's surface. [`GlobalElevation`] reads the native precision of its global elevation texture and locates a
+//! body-frame direction on it; [`layers`] reads what its ground consists of and which climate gets what,
+//! [`object_preset`] what stands on it, and [`biome`] joins both for one biome.
+pub mod biome;
+pub mod layers;
+pub mod object_preset;
+#[cfg(test)]
+mod biome_tests;
+
 use starbreaker_dds::{DdsError, DdsFile};
 use std::f64::consts::{PI, TAU};
 
