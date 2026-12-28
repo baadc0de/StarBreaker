@@ -7,6 +7,7 @@
 //! `dump_nmc_nodes`, `dump_hierarchy`.
 
 use std::collections::HashSet;
+use starbreaker_common::progress::{Progress, report_checked};
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::Record;
 use starbreaker_dds::ReadSibling;
@@ -482,6 +483,7 @@ pub fn socpaks_to_glb(
             std::slice::from_ref(&identity),
             opts.socpak_path_filter.as_ref(),
             &mut |_| {},
+            None,
         ) {
             Ok(mut tree_payloads) => payloads.append(&mut tree_payloads),
             Err(e) => log::warn!("failed to load {socpak_path}: {e}"),
@@ -628,9 +630,34 @@ pub fn socpaks_to_decomposed_blend_with_progress<F>(
 where
     F: FnMut(SocpakExportProgress),
 {
+    export_socpaks(db, p4k, socpak_paths, export_name, opts, progress, None)
+}
+
+/// Export explicit socpak roots, returning `Error::Cancelled` if the observer stops the export.
+pub fn socpaks_to_decomposed_blend_checked(
+    db: &Database,
+    p4k: &MappedP4k,
+    socpak_paths: &[String],
+    export_name: &str,
+    opts: &ExportOptions,
+    progress: &Progress,
+) -> Result<DecomposedExport, Error> {
+    export_socpaks(db, p4k, socpak_paths, export_name, opts, &mut |_| {}, Some(progress))
+}
+
+fn export_socpaks(
+    db: &Database,
+    p4k: &MappedP4k,
+    socpak_paths: &[String],
+    export_name: &str,
+    opts: &ExportOptions,
+    tree_progress: &mut dyn FnMut(SocpakExportProgress),
+    progress: Option<&Progress>,
+) -> Result<DecomposedExport, Error> {
     use crate::socpak;
 
     check_socpak_decomposed_options(opts)?;
+    report_checked(progress, 0.0, "Reading container descriptor")?;
 
     let mut options = opts.clone();
     let skybox_only = if let [path] = socpak_paths {
@@ -649,6 +676,7 @@ where
 
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
     let mut payloads = Vec::new();
+    let walk = progress.map(|p| p.sub(0.10, 0.20));
     for socpak_path in interior_paths {
         if opts
             .socpak_path_filter
@@ -664,24 +692,27 @@ where
             identity,
             std::slice::from_ref(&identity),
             opts.socpak_path_filter.as_ref(),
-            &mut |tree_progress| {
-                progress(SocpakExportProgress {
-                    socpak_path: tree_progress.socpak_path,
-                    depth: tree_progress.depth,
-                    containers_loaded: tree_progress.containers_loaded,
-                    child_count: tree_progress.child_count,
-                    mesh_count: tree_progress.mesh_count,
-                    light_count: tree_progress.light_count,
-                    stage: tree_progress.stage,
+            &mut |event| {
+                tree_progress(SocpakExportProgress {
+                    socpak_path: event.socpak_path,
+                    depth: event.depth,
+                    containers_loaded: event.containers_loaded,
+                    child_count: event.child_count,
+                    mesh_count: event.mesh_count,
+                    light_count: event.light_count,
+                    stage: event.stage,
                 });
             },
+            walk.as_ref(),
         ) {
             Ok(mut tree_payloads) => payloads.append(&mut tree_payloads),
+            Err(error @ Error::Cancelled(_)) => return Err(error),
             Err(e) => log::warn!("failed to load {socpak_path}: {e}"),
         }
     }
 
-    let mut interiors = build_interiors_from_payloads(
+    let build = progress.map(|p| p.sub(0.20, 0.35));
+    let mut interiors = build_interiors_from_payloads_checked(
         db,
         p4k,
         &payloads,
@@ -689,14 +720,16 @@ where
         opts.lod_level,
         &mut crate::socpak::light_component::LightResolver::new(db),
         None,
-    );
+        build.as_ref(),
+    )?;
     // Animated interior entities (`.cga` doors/elevators with a sibling
     // `.chrparams`) become decomposed children so their skeletal `.caf` clips are
     // extracted by the existing animation pipeline; this also removes them from
     // the static interior placements to avoid duplicate geometry.
     let anim_children_start = std::time::Instant::now();
     let children = if opts.include_animations {
-        extract_animated_interior_children(db, p4k, &mut interiors, opts)
+        let animations = progress.map(|p| p.sub(0.35, 0.45));
+        extract_animated_interior_children(db, p4k, &mut interiors, opts, animations.as_ref())?
     } else {
         Vec::new()
     };
@@ -713,6 +746,7 @@ where
     }));
     let mut warned = std::collections::HashSet::new(); // one warning per clip namespace (its sources repeat per placement)
     for source in &mut animation_sources {
+        report_checked(progress, 0.45, "Resolving interior animation controllers")?;
         let controllers: Vec<_> = interiors
             .promoted
             .iter()
@@ -733,7 +767,8 @@ where
     }
     let input = scene_input(export_name, interiors, children, animation_sources);
 
-    write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+    let write = progress.map(|p| p.sub(0.45, 1.0));
+    write_decomposed_export_blend(db, p4k, input, opts, write.as_ref(), None, None, None)
 }
 
 /// The input of a package without a root entity: an empty generated root, the content in `interiors`.

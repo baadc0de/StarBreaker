@@ -3,6 +3,9 @@
 //! export loads them with the parent transform composed in, at any depth.
 use super::child_manifest::parse_child_socpak_refs_from_text_xml;
 use super::load_interior_tree_from_socpak_filtered_with_progress;
+use crate::{Error, ExportFormat, ExportKind, ExportOptions, socpaks_to_decomposed_blend_checked};
+use starbreaker_common::Progress;
+use starbreaker_datacore::{database::Database, dcb_builder::DcbBuilder};
 use starbreaker_p4k::MappedP4k;
 
 /// Synthetic system manifest: `planet` (90 degrees about +Z, at x = 100)
@@ -44,7 +47,7 @@ fn socpak(stem: &str, manifest: Option<&str>) -> Vec<u8> {
     crate::shader_graph::tests::stored_zip(&files)
 }
 
-fn synthetic_system() -> (MappedP4k, std::path::PathBuf) {
+fn synthetic_system(test: &str) -> (MappedP4k, std::path::PathBuf) {
     let packs = [
         ("sys", socpak("sys", Some(SYS_XML))),
         ("planet", socpak("planet", Some(PLANET_XML))),
@@ -56,7 +59,7 @@ fn synthetic_system() -> (MappedP4k, std::path::PathBuf) {
     let names: Vec<String> = packs.iter().map(|(stem, _)| format!(r"Data\Sys\{stem}.socpak")).collect();
     let files: Vec<(&str, &[u8])> =
         names.iter().zip(&packs).map(|(name, (_, bytes))| (name.as_str(), bytes.as_slice())).collect();
-    let dir = std::env::temp_dir().join(format!("sb-socpak-child-tree-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("sb-socpak-{test}-{}", std::process::id()));
     std::fs::remove_dir_all(&dir).ok();
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("Data.p4k"), crate::shader_graph::tests::stored_zip(&files)).unwrap();
@@ -65,7 +68,7 @@ fn synthetic_system() -> (MappedP4k, std::path::PathBuf) {
 
 #[test]
 fn system_tree_loads_inline_grandchildren_with_the_parent_transform_composed() {
-    let (p4k, dir) = synthetic_system();
+    let (p4k, dir) = synthetic_system("child-tree");
     let identity = glam::Mat4::IDENTITY.to_cols_array_2d();
     let payloads = load_interior_tree_from_socpak_filtered_with_progress(
         &p4k,
@@ -75,6 +78,7 @@ fn system_tree_loads_inline_grandchildren_with_the_parent_transform_composed() {
         &[identity],
         None,
         &mut |_| {},
+        None,
     )
     .unwrap();
     std::fs::remove_dir_all(dir).ok();
@@ -101,6 +105,32 @@ fn system_tree_loads_inline_grandchildren_with_the_parent_transform_composed() {
         let off = at.iter().zip(want).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
         assert!(off < 1e-3, "{name} placed at {at:?}, expected {want:?}");
     }
+}
+
+#[test]
+fn socpak_walk_and_package_writer_propagate_cancellation() {
+    let (p4k, dir) = synthetic_system("cancellation");
+    let bytes = DcbBuilder::new().build();
+    let db = Database::from_bytes(&bytes).unwrap();
+    let options = ExportOptions {
+        kind: ExportKind::Decomposed,
+        format: ExportFormat::Glb,
+        ..Default::default()
+    };
+    for stop_at in ["Reading child container manifest", "Writing root assets"] {
+        let observer = |_: f32, stage: &str| stage != stop_at;
+        let result = socpaks_to_decomposed_blend_checked(
+            &db,
+            &p4k,
+            &["Data/Sys/sys.socpak".into()],
+            "synthetic",
+            &options,
+            &Progress::with_callback(&observer),
+        );
+        assert!(matches!(result, Err(Error::Cancelled(_))), "stop at {stop_at}");
+    }
+    drop(p4k);
+    std::fs::remove_dir_all(dir).ok();
 }
 
 #[test]

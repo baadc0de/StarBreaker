@@ -8,6 +8,7 @@
 //! `screen_name_loc_key` into `text_ScreenName` nodes.
 
 use std::collections::BTreeMap;
+use starbreaker_common::progress::{Progress, report_checked};
 
 use crate::canvas::CanvasWidgetTreeResolver;
 use crate::compose::{ComposeContext, encode_png};
@@ -480,7 +481,7 @@ pub fn compile_ir_for_binding_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<UiIrDocument, UiError> {
-    compile_ir_for_binding_with_assets(inputs, defaults).map(|(ir, _)| ir)
+    compile_ir_for_binding_with_assets(inputs, defaults, None).map(|(ir, _)| ir)
 }
 
 /// Like [`compile_ir_for_binding_with`], but also returns the SWF asset
@@ -492,6 +493,7 @@ pub fn compile_ir_for_binding_with(
 fn compile_ir_for_binding_with_assets(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
+    progress: Option<&Progress>,
 ) -> Result<(UiIrDocument, crate::swf_assets::SwfAssetLibrary), UiError> {
     // Per-screen engine values (transit floor name, MFD background gate)
     // overlay the shared registry; see `binding_overlay_registry`.
@@ -584,6 +586,7 @@ fn compile_ir_for_binding_with_assets(
     } else {
         None
     };
+    report_checked(progress, 0.0, "Resolving screen canvas")?;
     let mut scene = timed("graph2", || {
         crate::bb_resolve::resolve_canvas_graph_with_defaults_and_host_stage(
             &raw_root_json,
@@ -603,6 +606,7 @@ fn compile_ir_for_binding_with_assets(
         .map_err(UiError::RenderError)
     })?;
 
+    report_checked(progress, 0.0, "Resolving screen styles")?;
     project_canvas_style_entries(
         &mut scene,
         &raw_root_json,
@@ -769,6 +773,7 @@ fn compile_ir_for_binding_with_assets(
     // glyphs (measure == draw; see pipeline/text_measure.rs). An empty
     // library (no SWF source) selects no font and the TTF estimate stays.
     let measure_swf_paths: Vec<String> = selected_swf_source.iter().cloned().collect();
+    report_checked(progress, 0.0, "Loading screen assets")?;
     let measure_assets =
         timed("swf_load_measure", || load_first_swf(&measure_swf_paths, inputs.swf_fetcher));
     let text_measure = Some(text_measure::SwfDrawTextMeasure::new(&measure_assets));
@@ -778,7 +783,7 @@ fn compile_ir_for_binding_with_assets(
     // COVER its disc projection + chrome were tuned for. Both are `cover_fit_mesh_aspect`.
     let mesh_aspect_fill = cover_fit_mesh_aspect && b.binding_kind == Some("physical");
 
-    let mut ir = timed("ir_compile", || crate::ui_ir::compile_ui_ir_from_scene_with_animation_sample(
+    let mut ir = timed("ir_compile", || crate::ui_ir::compile_ui_ir_from_scene_checked(
         &scene,
         Some(inputs.canvas_fetcher),
         effective_guid,
@@ -796,7 +801,8 @@ fn compile_ir_for_binding_with_assets(
         text_measure.as_ref().map(|m| m as &dyn crate::ui_ir::DrawTextMeasure),
         cover_fit_mesh_aspect,
         mesh_aspect_fill,
-    ));
+        progress,
+    ))?;
     ir.warnings.extend(fallback_counter_warnings(
         style_manifest
             .fallback_counters
@@ -862,7 +868,7 @@ pub fn render_for_binding_ir_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<Vec<u8>, UiError> {
-    render_ir_document_with(inputs, defaults).map(|(png, _)| png)
+    render_ir_document_with(inputs, defaults, None).map(|(png, _)| png)
 }
 
 /// A clickable region of a rendered screen (see [`click_targets`]).
@@ -956,7 +962,16 @@ pub fn render_for_binding_with_registry_output(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
 ) -> Result<UiRenderWithClicks, UiError> {
-    let (png, ir) = render_ir_document_with(inputs, defaults)?;
+    render_for_binding_with_registry_output_checked(inputs, defaults, None)
+}
+
+/// Render and collect click regions with cooperative cancellation during canvas compilation.
+pub fn render_for_binding_with_registry_output_checked(
+    inputs: &PipelineInputs<'_>,
+    defaults: &DefaultValueRegistry,
+    progress: Option<&Progress>,
+) -> Result<UiRenderWithClicks, UiError> {
+    let (png, ir) = render_ir_document_with(inputs, defaults, progress)?;
     let size_px = png_size(&png).unwrap_or((ir.target_width, ir.target_height));
     let click_targets = click_targets(&ir, size_px);
     Ok(UiRenderWithClicks { png, size_px, click_targets })
@@ -966,8 +981,9 @@ pub fn render_for_binding_with_registry_output(
 fn render_ir_document_with(
     inputs: &PipelineInputs<'_>,
     defaults: &DefaultValueRegistry,
+    progress: Option<&Progress>,
 ) -> Result<(Vec<u8>, UiIrDocument), UiError> {
-    let (ir, swf_assets) = timed("compile", || compile_ir_for_binding_with_assets(inputs, defaults))?;
+    let (ir, swf_assets) = timed("compile", || compile_ir_for_binding_with_assets(inputs, defaults, progress))?;
 
     let mut style = timed("style_load", || load_style_for_ir(&ir, inputs))?;
     // A SWF-hosted screen whose authored screen-name background image is
@@ -1056,17 +1072,21 @@ fn render_ir_document_with(
     // target; fully covered pixels keep the style background RGB, partial
     // ones are straight UI colour (WOR-2147, WOR-2343, `rtt_alpha`).
     let image = timed("render", || {
-        rtt_alpha::render_with_coverage_alpha(style.background, |clear| match ir.renderer_hint {
-            UiRendererHint::Bb => render_ui_ir_document_cleared(&ir, &ctx, &atlas, clear),
-            UiRendererHint::Swf | UiRendererHint::Hybrid => render_ui_ir_with_swf_overlay_cleared(
-                &ir,
-                &ctx,
-                &atlas,
-                &|key| inputs.loc_fetcher.and_then(|f| f.fetch_loc(key)),
-                clear,
-            ),
+        rtt_alpha::render_with_coverage_alpha(style.background, |clear| {
+            report_checked(progress, 0.0, "Drawing package screen")?;
+            match ir.renderer_hint {
+                UiRendererHint::Bb => render_ui_ir_document_cleared(&ir, &ctx, &atlas, clear),
+                UiRendererHint::Swf | UiRendererHint::Hybrid => render_ui_ir_with_swf_overlay_cleared(
+                    &ir,
+                    &ctx,
+                    &atlas,
+                    &|key| inputs.loc_fetcher.and_then(|f| f.fetch_loc(key)),
+                    clear,
+                ),
+            }
         })
     })?;
+    report_checked(progress, 0.0, "Encoding package screen")?;
     let png = timed("encode", || encode_png(&image))?;
     Ok((png, ir))
 }

@@ -1,3 +1,5 @@
+//! Canonical UI records and compilation from resolved BuildingBlocks scenes.
+
 #[allow(unused_imports)]
 use super::*;
 // Consolidated engine chunk 01 (formerly: part_01.part, part_02.part, part_03.part, part_04.part, part_05.part, part_06.part).
@@ -12,6 +14,7 @@ use super::*;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use starbreaker_common::progress::{Cancelled, Progress, report_checked};
 use std::collections::{HashMap, HashSet};
 
 use crate::bb_bindings::BindingResolver;
@@ -696,6 +699,36 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
     cover_fit: bool,
     mesh_aspect_fill: bool,
 ) -> UiIrDocument {
+    compile_ui_ir_from_scene_checked(
+        scene, canvas_fetcher, canvas_guid, canvas_name, target_size, defaults,
+        selected_style_source, selected_swf_source, unresolved_references, resolved_asset_refs,
+        missing_asset_refs, animation_sample_percent, confidence, design_text_scale, text_measure,
+        cover_fit, mesh_aspect_fill, None,
+    )
+    .expect("no cancellation without a progress observer")
+}
+
+pub(crate) fn compile_ui_ir_from_scene_checked(
+    scene: &BbScene,
+    canvas_fetcher: Option<&dyn CanvasFetcher>,
+    canvas_guid: &str,
+    canvas_name: Option<&str>,
+    target_size: (u32, u32),
+    defaults: &DefaultValueRegistry,
+    selected_style_source: Option<String>,
+    selected_swf_source: Option<String>,
+    unresolved_references: &[String],
+    resolved_asset_refs: Vec<String>,
+    missing_asset_refs: Vec<String>,
+    animation_sample_percent: Option<f32>,
+    confidence: u8,
+    design_text_scale: f32,
+    text_measure: Option<&dyn DrawTextMeasure>,
+    cover_fit: bool,
+    mesh_aspect_fill: bool,
+    progress: Option<&Progress>,
+) -> Result<UiIrDocument, Cancelled> {
+    report_checked(progress, 0.0, "Compiling screen layout")?;
     let mut layout_scene = scene.clone();
     // Annunciator 25px edge frame (fallback register; WOR-2258).
     super::annunciator_frame::pin_annunciator_frame(&mut layout_scene, target_size, cover_fit, mesh_aspect_fill);
@@ -724,7 +757,9 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         font_screen_scale,
         canvas_fetcher,
         text_measure,
-    );
+        progress,
+    )?;
+    report_checked(progress, 0.0, "Laying out screen")?;
     let layout = bb_layout::layout_with_animation_sample(
         &layout_scene,
         target_size.0,
@@ -795,7 +830,8 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         selected_style_source.as_deref(),
         design_text_scale,
         is_hud_canvas,
-    );
+        progress,
+    )?;
 
     let unresolved_count = nodes
         .iter()
@@ -833,7 +869,7 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         scale_fixed_node_measures(&mut nodes, font_screen_scale);
     }
 
-    UiIrDocument {
+    Ok(UiIrDocument {
         schema_version: UI_IR_SCHEMA_VERSION,
         canvas_guid: canvas_guid.to_string(),
         canvas_name: canvas_name.map(str::to_string),
@@ -848,7 +884,7 @@ pub fn compile_ui_ir_from_scene_with_animation_sample(
         resolved_asset_refs,
         missing_asset_refs,
         nodes,
-    }
+    })
 }
 
 fn missing_strict_renderer_style_semantics(node: &UiIrNode) -> Vec<String> {
@@ -933,7 +969,8 @@ fn annotate_effective_font_px(
     font_screen_scale: f32,
     canvas_fetcher: Option<&dyn CanvasFetcher>,
     text_measure: Option<&dyn DrawTextMeasure>,
-) {
+    progress: Option<&Progress>,
+) -> Result<(), Cancelled> {
     let ids: Vec<BbNodeId> = layout_scene
         .nodes
         .iter()
@@ -946,6 +983,7 @@ fn annotate_effective_font_px(
         .map(|(id, _)| *id)
         .collect();
     for id in ids {
+        report_checked(progress, 0.0, "Measuring screen text")?;
         let Some(node) = scene.nodes.get(&id) else { continue };
         let Some(text) = node.text.as_ref() else { continue };
         let (font_size, is_styled) = resolve_effective_font_size(
@@ -1049,6 +1087,7 @@ fn annotate_effective_font_px(
             }
         }
     }
+    Ok(())
 }
 
 fn build_ui_ir_nodes(
@@ -1066,9 +1105,11 @@ fn build_ui_ir_nodes(
     selected_style_source: Option<&str>,
     design_text_scale: f32,
     is_hud_canvas: bool,
-) -> Vec<UiIrNode> {
+    progress: Option<&Progress>,
+) -> Result<Vec<UiIrNode>, Cancelled> {
     let mut nodes = Vec::with_capacity(ordered_ids.len());
     for id in ordered_ids {
+        report_checked(progress, 0.0, "Compiling screen widgets")?;
         let Some(node) = scene.nodes.get(&id) else {
             continue;
         };
@@ -1687,7 +1728,7 @@ fn build_ui_ir_nodes(
 
     apply_placeholder_black_icon_inheritance(&mut nodes, scene, is_hud_canvas);
 
-    nodes
+    Ok(nodes)
 }
 
 /// The `BuildingBlocks_TriggerURL` names of a widget's `interactions.onLeftClick[]`, in authored order; empty when the

@@ -1334,6 +1334,7 @@ pub(crate) fn write_decomposed_export(
     } else {
         opts.stream_output_root.clone()
     });
+    report_progress(progress, 0.0, "Preparing package metadata")?;
     let world = opts.world_socpak.as_deref()
         .map(|path| crate::skybox::export_world(p4k, path, &mut files))
         .transpose()?;
@@ -1404,7 +1405,8 @@ pub(crate) fn write_decomposed_export(
                     loc_data,
                     defaults_registry,
                     &ui_ship_data,
-                );
+                    progress,
+                )?;
                 log::info!(
                     "[timing][decomposed] prerender_ui: {:.2}s ({} bindings, {} unique)",
                     render_start.elapsed().as_secs_f32(),
@@ -1942,10 +1944,11 @@ pub(crate) fn write_decomposed_export(
         })
         .collect();
     if !interior_ui_jobs.is_empty() {
-        let rendered: Vec<((usize, usize), (Vec<UiBinding>, Vec<(String, Vec<u8>)>))> =
+        let rendered =
             interior_ui_jobs
                 .par_iter()
                 .map(|&(container_index, placement_index)| {
+                    report_progress(progress, CHILD_ASSETS_END, "Preparing interior screens")?;
                     let placement = &input.interiors.containers[container_index].placements
                         [placement_index];
                     let records = generate_ui_binding_records_detached(
@@ -1962,9 +1965,9 @@ pub(crate) fn write_decomposed_export(
                         &ui_ship_data,
                         &ui_render_cache,
                     );
-                    ((container_index, placement_index), records)
+                    Ok(((container_index, placement_index), records))
                 })
-                .collect();
+                .collect::<Result<Vec<_>, starbreaker_common::progress::Cancelled>>()?;
         for ((container_index, placement_index), records) in rendered {
             precomputed_interior_ui[container_index][placement_index] = records;
         }
@@ -2413,6 +2416,7 @@ pub(crate) fn write_decomposed_export(
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
         let mut borrowed = Vec::new();
         for source in &input.animation_sources {
+            report_progress(progress, INTERIOR_ASSETS_END, "Reading animation clips")?;
             let read = crate::animation::rig_sources::read_source_clips(
                 p4k, source, false, input.root_animation_controller.as_ref(),
             );
@@ -2472,6 +2476,7 @@ pub(crate) fn write_decomposed_export(
             let mut used_filenames: std::collections::HashSet<String> =
                 std::collections::HashSet::new();
             for clip in clips.iter() {
+                report_progress(progress, INTERIOR_ASSETS_END, "Writing animation clips")?;
                 let raw_name = clip
                     .get("name")
                     .and_then(|value| value.as_str())
@@ -6272,7 +6277,8 @@ pub(crate) fn prewarm_decomposed_textures(
     texture_container: TextureContainer,
     existing_asset_paths: Option<&HashSet<String>>,
     mut mtl_cache: MtlCache,
-) -> (PngCache, MtlCache, Vec<String>) {
+    progress: Option<&Progress>,
+) -> Result<(PngCache, MtlCache, Vec<String>), Error> {
     // Resolve source materials + collect keys serially (cheap .mtl parses,
     // deduped via a local mtl cache). Texture DECODE is the expensive part and
     // is parallelized below.
@@ -6284,6 +6290,7 @@ pub(crate) fn prewarm_decomposed_textures(
     // layer submaterials; those decoded serially inside the writer loops).
     let mut ddna_sources: HashSet<String> = HashSet::new();
     for (materials, material_path, geometry_path) in assets {
+        report_progress(progress, 0.0, "Collecting package texture paths")?;
         let source_material_path = canonical_material_source_path(
             p4k,
             materials,
@@ -6342,14 +6349,16 @@ pub(crate) fn prewarm_decomposed_textures(
             })
         })
         .collect();
-    let png_cache: PngCache = jobs
+    let decoded = jobs
         .par_iter()
-        .filter(|(path, flavor)| {
-            texture_container != TextureContainer::Dds
-                || load_texture_dds(p4k, path, *flavor, texture_mip).is_none()
-        })
-        .filter_map(|(path, flavor)| {
-            Some(match png_flavor(p4k, path, *flavor)? {
+        .map(|(path, flavor)| {
+            report_progress(progress, 0.0, "Preparing package textures")?;
+            if texture_container == TextureContainer::Dds
+                && load_texture_dds(p4k, path, *flavor, texture_mip).is_some()
+            {
+                return Ok(None);
+            }
+            Ok(png_flavor(p4k, path, *flavor).map(|flavor| match flavor {
                 TextureFlavor::Generic => (
                     crate::pipeline::png_cache_key(path, texture_mip, ""),
                     crate::pipeline::load_diffuse_texture(p4k, path, texture_mip),
@@ -6362,13 +6371,14 @@ pub(crate) fn prewarm_decomposed_textures(
                     crate::pipeline::png_cache_key(path, texture_mip, "@r"),
                     crate::pipeline::load_roughness_texture(p4k, path, texture_mip),
                 ),
-            })
+            }))
         })
-        .collect();
+        .collect::<Result<Vec<_>, starbreaker_common::progress::Cancelled>>()?;
+    let png_cache = decoded.into_iter().flatten().collect();
     // Return the source-material memo too: the serial writer seeds its own
     // `mtl_cache` from it so each `.mtl` is parsed once per export, not again
     // during sidecar writing. `ddna_sources` feeds `prewarm_decomposed_roughness`.
-    (png_cache, mtl_cache, ddna_sources.into_iter().collect())
+    Ok((png_cache, mtl_cache, ddna_sources.into_iter().collect()))
 }
 
 /// Parallel pre-decode of the DDNA→roughness sources the decomposed writer will
@@ -6389,12 +6399,14 @@ pub(crate) fn prewarm_decomposed_roughness(
     sources: &[String],
     texture_mip: u32,
     texture_container: TextureContainer,
-) -> RoughnessCache {
+    progress: Option<&Progress>,
+) -> Result<RoughnessCache, Error> {
     use rayon::prelude::*;
     sources
         .par_iter()
         .map(|src| {
-            (
+            report_progress(progress, 0.0, "Preparing roughness textures")?;
+            Ok((
                 src.clone(),
                 crate::pipeline::load_roughness_texture_status_result(
                     p4k,
@@ -6402,7 +6414,7 @@ pub(crate) fn prewarm_decomposed_roughness(
                     texture_mip,
                     texture_container,
                 ),
-            )
+            ))
         })
         .collect()
 }

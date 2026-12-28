@@ -13,6 +13,7 @@ resvg = { version = "0.48", default-features = false, features = ["raster-images
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = "0.11"
+starbreaker-common = { workspace = true }
 starbreaker-dds = { workspace = true }
 rusttype = "0.9"
 swf = "0.3"
