@@ -126,6 +126,10 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
         ("mount_left_right", MOUNT, "rfoot+midleft+run"),
         ("mount_right_left", MOUNT, "lfoot+midright+run"),
         ("mount_right_right", MOUNT, "rfoot+midright+run"),
+        ("dismount_mid_left_left", DISMOUNT, "lfoot+midleft+run"),
+        ("dismount_mid_left_right", DISMOUNT, "rfoot+midleft+run"),
+        ("dismount_mid_right_left", DISMOUNT, "lfoot+midright+run"),
+        ("dismount_mid_right_right", DISMOUNT, "rfoot+midright+run"),
         ("mount_jump_left", MOUNT, "lfoot+jumpon+run"),
         ("mount_jump_right", MOUNT, "rfoot+jumpon+run"),
         ("mount_fall_left", MOUNT, "lfoot+fallon+run"),
@@ -198,6 +202,17 @@ mod tests {
             for entry in ["front", "left", "right", "jump", "fall"] {
                 assert_eq!(action(&format!("mount_{entry}_{side}"))["fragment"], "LadderGetOnV2");
             }
+            // A get-off tag that the database lacks resolves to another direction's fragment, so the clips must differ.
+            let clip = |state: &str| action(&format!("{state}_{side}"))["layers"][0]["animation"].clone();
+            let exits = ["dismount_mid_left", "dismount_mid_right", "dismount_left", "dismount_right"].map(clip);
+            for (index, exit) in exits.iter().enumerate() {
+                assert!(exit.is_string() && !exits[..index].contains(exit), "{exits:?}");
+            }
+            for exit in ["mid_left", "mid_right"] {
+                let row = action(&format!("dismount_{exit}_{side}"));
+                assert_eq!(row["fragment"], "LadderGetOffV2");
+                assert!(row["procedurals"].as_array().unwrap().iter().any(|entry| entry["type"] == "PositionAdjust"));
+            }
             assert_eq!(action(&format!("look_{side}"))["fragment"], "LadderLookAroundV2");
             let slide = action(&format!("slide_enter_{side}"));
             assert_eq!(slide["layers"].as_array().unwrap().len(), 2);
@@ -209,6 +224,9 @@ mod tests {
         assert_eq!(action("jump_launch")["fragment"], JUMP);
         assert!(action("jump_launch")["layers"][0]["blend_space_source"].is_string());
         assert_eq!(action("jump_fall")["layers"][0]["loop"], true);
+        // The class carries the switch that a placement sets for its highest middle deck.
+        let class = EntityIndex::new(&db).find_record("Ladder").and_then(|record| definition(&db, record)).unwrap();
+        assert!(class["autoDismountOnHighestMidPointWhenNoTopAvailable"].is_boolean());
     }
 
     #[test]

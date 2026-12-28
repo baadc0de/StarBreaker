@@ -4294,10 +4294,14 @@ dependencies. Clip names are requested as a deduplicated, case-insensitive set.
 
 An interior placement whose entity class has `LadderComponentParams` can carry a `ladder` object.
 `definition` holds the class component with scalar settings, mount radii and middle access points overridden by the .soc placement.
+One of those settings, `autoDismountOnHighestMidPointWhenNoTopAvailable`, says that a climb up ends at the highest middle
+access point of a ladder without a top exit.
 `motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed end and
 middle mounts, climb, look, slide and dismount fragments selected from the player's third-person
 Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,
-loop and `SlideEnterFinished` event. The separate `slide_loop` row references the subsequent cyclic
+loop and `SlideEnterFinished` event. The `dismount_mid_left_*` and `dismount_mid_right_*` rows step off
+at a middle access point, with the foot that the last word names on the higher rung;
+`dismount_left_*` and `dismount_right_*` do that at the top. The game has no such clip to the front. The separate `slide_loop` row references the subsequent cyclic
 clip so clients can request it through the same clip list as the other actions. The look rows are
 manually sampled, like the climb loop. `jump_launch` selects the back-hop sample of the unarmed
 `MotionJumpV2` blend space. `jump_fall` carries the cyclic `MotionFallV2` post-jump pose.
