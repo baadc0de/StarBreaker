@@ -4811,12 +4811,9 @@ fn export_texture_asset(
         if let Some(bytes) = load_texture_dds(p4k, source_path, flavor, texture_mip) {
             let path =
                 texture_relative_path(p4k, source_path, flavor, texture_mip, TextureContainer::Dds);
-            let stored = if existing_asset_paths
-                .is_some_and(|paths| paths.contains(&path.to_ascii_lowercase()))
-            {
-                path
-            } else {
-                insert_binary_file(files, path, bytes)
+            let stored = match files.reused_path(existing_asset_paths, &path) {
+                Some(existing) => existing,
+                None => insert_binary_file(files, path, bytes),
             };
             texture_cache.insert(cache_key, stored.clone());
             return Some(stored);
@@ -4826,11 +4823,9 @@ fn export_texture_asset(
     let flavor = png_flavor(p4k, source_path, flavor)?;
     let requested_path =
         texture_relative_path(p4k, source_path, flavor, texture_mip, TextureContainer::Png);
-    if existing_asset_paths
-        .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
-    {
-        texture_cache.insert(cache_key, requested_path.clone());
-        return Some(requested_path);
+    if let Some(existing) = files.reused_path(existing_asset_paths, &requested_path) {
+        texture_cache.insert(cache_key, existing.clone());
+        return Some(existing);
     }
 
     let bytes = match flavor {
@@ -5702,6 +5697,13 @@ impl OutputFiles {
         }
         std::fs::write(&path, bytes)?;
         Ok(bytes.len() as u64)
+    }
+    /// The name of an asset that an earlier export left (`existing`: lower-case paths), spelled as this package spells its
+    /// folders: the one it was stored under. `None`: it is not there.
+    fn reused_path(&self, existing: Option<&HashSet<String>>, requested_path: &str) -> Option<String> {
+        existing
+            .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
+            .then(|| self.canonicalize_case(requested_path))
     }
     /// O(depth) replacement for the old `canonicalize_output_path_case` scan.
     fn canonicalize_case(&self, requested_path: &str) -> String {
@@ -9225,6 +9227,11 @@ mod tests {
         assert_eq!(texture, "Data/UI/environmentalscreens/a.dds");
         let render = "Data/UI/Generated/ship/argo/MOLE/pad.png";
         assert_eq!(files.insert_canonical(render.to_string(), vec![2]), render);
+        // One that an earlier export left was stored under that spelling too, and is named by it.
+        let left = HashSet::from(["data/ui/environmentalscreens/b.dds".to_string()]);
+        let named = files.reused_path(Some(&left), "Data/ui/environmentalscreens/b.dds");
+        assert_eq!(named.as_deref(), Some("Data/UI/environmentalscreens/b.dds"));
+        assert_eq!(files.reused_path(Some(&left), "Data/ui/environmentalscreens/c.dds"), None);
     }
 
     #[test]
