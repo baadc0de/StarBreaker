@@ -4149,15 +4149,12 @@ fn generated_ui_binding_record(
                             &render_cache.state_stem(&state_key, &stem, &pins),
                         );
                         file_record.push((path.clone(), state_png.clone()));
-                        binding.state_images.push(crate::types::UiStateImage {
-                            state_type: single.then(|| pins[0].0.clone()),
-                            state: single.then(|| pins[0].1.clone()),
-                            states: pins
-                                .iter()
-                                .map(|(t, s)| crate::types::UiStatePin { state_type: t.clone(), state: s.clone() })
-                                .collect(),
-                            generated_image_path: path,
-                        });
+                        binding.state_images.push(crate::types::UiStateImage::new(
+                            &pins,
+                            path,
+                            &state_render.buttons,
+                            &binding.buttons,
+                        ));
                     }
                     Some(Err(e)) => log::warn!(
                         "ui render failed for {:?} state {}: {e}",

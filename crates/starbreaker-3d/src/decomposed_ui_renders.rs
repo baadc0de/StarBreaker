@@ -503,6 +503,31 @@ mod tests {
         assert_eq!(hoverable_nodes(&buttons), ["Door", "Lock"]);
     }
 
+    /// A state that shows other buttons lists them (a door pad with low lights offers "normal" where it offered
+    /// "low"); one that shows the default's lists none, and its entry reads as it did before the field.
+    #[test]
+    fn a_state_image_lists_its_buttons_only_when_they_differ() {
+        let b = |node: &str, interaction: &str| crate::types::UiButton { node: node.into(), interaction: interaction.into(), rect_px: [0.0, 0.0, 10.0, 10.0], label: None };
+        let (door, low, normal) = (b("DoorButton", "Open"), b("LightButton_Low", "LightsLow"), b("LightButton_Normal", "LightsOn"));
+        let default = [door.clone(), low];
+        let pin = |t: &str, s: &str| (t.to_string(), s.to_string());
+        let image = |pins: &[(String, String)], buttons: &[crate::types::UiButton]| {
+            serde_json::to_value(crate::types::UiStateImage::new(pins, "pad.png".into(), buttons, &default)).expect("json")
+        };
+
+        let opened = image(&[pin("DoorOpenState", "DoorOpened")], &default);
+        assert_eq!(opened, serde_json::json!({
+            "state_type": "DoorOpenState", "state": "DoorOpened",
+            "states": [{"state_type": "DoorOpenState", "state": "DoorOpened"}],
+            "generated_image_path": "pad.png"
+        }));
+        let dark = image(&[pin("DoorOpenState", "DoorOpened"), pin("LightState", "LightsLow")], &[door.clone(), normal]);
+        assert_eq!(dark["buttons"][1]["interaction"], "LightsOn");
+        assert!(dark.get("state_type").is_none(), "a pair names its states only in `states`: {dark}");
+        let unpowered = image(&[pin("PowerState", "PowerLost")], &[]);
+        assert_eq!(unpowered["buttons"], serde_json::json!([]), "a state without buttons says so");
+    }
+
     /// The cursor's button is part of the identity, and a hover render's stem names its button after its image's stem.
     #[test]
     fn hover_identities_name_their_button() {
