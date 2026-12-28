@@ -104,16 +104,10 @@ fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&Seat
             .and_then(|channel| field(channel, "shouldValidateExitAnimations")).and_then(boolean);
         json!({"archetype": field(&value, "archetype").and_then(|record| record_name(db, record)), "validate_exit": exit})
     });
-    let transition_template = string(seat, "transitionTemplate");
-    let control_template = string(seat, "controlTemplate");
-    let user_adb = string(seat, "userAnimationDatabase");
-    let body_from_seat_adb = transition_template.is_none() && control_template.is_none() && user_adb.is_some()
-        && field(seat, "useAnimationBasedTransition").and_then(boolean) == Some(true);
     json!({
-        "body_from_seat_adb": body_from_seat_adb,
         "class_tag": class_tag.as_ref().and_then(text),
-        "transition_template": transition_template,
-        "control_template": control_template,
+        "transition_template": string(seat, "transitionTemplate"),
+        "control_template": string(seat, "controlTemplate"),
         "seat_type": string(seat, "seatType"),
         "attachment": field(seat, "actorAttachment").map(attachment),
         "min_yaw": field(seat, "minYaw").and_then(number),
@@ -123,7 +117,7 @@ fn seat_json(db: &Database, record: &Record, seat: &Value, routing: Option<&Seat
         "set_limits": field(seat, "setYawPitchLimits").and_then(boolean),
         "animation_based_transition": field(seat, "useAnimationBasedTransition").and_then(boolean),
         "user_scope_context": string(seat, "userScopeContext"),
-        "user_adb": user_adb,
+        "user_adb": string(seat, "userAnimationDatabase"),
         "dashboard": {
             "adb": string(seat, "dashboardAnimationDatabase"),
             "scope_context": string(seat, "dashboardScopeContext"),

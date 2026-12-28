@@ -92,12 +92,11 @@ fn collect(xml: &CryXml, node: &CryXmlNode, ports: &mut BTreeMap<String, PortCon
                             .map(str::to_ascii_lowercase)
                             .collect();
                     }
-                    let user = child(xml, controller, "UserDef");
-                    let usable = child(xml, controller, "UsableDef");
-                    if user.is_some() || usable.is_some() {
-                        port.flight = Some(user.and_then(|user| group(xml, user, "FlightController")));
+                    if let Some(user) = child(xml, controller, "UserDef") {
+                        port.flight = Some(group(xml, user, "FlightController"));
                     }
-                    if let Some(usable) = usable {
+                    if let Some(usable) = child(xml, controller, "UsableDef") {
+                        port.flight.get_or_insert(None);
                         port.dashboard = group(xml, usable, "SeatDashboard");
                     }
                 }

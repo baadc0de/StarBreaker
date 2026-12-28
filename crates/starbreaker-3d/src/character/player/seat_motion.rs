@@ -48,16 +48,14 @@ impl<'a> SeatMotion<'a> {
         let tags: Vec<_> = class_tag.into_iter().map(str::to_owned).collect();
         let mut query_tags = tags.clone();
         query_tags.push(LOOK_SCOPE.into());
-        let local = seat["body_from_seat_adb"].as_bool() == Some(true);
-        let database = if local {
-            seat["user_adb"].as_str().ok_or_else(|| error("Template-free seat has no user animation database"))?
-        } else {
-            &self.database
-        };
+        let transition_template = seat["transition_template"].as_str();
+        let control_template = seat["control_template"].as_str();
+        let template_free = transition_template.is_none() && control_template.is_none()
+            && seat["animation_based_transition"].as_bool() == Some(true) && class_tag.is_some();
         let mut fragments = Vec::new();
         motion::adb(
             self.p4k,
-            database,
+            &self.database,
             &BTreeSet::from([SEAT_FRAGMENT.into()]),
             &query_tags,
             &mut BTreeSet::new(),
@@ -65,13 +63,17 @@ impl<'a> SeatMotion<'a> {
             &mut self.docs,
         )?;
 
+        // Without template tags, only this seat class's own fragments are meaningful.
+        if template_free {
+            fragments.retain(|fragment| fragment["tags"].as_array().into_iter().flatten().any(|tag| {
+                tag.as_str().zip(class_tag).is_some_and(|(tag, class)| tag.eq_ignore_ascii_case(class))
+            }));
+        }
         let mut requests = BTreeSet::new();
-        let transition_template = seat["transition_template"].as_str();
-        if local || transition_template.is_some() {
+        if template_free || transition_template.is_some() {
             requests.extend(transition_queries(transition_template, entrances));
         }
-        let control_template = seat["control_template"].as_str();
-        if local || control_template.is_some() {
+        if template_free || control_template.is_some() {
             for state in ["Deploy", "Retract", "Select", "Deselect", "Idle"] {
                 let mut query: Vec<_> = control_template.into_iter().map(str::to_owned).collect();
                 if state != "Idle" {
@@ -83,9 +85,9 @@ impl<'a> SeatMotion<'a> {
         let mut out = Vec::new();
         for (state, request) in requests {
             for (look, query) in [(false, &tags), (true, &query_tags)] {
-                let required_state = (local && state != "Idle").then_some(state);
+                let required_state = (template_free && state != "Idle").then_some(state);
                 let mut look_request = request.clone();
-                if local && look && state == "Idle" {
+                if template_free && look && state == "Idle" {
                     look_request.push(state.into());
                 }
                 if let Some(chosen) = select_action(&fragments, query, &look_request, look, required_state) {

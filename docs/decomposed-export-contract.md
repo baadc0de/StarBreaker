@@ -4226,10 +4226,10 @@ exit transitions, and the resolved `seat_port_path` under the same loadout
 owner. A missing target remains null. `seat.user_fragments` identifies the
 resolved player ADB fragment and requested tags for each state and look layer.
 SubADB tags constrain resolution and are retained on their fragments.
-With `body_from_seat_adb`, an animation-driven seat without templates uses its
-own declared user ADB and the seat class plus state and entrance tags. A body
-transition must match its state tag. An untagged body Idle can hold the
-occupied pose while the seat rig runs Deploy and Retract.
+An animation-driven seat without templates uses its own class-tagged options
+from the player ADB. A body transition must match its state tag along with any
+entrance tags it requires. An untagged body Idle can hold the occupied pose
+while the seat rig runs Deploy and Retract.
 `layers[].animation` names a logical player clip, and `procedurals` retains the
 authored type, blend and parameter tree.
 
