@@ -47,10 +47,19 @@ pub(crate) struct SurfaceTypes {
 }
 
 impl SurfaceTypes {
+    pub(crate) fn default_type(&self) -> &str {
+        &self.default.surface_type
+    }
+
     /// The row of `name` in any case; the default row for an empty or unknown one.
     fn get(&self, name: &str) -> &ItemSurface {
         self.rows.get(&name.to_ascii_lowercase()).unwrap_or(&self.default)
     }
+}
+
+pub(crate) fn read_surface_types(p4k: &MappedP4k) -> Result<SurfaceTypes, Error> {
+    let bytes = p4k.read_file(SURFACE_TYPES_PATH).map_err(|e| Error::P4kRead(format!("{SURFACE_TYPES_PATH}: {e}")))?;
+    parse_surface_types(&bytes)
 }
 
 /// Parse `SurfaceTypes.xml` (CryXmlB or text): every `<SurfaceType>` with a `name` and an `fxGroup`. A table without
@@ -154,7 +163,7 @@ fn read_item_surface(p4k: &MappedP4k, geometry_path: &str, material_path: &str) 
     };
     let entries = geometry_physics(&file)?;
     let materials = parse_mtl(&read(material_path)?)?;
-    let types = parse_surface_types(&read(SURFACE_TYPES_PATH)?)?;
+    let types = read_surface_types(p4k)?;
     Ok(item_surface(&entries, &materials, &types))
 }
 
