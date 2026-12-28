@@ -4217,7 +4217,7 @@ child that declares the binding. The limb handle resolves against `player.motion
 An older seat entry carries the limb and bone alone.
 
 `seat_joint_controls` carries linear player-input curves on a child with actor
-IK targets. Each curve names its joint, variable and native axis (0?2 for X?Z),
+IK targets. Each curve names its joint, variable and native axis (0 to 2 for X to Z),
 plus whether it drives rotation or translation. It carries the input endpoints
 (`from_start`, `from_end`), output endpoints (`to_start`, `to_end`, in degrees
 or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
