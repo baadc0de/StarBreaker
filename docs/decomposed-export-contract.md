@@ -1906,8 +1906,8 @@ Each `*.materials.json` sidecar preserves:
   `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
   that the game shader declares for this submaterial's shader family and
   `StringGenMask` flags. The game uses these for a parameter the `.mtl` leaves
-  out. It is written only with shader graphs on (it needs the shader cache; every CLI and app export since WOR-2508),
-  only on the material sidecars of authored projectors
+  out. The exporter reads it from the shader cache even when graph translation is disabled.
+  It is written only on the dedicated material sidecars of authored projectors
   (`interiors[].projectors[].material_sidecar`, see
   [Projector composition fields](#projector-composition-fields-wor-1065)), and
   only when the family source decodes and declares at least one default.
@@ -2747,7 +2747,8 @@ viewer exports default to bind pose with sidecars rather than a baked pose.
 
 Only the root entity carries animations: `root_entity.animations` is an
 optional array holding every discoverable clip for the root skeleton and the
-attached children's skeletons and controller-bearing interior rigs (`decomposed.rs`). Root/shared clips are merged by clip name; child controllers retain their own namespace.
+attached children's skeletons and controller-bearing interior rigs (`decomposed.rs`). Shared rigs merge by clip name.
+Child controllers and independent vehicle loadout rigs use their own clip IDs.
 Animations are discovered by:
 
 1. Locating the skeleton's `.chrparams` CryXmlB file (derived by swapping extension from `.chr`)
@@ -2790,8 +2791,8 @@ that name, so the clip keeps every contributing animation apart
   animation's `fps`, within `0..=frame_count` of that record.
 - A bone's entry is one channel or a flat array of variants. A contributor that
   brings an array joins it variant by variant; an array never holds an array.
-- The clip-level `fps` / `start_rotation` / `start_position` / `fragments` stay
-  the first contributor's. The clip-level `frame_count` is the longest
+- The clip-level `fps` / `start_rotation` / `start_position` stay the first
+  contributor's. `fragments` retains every distinct authored option. The clip-level `frame_count` is the longest
   contributor's duration in frames at the clip-level `fps` (rounded up). A
   contributor whose rate cannot be related to the clip's (one of the two is
   missing) is logged and does not extend the clip.
@@ -2816,13 +2817,9 @@ Known gaps of the pairing (flagged, not worked around):
   declare gets no clip.
 - Only the last `$TracksDatabase` of a chrparams is read; a file declaring
   several loses the events stored in the others.
-- A merged clip has one set of fragment references (the first contributor's);
-  the other contributors' own fragments are dropped.
-- Clips are merged by name alone, so unrelated items whose animations share a
-  name (the `open` / `close` of a power plant, a jump module and a fuel port)
-  land in one clip and play together.
 - The Blender addon ignores `sources`: it times every channel by the clip-level
   `fps` / `frame_count` and anchors it on the clip-level start pose.
+- The Blender addon ignores `receiver_port_paths`, so mounts with the same mesh can animate together.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
@@ -2848,8 +2845,27 @@ inline geometry; the first class-spawned placement of a geometry supplies it
 when the geometry also appears as raw `IncludedObjects`), otherwise an exact
 DataCore geometry-path relationship; conflicting controller definitions are
 left unresolved. Interior clips are keyed per geometry, so every placement of
-that geometry (each a rig of its own) shares them. Both catalogue and export use this
-discovery and naming rule. Decomposed GLB interiors preserve the NMC hierarchy
+that geometry (each a rig of its own) shares them.
+
+A controller-less vehicle loadout rig's independent clips use its full
+`children[].port_path` in the namespace hash, so two mounts of the same item
+receive distinct clips. The optional `receiver_port_paths` in the index and
+sidecar lists the receiving instances. For items attached directly to the
+vehicle, states driven by a Parent modifier or a Sibling modifier by item type
+keep the shared ID for the clips their entry actions play. These are the clips
+named by a sequencer skeleton task or by an animation joint control whose
+variable the state sets. The item's other clips keep their port namespace.
+Rigs registered in an `ItemPort` scope share clip names within their attach host.
+Two hosts on different ports use distinct namespaces, even when they share a class.
+The label identifies the rig, action and port. Hull geometry, the gear in the
+vehicle's `landingSystem` and dashboards assigned a controller scope by their seat
+retain shared clip IDs. The client
+installs gear scopes on the vehicle controller and listens for item-port scope changes
+(StarCitizen.exe 4.10.201.48085 sub_145603fd0 and sub_142945aa0). A dashboard's seat
+supplies its ADB and scope, and the vehicle's item-port controls identify the dashboard it drives.
+Both catalogue and export use the same discovery and naming rule.
+
+Decomposed GLB interiors preserve the NMC hierarchy
 for the animated CGA category, leaving those vertices unbaked so transforms
 apply once; static CGF interiors retain the flat-mesh path.
 
@@ -3183,9 +3199,8 @@ The catalogue's clip `id` joins `root_entity.animations[].name`. Named clips
 shared by several rigs retain the first owner in export order; merged channel
 counts and endpoint boomerang flags cover all contributing rigs. Optional
 Mannequin fragment annotations use the same DataCore controller source. The
-catalogue does not change the animation sidecar or scene index format. As above,
-per-entity interior namespaces apply to rootless socpak packages, not ship
-packages with a root rig (including Cutlass).
+catalogue exposes scoped IDs and labels as it does shared clips. The scene index
+and sidecar provide the receiver path for importers.
 
 Catalogue review follow-up: the exporter and catalogue now consume the same
 ordered rig-source list (including DataCore geometry fallback and exact gear
