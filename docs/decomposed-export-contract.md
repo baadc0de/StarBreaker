@@ -2854,6 +2854,12 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
   - `contexts` — the characters those scopes animate, present when the entity has children that its controller animates as characters of their own (landing gear legs, `children[].scope_context`): their contexts, and `Self` for the entity itself and every other child. The option's clips move only those: a hull and a leg may each have another clip under one name, or play the same one in opposite directions. Absent: every rig that binds the clip.
   - `procedurals[]` — `type`, `time` (seconds from the start of the fragment: the sum of the `ExitTime`s before it in its layer), `end` (when the next one of its layer starts, which ends it, a sound too; an entry without a `type` does nothing else; absent for the last of a layer) and `params` (the authored strings). The `StartTrigger`s of the types `Audio` and `PlaySound` are sounds the fragment plays at that time at the joint `AttachmentJoint` (the entity itself when that is empty); they are listed in `audio.json` like any other trigger of the package, except those of an option with an empty `scopes`.
 
+The optional `root_entity.fragments` array holds options with an `Audio` or `PlaySound` procedural and an explicitly
+empty `animations` array. Empty animation names are omitted from this array. Entries use the same fragment fields. An item controller's option also has
+`owner_entity`, with the same identity as the item's scene instance. An option with a named animation stays tied to
+that animation even when its clip is unavailable. The audio pass reads triggers from these options and from the clip
+sidecars.
+
 **Bone Channel Structure:**
 
 Each bone channel contains:
@@ -3873,6 +3879,7 @@ The additive top-level `player` object is:
     overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
+          limbs: [{handle, solver, root, end_effector}],
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
           grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint},
     breathing: {style: AudioBreathStyle, shoulder_joint,
@@ -3952,6 +3959,7 @@ to its middle one, on top of the pose below), `override` or `excluded`; `skip_in
 joints are left alone by a look pose. `direction_joint` is the joint whose forward axis is
 the direction a pose of the clip stands for; the last `head_joints` joints up to it share what is still
 missing to the wanted direction. `aim_poses.layer` is the component's `aimIKLayer`.
+`limbs` is the body's `LimbIK_Definition` from its skeleton parameters.
 `ik_targets` are the animation-driven limb solutions in their order of evaluation: the
 limb from `root` to `end_effector` goes to the joint `target` by the weight that the joint
 `weight` carries (its position's native X). `grips` name the targets that a held weapon
@@ -4227,6 +4235,19 @@ interaction's display name when the point authors a nonempty localization key.
 `seat` describes an `SCItemSeatParams` child. It includes its class,
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
+`seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
+`{limb, bone, blend_time, align_end_effector, is_foot}` entries. The bone belongs to the
+child that declares the binding. The limb handle resolves against `player.motion.rig.limbs`.
+`is_foot` identifies the paired ankle and heel IK chains in the player skeletons and their
+`.chrparams`. An older seat entry carries the limb and bone alone.
+
+`seat_joint_controls` carries linear player-input curves on a child with actor
+IK targets. Each curve names its joint, variable and native axis (0 to 2 for X to Z),
+plus whether it drives rotation or translation. It carries the input endpoints
+(`from_start`, `from_end`), output endpoints (`to_start`, `to_end`, in degrees
+or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
+`interpolation` type and `time` in seconds.
+
 `attachment.type` selects the named helper on the seat item (`Seat`) or its
 host (`Host`). The immediate port owner supplies `can_drive` through the
 user FlightController priority group, including on an attached vehicle.
