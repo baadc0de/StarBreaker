@@ -4214,12 +4214,14 @@ interaction's display name when the point authors a nonempty localization key.
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
 `attachment.type` selects the named helper on the seat item (`Seat`) or its
-host (`Host`). `can_drive` comes from the vehicle XML's user FlightController
-priority routing. A controller with `UsableDef` and no `UserDef` supplies no
-flight grant. A seat port with neither definition leaves `can_drive` null.
-The dashboard's port is
-resolved through the seat controller's usable group tags and used to annotate
-that dashboard's animation clips from its authored ADB.
+host (`Host`). The immediate port owner supplies `can_drive` through the
+user FlightController priority group, including on an attached vehicle.
+The exporter uses the owner's vehicle XML or, for a port without an XML
+role, its DataCore item-port controls. Observe-only is a crew role. A usable
+controller without a user definition supplies no flight grant. A seat port
+without either definition leaves `can_drive` null. The dashboard's port is
+resolved through the same owner's usable group tags and used to annotate that
+dashboard's animation clips from its authored ADB.
 
 `seat_access.entrances` carries authored conditions, linked gateways, enter and
 exit transitions, and the resolved `seat_port_path` under the same loadout
