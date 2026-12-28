@@ -2859,6 +2859,12 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
   - `contexts` — the characters those scopes animate, present when the entity has children that its controller animates as characters of their own (landing gear legs, `children[].scope_context`): their contexts, and `Self` for the entity itself and every other child. The option's clips move only those: a hull and a leg may each have another clip under one name, or play the same one in opposite directions. Absent: every rig that binds the clip.
   - `procedurals[]` — `type`, `time` (seconds from the start of the fragment: the sum of the `ExitTime`s before it in its layer), `end` (when the next one of its layer starts, which ends it, a sound too; an entry without a `type` does nothing else; absent for the last of a layer) and `params` (the authored strings). The `StartTrigger`s of the types `Audio` and `PlaySound` are sounds the fragment plays at that time at the joint `AttachmentJoint` (the entity itself when that is empty); they are listed in `audio.json` like any other trigger of the package, except those of an option with an empty `scopes`.
 
+The optional `root_entity.fragments` array holds options with an `Audio` or `PlaySound` procedural and an explicitly
+empty `animations` array. Empty animation names are omitted from this array. Entries use the same fragment fields. An item controller's option also has
+`owner_entity`, with the same identity as the item's scene instance. An option with a named animation stays tied to
+that animation even when its clip is unavailable. The audio pass reads triggers from these options and from the clip
+sidecars.
+
 **Bone Channel Structure:**
 
 Each bone channel contains:

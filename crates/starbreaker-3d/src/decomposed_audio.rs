@@ -4,7 +4,7 @@
 //!   over its class's DataCore component (`AudioTriggerSpotParams` / `AudioAreaAmbienceComponentParams`), so every
 //!   parameter a player needs is present.
 //! - [`add_package_audio`]: after the scene and clips are written, collect every trigger the package references —
-//!   spots and areas, clip-source `audio_events`, the sounds of the clips' fragments, the sound effects and hooked item actions of the classes the scene
+//!   spots and areas, clip-source `audio_events`, the sounds of Mannequin fragments, the sound effects and hooked item actions of the classes the scene
 //!   places (interior placements, entities and lifts, the root entity and child items) — and
 //!   the rooms' audio environments, then write `Packages/<name>/audio.json` and the media and impulse responses under
 //!   `Audio/` (shared between packages, like `Data/`). See `docs/decomposed-export-contract.md` §Audio.
@@ -46,16 +46,11 @@ fn weapon_sounds(scene: &Json, record: &str) -> Vec<dce::AudioString> {
         .collect()
 }
 
-/// The triggers that a clip's fragments start themselves (their `Audio` and `PlaySound` procedurals), without the
-/// options that no scope of the controller chooses.
-fn fragment_triggers(clip: &Json) -> impl Iterator<Item = &str> {
-    fn list(value: &Json) -> std::slice::Iter<'_, Json> {
-        value.as_array().map(Vec::as_slice).unwrap_or_default().iter()
-    }
-    list(&clip["fragments"])
+/// The triggers of fragment options that a controller can choose.
+fn fragment_triggers(record: &Json) -> impl Iterator<Item = &str> {
+    record["fragments"].as_array().into_iter().flatten()
         .filter(|f| f["scopes"].as_array().is_none_or(|scopes| !scopes.is_empty()))
-        .flat_map(|f| list(&f["procedurals"]))
-        .filter(|p| matches!(p["type"].as_str(), Some("Audio" | "PlaySound")))
+        .flat_map(crate::animation::mannequin::audio_procedurals)
         .filter_map(|p| p["params"]["StartTrigger"].as_str())
         .filter(|trigger| !trigger.is_empty())
 }
@@ -288,6 +283,7 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
             entry.2 = entry.2.take().or_else(|| volume["room_class"].as_str().map(str::to_owned));
         }
     }
+    triggers.extend(fragment_triggers(&scene["root_entity"]).map(str::to_owned));
     let clip_prefix = format!("Packages/{package_name}/");
     for path in files.keys() {
         if !path.starts_with(&clip_prefix) || !path.contains("/animations/") || !path.ends_with(".json") {
