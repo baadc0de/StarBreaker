@@ -1,7 +1,8 @@
 //! A planet's surface. [`GlobalElevation`] reads the native precision of its global elevation texture and locates a
 //! body-frame direction on it; [`layers`] reads what its ground consists of and which climate gets what,
-//! [`object_preset`] what stands on it, and [`biome`] joins both for one biome.
+//! [`object_preset`] what stands on it, [`biome`] joins both for one biome and [`biome_export`] exports that.
 pub mod biome;
+pub mod biome_export;
 pub mod layers;
 pub mod object_preset;
 #[cfg(test)]

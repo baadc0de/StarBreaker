@@ -51,6 +51,24 @@ For the LIVE 4.10.2 Gladius fixture at LOD 1 / mip 2, the root has 274 nodes,
 referenced slot is 26. The package has 45 non-empty mesh GLBs, 23 material
 sidecars, 366 PNGs and 63 animation sidecars.
 
+### Biome of a planet
+
+`planet export <socpak> <biome> <output> --kind decomposed` writes a package
+of the usual form for one biome of a planet or moon: the biome's plants and
+rocks as the placements of one interior, side by side (their positions mean
+nothing), and the textures of its ground layers under `Data/`. No other export
+writes them.
+
+`biome.json` stands beside `scene.json`:
+
+| Key | Value |
+| --- | --- |
+| `biome` | The biome as the planet's `.ale` and the object presets (`.opr`) describe it: its cells in the climate tables, colours, `layers` with their archive textures, and `presets` with groups, limits and placement rules. |
+| `layer_files` | For each of `biome.layers`, in their order: the package paths of `diffuse`, `normal`, `smoothness`, `height` and `medium_normal`; `null` where the archive has no such texture. |
+| `meshes` | Each mesh with each of its materials: `mesh`, `material` (`null`: the mesh's own), whether it is placed as `object` or `cover`, and `facts` (`own_material`, triangles of every level of detail, vertices, bounds); `facts` is `null` for a mesh that the archive lacks, and the scene leaves it out. |
+
+The format is a prototype and has no version; nothing imports it yet.
+
 ### Skybox world
 
 Packages can carry a `world` object in `scene.json`. A decomposed

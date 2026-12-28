@@ -73,7 +73,7 @@ impl DecomposedInput {
 pub(crate) type ExistingInteriorAssetMap = HashMap<String, (String, Option<String>)>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum TextureFlavor {
+pub(crate) enum TextureFlavor {
     Generic,
     Normal,
     Roughness,
@@ -2597,7 +2597,13 @@ pub(crate) fn write_decomposed_export(
 
     crate::decomposed_audio::add_package_audio(db, p4k, &mut files, &package_name);
 
-    let mut streamed_paths = std::collections::HashSet::new();
+    let (files, streamed_paths) = exported_files(files);
+    Ok(DecomposedExport { files, streamed_paths })
+}
+
+/// The files of a package and the paths of those already on disk.
+fn exported_files(files: OutputFiles) -> (Vec<ExportedFile>, HashSet<String>) {
+    let mut streamed_paths = HashSet::new();
     let files = files.into_files().into_iter().map(|(relative_path, stored)| {
         let bytes = match stored {
             StoredBytes::Mem(bytes) => bytes,
@@ -2613,7 +2619,7 @@ pub(crate) fn write_decomposed_export(
             }
         })
         .collect();
-    Ok(DecomposedExport { files, streamed_paths })
+    (files, streamed_paths)
 }
 
 /// A graph file of `Data/ShaderGraphs/` (not its index).
@@ -4932,6 +4938,41 @@ pub(crate) fn texture_png(
         ),
         bytes,
     ))
+}
+
+/// Textures that no material names (the ground layers of a planet), each as the package file that a material slot
+/// would get.
+pub(crate) struct LooseTextures<'a> {
+    p4k: &'a MappedP4k,
+    mip: u32,
+    container: TextureContainer,
+    files: OutputFiles,
+    png_cache: PngCache,
+    known: HashMap<(String, TextureFlavor, TextureContainer), String>,
+}
+
+impl<'a> LooseTextures<'a> {
+    pub(crate) fn new(p4k: &'a MappedP4k, opts: &ExportOptions) -> Self {
+        Self {
+            p4k,
+            mip: opts.texture_mip,
+            container: opts.texture_container,
+            files: OutputFiles::new(),
+            png_cache: PngCache::new(),
+            known: HashMap::new(),
+        }
+    }
+
+    /// The package path of an archive texture; `None` when the archive has none of that kind there.
+    pub(crate) fn export(&mut self, source: &str, flavor: TextureFlavor) -> Option<String> {
+        export_texture_asset(
+            &mut self.files, self.p4k, &mut self.png_cache, &mut self.known, source, flavor, self.mip, None, self.container,
+        )
+    }
+
+    pub(crate) fn into_files(self) -> Vec<ExportedFile> {
+        exported_files(self.files).0
+    }
 }
 
 fn register_palette(
