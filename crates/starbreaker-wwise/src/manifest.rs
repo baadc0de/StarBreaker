@@ -186,6 +186,11 @@ impl<'l, 'p> ManifestBuilder<'l, 'p> {
         };
         for node in &r.out.nodes {
             node.props.rtpc.iter().for_each(|c| note_rtpc_id(&c.rtpc, c.rtpc_id));
+            if let crate::playable::NodeKind::Blend { layers } = &node.kind {
+                for layer in layers {
+                    note_rtpc_id(&layer.rtpc, layer.rtpc_id);
+                }
+            }
         }
         for t in r.out.triggers.values() {
             t.play.iter().flat_map(|p| &p.context.rtpc).for_each(|c| note_rtpc_id(&c.rtpc, c.rtpc_id));

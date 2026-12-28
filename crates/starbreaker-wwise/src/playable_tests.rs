@@ -46,6 +46,29 @@ fn two_events_share_media_and_an_assigned_switch_branch_keeps_its_media() {
     assert_eq!(manifest.media.len(), 2, "shared media is decoded and reported once");
 }
 
+#[test]
+fn a_blend_only_parameter_has_its_authored_default() {
+    let mut blend = crate::hirc_fixture::node_base(&Base::default());
+    for word in [1u32, 31, 1, 909] { blend.extend(word.to_le_bytes()); }
+    blend.extend(0u16.to_le_bytes()); // no property RTPC curves on the layer
+    blend.extend(crate::fnv1_hash("Test_Thrust").to_le_bytes());
+    blend.push(0); // game parameter
+    for word in [1u32, 31, 1, 0f32.to_bits(), 1f32.to_bits(), 4] { blend.extend(word.to_le_bytes()); }
+    blend.push(0);
+    let lib = library(
+        atl(&[("Play_Bed", BANK, "Infinite")], &[("Test_Thrust", 0.25)]),
+        vec![(BANK, vec![
+            crate::hirc::HircEntry { type_id: 9, object_id: 30, data: blend },
+            sound(31, 100, 0x0001_0001, &Base::default()),
+            event("Play_Bed", &[1000]), action(1000, 0x0403, 30, None),
+        ], vec![(100, vec![1])])],
+    );
+    let mut builder = crate::manifest::ManifestBuilder::new(&lib, "Audio");
+    assert_eq!(builder.trigger("Play_Bed"), "playable");
+    let (manifest, _) = builder.finish();
+    assert_eq!(manifest.rtpcs["Test_Thrust"].default, Some(0.25));
+}
+
 /// Mixer 10 (bus 99, 3D, attenuation 77, game aux used, -3 dB) → random 20 (avoid 2, weights 50/25, +2 dB,
 /// pitch ±100) → sounds 30 (media 300, loops forever) and 31 (media 301, embedded in another bank).
 fn library_with_ambience() -> crate::library::AudioLibrary<'static> {

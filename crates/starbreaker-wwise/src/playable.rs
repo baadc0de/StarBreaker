@@ -155,6 +155,8 @@ pub struct ContainerPlay {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct BlendLayer {
     pub rtpc: String,
+    #[serde(skip)]
+    pub rtpc_id: u32,
     /// `(child index into the node's children, volume curve points)`.
     pub children: Vec<(usize, Vec<(f32, f32, u32)>)>,
 }
@@ -420,6 +422,7 @@ impl<'l, 'p> Resolver<'l, 'p> {
                     .iter()
                     .map(|l| BlendLayer {
                         rtpc: self.rtpc_name(l.rtpc_id),
+                        rtpc_id: l.rtpc_id,
                         children: l
                             .associations
                             .iter()
