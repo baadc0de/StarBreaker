@@ -1,7 +1,11 @@
 //! What the skeleton's own parameters (`.chrparams`) say about the poses of a held weapon: how an aim pose moves each
 //! joint, which joints the hands are drawn to, and where the weapon's grip for the other hand goes.
-use super::xml::{Node, Result, error};
+use super::xml::{self, Node, Result, error};
+use crate::character::{Gender, body::actor_skeleton_path, clip_catalogue::{read, sibling_chrparams}};
 use serde_json::{Value, json};
+use starbreaker_datacore::Database;
+use starbreaker_p4k::MappedP4k;
+use std::collections::BTreeSet;
 
 /// The weapon joints whose place the client writes into the hands' targets every frame, by the hand that holds the
 /// weapon (StarCitizen.exe 4.10.201.48085 sub_145b9c060): weapon bone, the weapon's joint, the name it has when the
@@ -63,6 +67,44 @@ pub(super) fn block(params: &Node, labels: &[String]) -> Result<Value> {
     Ok(json!({"aim_poses":{"direction_joint":direction,"head_joints":head as u32,"joints":joints},"limbs":limb_definitions,"ik_targets":targets,"grips":grips,"weapon_motion_joint":WEAPON_JOINT}))
 }
 
+/// Handles used by the ankle and heel solvers on either playable body.
+pub(crate) fn load_foot_limbs(p4k: &MappedP4k, db: &Database) -> BTreeSet<String> {
+    let mut feet = BTreeSet::new();
+    for gender in [Gender::Male, Gender::Female] {
+        let Some(skeleton) = actor_skeleton_path(db, gender.tag()) else { continue };
+        let Some(path) = sibling_chrparams(&skeleton) else { continue };
+        let Some(params) = read(p4k, &path).ok().and_then(|bytes| xml::parse(&bytes).ok()) else { continue };
+        let Some(bones) = read(p4k, &skeleton).ok().and_then(|bytes| crate::skeleton::parse_skeleton(&bytes)) else { continue };
+        let parent = |name: &str| {
+            let bone = bones.iter().find(|bone| bone.name.eq_ignore_ascii_case(name))?;
+            Some(bones.get(usize::from(bone.parent_index?))?.name.as_str())
+        };
+        feet.extend(foot_limbs(&params, parent).into_iter().map(str::to_ascii_lowercase));
+    }
+    feet
+}
+
+fn foot_limbs<'a, 'b>(params: &'a Node, parent: impl Fn(&str) -> Option<&'b str>) -> BTreeSet<&'a str> {
+    let mut feet = BTreeSet::new();
+    let Some(ik) = params.child("IK_Definition") else { return feet };
+    let limbs: Vec<_> = children(ik, "LimbIK_Definition").collect();
+    for ankle in limbs.iter().filter(|limb| limb.attr("Solver") == "2BIK") {
+        let end = ankle.attr("EndEffector");
+        let root = ankle.attr("Root");
+        if !parent(end).and_then(&parent).is_some_and(|hip| hip.eq_ignore_ascii_case(root)) {
+            continue;
+        }
+        // The heel extends the same two-bone chain. A three-bone arm does not have this pair.
+        for heel in limbs.iter().filter(|limb| limb.attr("Solver") == "3BIK" && limb.attr("Root").eq_ignore_ascii_case(root)) {
+            if parent(heel.attr("EndEffector")).is_some_and(|joint| joint.eq_ignore_ascii_case(end)) {
+                feet.insert(ankle.attr("Handle"));
+                feet.insert(heel.attr("Handle"));
+            }
+        }
+    }
+    feet
+}
+
 fn children<'a>(node: &'a Node, list: &str) -> impl Iterator<Item = &'a Node> {
     node.child(list).into_iter().flat_map(|n| &n.children)
 }
@@ -71,6 +113,19 @@ fn children<'a>(node: &'a Node, list: &str) -> impl Iterator<Item = &'a Node> {
 mod tests {
     use super::super::xml;
     use super::*;
+
+    #[test]
+    fn foot_limbs_follow_the_body_chain() {
+        let params = xml::parse(br#"<Params><IK_Definition><LimbIK_Definition>
+            <IK Handle="ChainA" Root="J1" EndEffector="J3" Solver="2BIK"/>
+            <IK Handle="ChainB" Root="J1" EndEffector="J4" Solver="3BIK"/>
+            <IK Handle="OtherChain" Root="J5" EndEffector="J8" Solver="3BIK"/>
+            <IK Handle="WrongChain" Root="J1" EndEffector="J8" Solver="3BIK"/>
+            </LimbIK_Definition></IK_Definition></Params>"#).unwrap();
+        let parents = [("J2", "J1"), ("J3", "J2"), ("J4", "J3"), ("J6", "J5"), ("J7", "J6"), ("J8", "J7")];
+        let parent = |joint: &str| parents.iter().find(|(child, _)| child == &joint).map(|(_, parent)| *parent);
+        assert_eq!(foot_limbs(&params, parent), BTreeSet::from(["ChainA", "ChainB"]));
+    }
 
     #[test]
     fn the_rig_block_joins_targets_with_their_limbs_and_keeps_their_order() {

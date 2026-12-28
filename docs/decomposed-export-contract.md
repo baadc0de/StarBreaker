@@ -4230,9 +4230,10 @@ interaction's display name when the point authors a nonempty localization key.
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
 `seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
-`{limb, bone, blend_time, align_end_effector}` entries. The bone belongs to the
+`{limb, bone, blend_time, align_end_effector, is_foot}` entries. The bone belongs to the
 child that declares the binding. The limb handle resolves against `player.motion.rig.limbs`.
-An older seat entry carries the limb and bone alone.
+`is_foot` identifies the paired ankle and heel IK chains in the player skeletons and their
+`.chrparams`. An older seat entry carries the limb and bone alone.
 
 `seat_joint_controls` carries linear player-input curves on a child with actor
 IK targets. Each curve names its joint, variable and native axis (0 to 2 for X to Z),

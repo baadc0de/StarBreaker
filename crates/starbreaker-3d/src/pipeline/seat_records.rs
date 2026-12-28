@@ -7,7 +7,7 @@ use crate::types::{EntityOverrides, EntityPayload, InteractionPoint};
 use serde_json::{Value as Json, json};
 use starbreaker_datacore::{Database, loadout::EntityIndex, query::value::Value, types::Record};
 use starbreaker_p4k::MappedP4k;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ChildSeatRecords {
@@ -63,9 +63,11 @@ fn camera(db: &Database, camera: &Value) -> Option<Json> {
     }))
 }
 
-fn actor_ik(value: &Value) -> Option<Json> {
+fn actor_ik(value: &Value, feet: &BTreeSet<String>) -> Option<Json> {
+    let limb = string(value, "limb")?;
     Some(json!({
-        "limb": string(value, "limb")?,
+        "limb": limb,
+        "is_foot": feet.contains(&limb.to_ascii_lowercase()),
         "bone": string(value, "bone")?,
         "blend_time": field(value, "blendTime").and_then(number),
         "align_end_effector": field(value, "alignEndEffector").and_then(boolean),
@@ -302,6 +304,7 @@ pub(crate) fn loadout_children(
     let index = EntityIndex::new(db);
     let root_name = root.rsplit('.').next().unwrap_or(root);
     let mut routing = BTreeMap::new();
+    let mut feet = None;
     let mut interactions = InteractionResolver::new(db, Some(p4k));
     let mut records: Vec<_> = children
         .iter()
@@ -326,7 +329,10 @@ pub(crate) fn loadout_children(
             let actor_iks: Vec<_> = controller.as_ref()
                 .into_iter()
                 .flat_map(|c| array(c, "AnimationControlActorIKs"))
-                .filter_map(actor_ik)
+                .filter_map(|value| {
+                    let feet = feet.get_or_insert_with(|| crate::character::player::load_foot_limbs(p4k, db));
+                    actor_ik(value, feet)
+                })
                 .collect();
             let joint_controls = controller.as_ref().filter(|_| !actor_iks.is_empty())
                 .map(joint_controls).unwrap_or_default();

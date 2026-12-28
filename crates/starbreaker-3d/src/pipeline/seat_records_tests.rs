@@ -122,10 +122,12 @@ fn actor_ik_preserves_blend_and_alignment() {
             ("alignEndEffector", Value::Bool(false)),
         ],
     };
+    let feet = BTreeSet::from(["testleg".to_owned()]);
     assert_eq!(
-        actor_ik(&source),
+        actor_ik(&source, &feet),
         Some(json!({
-            "limb": "TestLeg", "bone": "contact", "blend_time": 0.25, "align_end_effector": false
+            "limb": "TestLeg", "bone": "contact", "blend_time": 0.25, "align_end_effector": false, "is_foot": true
         }))
     );
+    assert_eq!(actor_ik(&source, &BTreeSet::new()).unwrap()["is_foot"], false);
 }
