@@ -78,6 +78,8 @@ pub(crate) struct ClassFacts {
     pub geometry_path: Option<String>,
     /// `SInteractionLinkParams.vehicleItemPortInteractionLinks` and a door's traversal links to the vehicle's ports.
     pub item_port_links: Vec<ItemPortLink>,
+    pub(super) port_traversals: Vec<super::vehicle_port_traversals::PortTraversal>,
+    pub(super) linkable_interactions: Vec<SendableInteraction>,
     /// Shared interactions with `Sendable`, with their linking tags.
     pub sendable_interactions: Vec<SendableInteraction>,
     /// The shared interactions that start a use of the class's usable (`SActorUsableParams`).
@@ -317,6 +319,8 @@ fn class_facts(db: &Database, record: &Record) -> ClassFacts {
             let graph = super::interaction_graph::RecordGraph::new(&json);
             let tag = |t: &serde_json::Value| super::interaction_graph::tag_name(db, t);
             facts.sendable_interactions = super::interaction_graph::sendable_interactions(&graph, &tag);
+            facts.linkable_interactions = super::vehicle_port_traversals::linkable_interactions(&graph, &tag);
+            facts.port_traversals = super::vehicle_port_traversals::port_traversals(&graph);
             facts.usable_interactions = super::interaction_graph::usable_interactions(&graph);
             facts.usable = super::usables::read(&graph, &|channel| super::usables::channel_tag(db, channel));
             facts.state_machine = graph.component("SInteractionStateMachineParams").is_some();

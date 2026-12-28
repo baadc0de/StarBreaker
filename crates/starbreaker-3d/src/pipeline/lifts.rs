@@ -176,6 +176,7 @@ pub(crate) fn resolve_container(
     meshes: &[InteriorMesh],
     placements: &mut [InteriorPlacement],
     placed: &HashSet<String>,
+    vehicle: Option<&[crate::types::ResolvedNode]>,
 ) -> (Vec<InteriorEntity>, Vec<Lift>) {
     for placement in placements.iter_mut() {
         let guid = placement.identity.entity_class_guid.clone();
@@ -187,8 +188,12 @@ pub(crate) fn resolve_container(
         placement.identity.door = resolver.door(guid.as_deref(), &overrides);
         placement.identity.interaction_points =
             resolver.points(guid.as_deref(), &overrides, placement.identity.entity_id.as_deref());
-        if let Some(facts) = resolver.class(guid.as_deref()) {
-            placement.identity.item_port_links = facts.item_port_links.clone();
+        if let Some(facts) = resolver.class(guid.as_deref()).cloned() {
+            let traversal = resolver.traversal_names(guid.as_deref(), &overrides.traversal_links);
+            placement.identity.item_port_links = super::vehicle_port_traversals::placed_port_links(
+                resolver, vehicle, &facts, &overrides, &traversal,
+                placement.identity.entity_name.as_deref().unwrap_or_default(),
+            );
             placement.identity.sendable_interactions = facts.sendable_interactions.clone();
             placement.identity.usable_interactions = facts.usable_interactions.clone();
             placement.identity.usable =
@@ -210,15 +215,24 @@ pub(crate) fn resolve_container(
             continue;
         }
         let Some(facts) = resolver.class(mesh.entity_class_guid.as_deref()).cloned() else { continue };
+        let traversal_links = resolver.traversal_names(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides.traversal_links);
+        let item_port_links = super::vehicle_port_traversals::placed_port_links(
+            resolver, vehicle, &facts, &mesh.entity.overrides, &traversal_links,
+            mesh.entity.entity_name.as_deref().unwrap_or(id),
+        );
         let kind = if facts.path_node.is_some() {
             "path_node"
         } else if let Some(role) = facts.transit_role {
             role
-        } else if !facts.interaction_points.is_empty() && !mesh.entity.interaction_links.is_empty() {
+        } else if !facts.interaction_points.is_empty()
+            && (!mesh.entity.interaction_links.is_empty() || (vehicle.is_some() && !item_port_links.is_empty()))
+        {
             "interaction"
         } else if facts.light_group.is_some() {
             "light_group"
-        } else if facts.state_machine && !facts.proximity_sensor && (!mesh.entity.links.is_empty() || linked.contains(id)) {
+        } else if (vehicle.is_some() && facts.door.is_none() && !item_port_links.is_empty())
+            || (facts.state_machine && !facts.proximity_sensor && (!mesh.entity.links.is_empty() || linked.contains(id)))
+        {
             "logic"
         } else if facts.door.is_some() && reached.contains(id) {
             "door"
@@ -243,11 +257,11 @@ pub(crate) fn resolve_container(
             interaction_links: mesh.entity.interaction_links.clone(),
             parent_attachment: mesh.entity.parent.clone(),
             interaction_points: points,
-            traversal_links: resolver.traversal_names(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides.traversal_links),
+            traversal_links,
             light_group: facts.light_group.clone(),
             sendable_interactions: facts.sendable_interactions.clone(),
             door: resolver.door(mesh.entity_class_guid.as_deref(), &mesh.entity.overrides),
-            item_port_links: facts.item_port_links.clone(),
+            item_port_links,
         });
     }
 

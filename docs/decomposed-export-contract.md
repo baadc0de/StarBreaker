@@ -754,8 +754,15 @@ Placements also carry how the entity is operated
   `AnimationParams` of another `__type` replaces the class's struct and its
   tags). A value the data does not supply (or an empty tag) is `null`, never a
   default.
-- `item_port_links[]` (cache format 39) — the class's vehicle item-port
-  interaction links, as on [children](#child-scene-instances) (empty when none).
+- `item_port_links[]` (cache format 39) contains vehicle item-port interaction
+  links as on [children](#child-scene-instances). From cache format 61 this
+  includes placed traversal links. The instance can replace a port name by
+  node index in the class tree. An empty replacement clears the port. A tree
+  can name interactions explicitly or link the source's sendable interactions
+  to the target's linkable interactions with the same tag. An override of an
+  inverse sync port also retargets the class's outbound links for the same
+  interactions. Ports are resolved in the vehicle's loadout hierarchy.
+  An ambiguous or absent item is reported and the traversal link is omitted.
 - `usable_interactions[]` (cache format 43) — the class's shared interactions
   that start a use of its usable: each `SActorUsableParams.useSlots[]`
   `useChannelInstances[].interaction`, by `Name`, distinct, in authored order
@@ -802,9 +809,10 @@ builds at run time from the entity's `SEntityTraversingTreeParams`,
 `{via[], item_port_name, linked_interaction_name, local_interaction_path,
 local_interaction}` (`via`: the traversal node types without the
 `SEntityTraversingNodeType` prefix; `local_interaction`: the class's shared
-interaction the path indexes, e.g. `GatewayOpen`). What an `item_port_name`
-such as `hardpoint_Elevator_Exterior_Door` resolves to at run time is not
-exported.
+interaction the path indexes, e.g. `GatewayOpen`). Resolved outbound
+links are in `item_port_links[]`, using the item-port path with segments
+separated by `/`. The raw tree links also preserve unsupported traversal
+paths.
 
 Cache format 39 adds two kinds, also by component:
 
@@ -849,8 +857,8 @@ hull: the call button and the floor buttons send `Open` to it, the carriage
 door of the hull (the Corsair's
 `Door_Ship_Exterior_DRAK_Corsair_Elevator_Shaft_Int` → port
 `hardpoint_elevator_door_ext_lower`). Any entity whose class is a door, of
-whatever kind, carries `door` as on placements, and `item_port_links[]` when it
-has some; both are omitted otherwise.
+whatever kind, carries `door` as on placements. An entity of any kind
+with outbound vehicle item-port links carries `item_port_links[]`.
 
 `lifts[]` lists one entry per entity whose class has `SCItemElevatorParams` (a
 lift carriage):

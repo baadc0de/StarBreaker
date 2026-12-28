@@ -64,7 +64,7 @@ fn ship_interiors(socpaks: &[&str]) -> Option<crate::pipeline::LoadedInteriors> 
         })
         .collect();
     let mut lights = crate::socpak::light_component::LightResolver::new(&db);
-    Some(super::super::build_interiors_from_payloads(&db, &p4k, &payloads, false, 0, &mut lights))
+    Some(super::super::build_interiors_from_payloads(&db, &p4k, &payloads, false, 0, &mut lights, None))
 }
 
 /// Real-P4K regression: a lift shaft's door that has collision proxies and no mesh is listed with what it passes on. The
@@ -164,4 +164,47 @@ fn c2_lift_resolves_from_game_data() {
         mesh.cgf_path.ends_with("CRUS_Starlifter_Elevator_Platform.cga")
     });
     assert_eq!(carriages.count(), 0, "the root item port of the carriage is the carriage, not a second one");
+}
+
+/// Sparse traversal trees in the LIVE archive override the class port at the same node index.
+#[test]
+#[ignore = "reads the installed LIVE archive"]
+fn placed_switches_use_the_instance_port() {
+    use starbreaker_datacore::loadout::{EntityIndex, resolve_loadout_indexed};
+    let p4k = starbreaker_p4k::open_p4k().expect("installed LIVE archive");
+    let dcb = p4k.read_file("Data\\Game2.dcb").or_else(|_| p4k.read_file("Data\\Game.dcb")).unwrap();
+    let db = starbreaker_datacore::database::Database::from_bytes(&dcb).unwrap();
+    let index = EntityIndex::new(&db);
+    let options = crate::ExportOptions::default();
+    let mut lights = crate::socpak::light_component::LightResolver::new(&db);
+    for (ship, switches) in [
+        ("DRAK_Caterpillar", [
+            ("Switch_Module04_Starboard_Lower", "hardpoint_door_Room4_Right"),
+            ("Switch_Module04_Port_Upper", "hardpoint_door_Room4_Left"),
+        ]),
+        ("DRAK_Cutlass_Black", [
+            ("DRAK_Cutlass_Switch_SideDoor-001-Left", "hardpoint_door_left"),
+            ("DRAK_Cutlass_Switch_SideDoor-002-Right", "hardpoint_door_right"),
+        ]),
+    ] {
+        let record = index.find_record(ship).unwrap();
+        let tree = resolve_loadout_indexed(&index, record);
+        let root = super::super::resolve_loadout_meshes(&db, &p4k, record, &tree, &options).unwrap();
+        let interiors = super::super::interiors::load_interiors(
+            &db, &p4k, record, &options, &mut lights, Some(&root.children),
+        );
+        for (name, port) in switches {
+            let (links, points) = interiors.containers.iter().find_map(|c| {
+                c.placements.iter().find(|p| p.identity.entity_name.as_deref() == Some(name))
+                    .map(|p| (&p.identity.item_port_links, &p.identity.interaction_points))
+                    .or_else(|| c.entities.iter().find(|e| e.entity_name.as_deref() == Some(name))
+                        .map(|e| (&e.item_port_links, &e.interaction_points)))
+            }).unwrap_or_else(|| panic!("missing {name}"));
+            for command in ["Open", "Close"] {
+                assert!(links.iter().any(|l| l.target_port == port && l.source_slot == command), "{name}: {links:?}");
+                assert!(points.iter().flat_map(|p| &p.interactions).any(|p| p.name == command), "{name}: {points:?}");
+            }
+            assert!(!links.iter().any(|l| l.target_port == "hardpoint_door_MainElevator" || l.target_port == "hardpoint_door_rear"), "{name}: {links:?}");
+        }
+    }
 }

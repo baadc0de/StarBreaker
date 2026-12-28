@@ -117,6 +117,7 @@ pub(crate) fn load_interiors(
     record: &Record,
     opts: &ExportOptions,
     light_resolver: &mut LightResolver<'_, '_>,
+    vehicle: Option<&[crate::types::ResolvedNode]>,
 ) -> LoadedInteriors {
     use crate::socpak;
 
@@ -225,6 +226,7 @@ pub(crate) fn load_interiors(
         opts.include_lights,
         opts.lod_level,
         light_resolver,
+        vehicle,
     );
     let removed = remove_root_geometry_duplicate_interior_placements(
         &mut loaded,
@@ -630,6 +632,7 @@ pub(crate) fn load_child_interiors(
         opts.include_lights,
         opts.lod_level,
         light_resolver,
+        None,
     )
 }
 
@@ -733,6 +736,7 @@ pub(crate) fn build_interiors_from_payloads(
     include_lights: bool,
     lod_level: u32,
     light_resolver: &mut LightResolver<'_, '_>,
+    vehicle: Option<&[crate::types::ResolvedNode]>,
 ) -> LoadedInteriors {
     use std::collections::{HashMap, HashSet};
 
@@ -970,6 +974,7 @@ pub(crate) fn build_interiors_from_payloads(
             &payload.meshes,
             &mut placements,
             &placed,
+            vehicle,
         );
 
         container_data.push(InteriorContainerData {
@@ -1862,6 +1867,7 @@ mod tests {
             false,
             0,
             &mut crate::socpak::light_component::LightResolver::new(&db),
+            None,
         );
         let binding = interiors
             .containers

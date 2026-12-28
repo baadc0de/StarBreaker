@@ -173,8 +173,33 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
         for node in children(xml, nodes) {
             traverse(xml, node, &mut Vec::new(), None, &mut out.traversal_links);
         }
+        out.replaces_traversal_tree = attr(xml, nodes, "__fullyInstanced") == Some("1")
+            || attr(xml, nodes, "__arraySize") == Some("0");
+        if !out.replaces_traversal_tree {
+            traversal_ports(xml, nodes, &mut Vec::new(), &mut out.traversal_ports);
+        }
     }
     out
+}
+
+/// A sparse instance tree carries only the changed fields under each `__index`.
+fn traversal_ports(
+    xml: &CryXml, nodes: &CryXmlNode, path: &mut Vec<usize>, out: &mut Vec<(Vec<usize>, String)>,
+) {
+    for node in children(xml, nodes) {
+        let Some(index) = attr(xml, node, "__index").and_then(|i| i.parse().ok()) else { continue };
+        path.push(index);
+        if let Some(kind) = child(xml, node, "entityTraversingType")
+            && attr(xml, kind, "__type") == Some("SEntityTraversingNodeTypeItemPort")
+            && let Some(port) = attr(xml, kind, "itemPortName")
+        {
+            out.push((path.clone(), port.to_string()));
+        }
+        if let Some(next) = child(xml, node, "nextNodes") {
+            traversal_ports(xml, next, path, out);
+        }
+        path.pop();
+    }
 }
 
 /// Walks one `SEntityTraversingNodeBase`: its type joins the path, its
