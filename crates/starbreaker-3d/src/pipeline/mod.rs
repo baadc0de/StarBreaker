@@ -61,6 +61,7 @@ pub(crate) mod palette;
 pub(crate) mod material_palette;
 mod paint_port;
 pub(crate) mod part_look;
+mod mesh_material_fit;
 mod paint_variants;
 pub use self::paint_variants::enumerate_paint_variants_for_entity;
 pub(crate) use self::paint_variants::resolve_paint_override;

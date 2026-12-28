@@ -8,6 +8,7 @@ fn node(material: Option<&str>, palette: Option<&str>) -> Option<Look> {
             source_name: Some(name.into()),
             ..Default::default()
         }),
+        from_host: false,
     })
 }
 
@@ -113,20 +114,6 @@ fn part_look_flags_require_ports_but_nested_items_can_follow() {
     );
 }
 
-#[test]
-fn part_look_xml_follows_only_the_root_palette() {
-    let kind = PartKind::Xml;
-    let root = Nodes {
-        material: node(Some("root.mtl"), Some("root")),
-        geometry: None,
-    };
-    assert_eq!(kind, PartKind::Xml);
-    assert_eq!(
-        names(&select(kind, &root, &Nodes::default())),
-        (None, Some("root"))
-    );
-}
-
 fn object(fields: Vec<(&'static str, Value<'static>)>) -> Value<'static> {
     Value::Object {
         type_name: "Synthetic",
@@ -228,3 +215,29 @@ fn part_look_nested_material_uses_the_matching_child_pair() {
 
 #[path = "part_look_host_tests.rs"]
 mod host_tests;
+
+#[test]
+fn part_look_xml_uses_general_rule_for_every_paint() {
+    let ship = ShipLooks {
+        id: starbreaker_datacore::types::CigGuid::EMPTY,
+        default: Nodes::default(),
+        paints: vec![(
+            "blue".to_owned(),
+            Nodes {
+                material: node(Some("blue.mtl"), Some("blue")),
+                geometry: None,
+            },
+        )],
+        equipped_tag: None,
+        has_controller: true,
+        root_palette: Some(TintPalette {
+            source_name: Some("package-root".to_owned()),
+            ..Default::default()
+        }),
+    };
+    let plan = ship.xml_plan();
+    assert!(plan.manifest.follows_root);
+    assert!(plan.manifest.keep_material);
+    assert!(plan.manifest.paints.is_empty());
+    assert_eq!(names(&plan.default), (None, Some("package-root")));
+}

@@ -22,6 +22,7 @@ use hosts::PortContainer;
 pub(crate) struct Look {
     pub(crate) material: Option<String>,
     pub(crate) palette: Option<TintPalette>,
+    pub(crate) from_host: bool,
 }
 
 #[derive(Clone, Default)]
@@ -34,7 +35,6 @@ struct Nodes {
 enum PartKind {
     Own,
     Follower,
-    Xml,
 }
 
 impl PartKind {
@@ -53,19 +53,14 @@ impl PartKind {
 }
 
 fn select(kind: PartKind, root: &Nodes, part: &Nodes) -> Look {
-    let node = match kind {
-        PartKind::Own => part.material.as_ref().or(part.geometry.as_ref()),
-        PartKind::Follower => root
-            .material
-            .as_ref()
-            .or(part.material.as_ref())
-            .or(root.geometry.as_ref()),
-        PartKind::Xml => root.material.as_ref().or(root.geometry.as_ref()),
+    let (node, from_host) = match kind {
+        PartKind::Own => (part.material.as_ref().or(part.geometry.as_ref()), false),
+        PartKind::Follower if root.material.is_some() => (root.material.as_ref(), true),
+        PartKind::Follower if part.material.is_some() => (part.material.as_ref(), false),
+        PartKind::Follower => (root.geometry.as_ref(), true),
     };
     let mut look = node.cloned().unwrap_or_default();
-    if kind == PartKind::Xml {
-        look.material = None;
-    }
+    look.from_host = from_host;
     look
 }
 
@@ -90,6 +85,7 @@ impl PartLooks {
         p4k: &MappedP4k,
         child: &EntityPayload,
         cache: &mut PaintMaterials,
+        lod: u32,
     ) {
         if self.keep_material {
             return;
@@ -123,6 +119,16 @@ impl PartLooks {
                 );
                 return false;
             };
+            let materials = if paint.look.material.is_some()
+                && let Some(required) = cache.geometry_slots(p4k, &child.geometry_path, lod)
+            {
+                super::mesh_material_fit::choose_material(materials, required, || {
+                    let path = cache.own_material(p4k, &child.geometry_path)?;
+                    cache.shared_load(p4k, &path)
+                })
+            } else {
+                materials
+            };
             let source = materials.source_path.as_deref().unwrap_or(&path);
             if !same_path(source, current) {
                 paint.look.material = Some(source.to_owned());
@@ -153,6 +159,7 @@ pub(crate) struct ShipLooks {
     paints: Vec<(String, Nodes)>,
     equipped_tag: Option<String>,
     has_controller: bool,
+    root_palette: Option<TintPalette>,
 }
 
 impl ShipLooks {
@@ -161,6 +168,7 @@ impl ShipLooks {
         record: &Record,
         equipped_tag: Option<String>,
         paints: &[crate::mtl::PaintVariant],
+        root_palette: Option<&TintPalette>,
     ) -> Option<Self> {
         let has_controller = PortContainer::query(db, record) == PortContainer::Controller;
         if !has_controller {
@@ -190,12 +198,16 @@ impl ShipLooks {
                 .collect(),
             equipped_tag,
             has_controller,
+            root_palette: root_palette.cloned(),
         })
     }
 
     pub(crate) fn xml_plan(&self) -> PartPlan {
         PartPlan {
-            default: select(PartKind::Xml, &self.default, &Nodes::default()),
+            default: Look {
+                palette: self.root_palette.clone(),
+                ..Look::default()
+            },
             cache_key: PartLookCacheKey {
                 xml_part: true,
                 ..Default::default()
@@ -203,16 +215,7 @@ impl ShipLooks {
             manifest: PartLooks {
                 follows_root: true,
                 keep_material: true,
-                paints: self
-                    .paints
-                    .iter()
-                    .enumerate()
-                    .map(|(tag_index, (_, root))| PartPaintLook {
-                        tag_index,
-                        look: select(PartKind::Xml, root, &Nodes::default()),
-                        materials: None,
-                    })
-                    .collect(),
+                paints: Vec::new(),
             },
         }
     }
@@ -231,7 +234,7 @@ fn paint_for_part(
     })
 }
 
-fn same_path(a: &str, b: &str) -> bool {
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
     super::datacore_path_to_p4k(a).eq_ignore_ascii_case(&super::datacore_path_to_p4k(b))
 }
 
@@ -342,7 +345,11 @@ fn read_look(db: &Database, node: &Value) -> Option<Look> {
         });
         extract_subgeometry_palette(node, name)
     });
-    Some(Look { material, palette })
+    Some(Look {
+        material,
+        palette,
+        from_host: false,
+    })
 }
 
 #[cfg(test)]

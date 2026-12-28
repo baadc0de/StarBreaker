@@ -280,6 +280,19 @@ fn load_child_payload_asset_with_look(
                 {
                     let material_path = child_material_path(child, plan);
                     let (nmc, materials) = load_nmc_and_material(p4k, geometry_path, material_path);
+                    let materials = materials.map(|material| {
+                        if plan.is_some() && !material_path.is_empty()
+                            && let Some(required) = super::mesh_material_fit::geometry_slots(
+                                p4k, geometry_path, mesh_opts.lod_level,
+                            )
+                        {
+                            super::mesh_material_fit::choose_material(material, required, || {
+                                load_nmc_and_material(p4k, geometry_path, "").1
+                            })
+                        } else {
+                            material
+                        }
+                    });
                     // UI-render-target geometry must keep real vertex positions so
                     // each screen's physical display aspect can be measured
                     // (ui_pipeline::screen_aspect); the empty-mesh asset shortcut

@@ -1757,7 +1757,7 @@ pub(crate) fn write_decomposed_export(
                 palette_records: &mut palette_records, palettes_manifest_path: &palettes_manifest_path,
                 existing_asset_paths, mtl_cache: &mut mtl_cache, shader_graphs: shader_graphs.as_mut(),
                 paint_drawn: &paint_drawn, opts,
-            }.write(child, look, material_sidecar.as_deref(), root_material_sidecar.as_deref(), &paint_variant_json)
+            }.write(child, look, material_sidecar.as_deref(), root_material_sidecar.as_deref(), &paint_variant_json, &input.paint_variants)
         }).unwrap_or_default());
         if should_export_engine_glow_targets(child) {
             engine_glow_targets.extend(build_thruster_engine_glow_targets(

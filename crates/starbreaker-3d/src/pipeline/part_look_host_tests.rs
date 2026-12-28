@@ -151,6 +151,13 @@ fn attached(record: Record, name: &str, children: Vec<ResolvedNode>) -> Resolved
 }
 
 fn controller_plans(tagged_docked: bool) -> Vec<PartPlan> {
+    controller_plans_with_palette(tagged_docked, None)
+}
+
+fn controller_plans_with_palette(
+    tagged_docked: bool,
+    palette: Option<TintPalette>,
+) -> Vec<PartPlan> {
     let bytes = controller_fixture(tagged_docked);
     let db = Database::from_bytes(&bytes).unwrap();
     let [part, carrier, docked] = db.records() else {
@@ -164,11 +171,18 @@ fn controller_plans(tagged_docked: bool) -> Vec<PartPlan> {
             vec![attached(*part, "docked_part", Vec::new())],
         ),
     ];
+    let mut default = selected_nodes(&db, &components(&db, carrier), None).nodes;
+    let root_palette = palette.clone().map(|palette| TintPalette {
+        source_name: Some("package-root".to_owned()),
+        ..palette
+    });
+    default.material.as_mut().unwrap().palette = palette;
     let ship = ShipLooks {
         id: carrier.id,
-        default: selected_nodes(&db, &components(&db, carrier), None).nodes,
+        default,
         equipped_tag: tagged_docked.then(|| "blue".into()),
         has_controller: true,
+        root_palette,
         paints: vec![
             (
                 "blue".to_owned(),
@@ -184,6 +198,21 @@ fn controller_plans(tagged_docked: bool) -> Vec<PartPlan> {
     collect_child_payload_specs(&parts, "carrier", None, &mut specs);
     assert_eq!(specs[2].parent_entity_name, "carrier");
     ship.plan_parts(&db, &specs)
+}
+
+#[test]
+fn part_look_follower_uses_the_package_palette_identity() {
+    let plans = controller_plans_with_palette(
+        false,
+        Some(TintPalette {
+            source_name: Some("authored-node".to_owned()),
+            ..Default::default()
+        }),
+    );
+    assert_eq!(
+        names(&plans[0].default),
+        (Some("carrier.mtl"), Some("package-root"))
+    );
 }
 
 #[test]

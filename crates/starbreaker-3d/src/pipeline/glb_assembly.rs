@@ -169,7 +169,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         super::paint_variants::enumerate_with_materials(db, p4k, record, &tree.root, &paint_display_names, &mut paint_materials)
     } else { Vec::new() };
     let equipped_tag = starbreaker_datacore::loadout::equipped_paint(db, &tree.root.children).and_then(|(_, tag)| tag);
-    let ship_looks = super::part_look::ShipLooks::new(db, record, equipped_tag, &paint_variants);
+    let ship_looks = super::part_look::ShipLooks::new(db, record, equipped_tag, &paint_variants, root_palette.as_ref());
     // Load landing gear as separate child entities attached to NMC nodes.
     // Landing gear CDF geometry attaches to NMC helper bones (e.g. hardpoint_landing_gear_front).
     // Adding them as EntityPayloads lets the existing scene graph handle positioning.
@@ -296,7 +296,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         for (payload, mut looks) in load_child_payloads_with_looks(
             specs, db, p4k, &child_opts, child_payload_material_mode, existing_asset_paths, ship_looks.as_ref(),
         ) {
-            looks.load_materials(p4k, &payload, &mut paint_materials);
+            looks.load_materials(p4k, &payload, &mut paint_materials, child_opts.lod_level);
             child_payloads.push(payload);
             child_looks.push(looks);
         }

@@ -114,7 +114,15 @@ impl ShipLooks {
             let mut own = |tag| part_nodes(db, child, &components, tag, &mut warned_geometry);
             let base = own(tag);
             let host = local.map_or(&self.default, |host| &host.default);
-            let default = select(kind, host, &base.nodes);
+            let mut default = select(kind, host, &base.nodes);
+            if follows_root
+                && default.from_host
+                && let (Some(palette), Some(root_palette)) =
+                    (default.palette.as_ref(), self.root_palette.as_ref())
+                && palette.same_appearance(root_palette)
+            {
+                default.palette = Some(root_palette.clone());
+            }
             // A controller's fitted paint stays equipped when its carrier changes paint.
             let receives_package_tag = package_port && equipped_tag.is_none();
             let mut paints = Vec::new();

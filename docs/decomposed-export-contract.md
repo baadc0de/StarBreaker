@@ -1746,12 +1746,18 @@ Material node if it names a material or palette. Otherwise they use their
 own selected Geometry or SubGeometry node. Material and palette come from
 a single node. If it has no material, the part draws the material named in its
 mesh. If it has no palette, the drawn material supplies its `DefaultPalette`.
-Parts defined in vehicle XML follow the root's palette and keep their material.
+Parts defined in vehicle XML use the root's palette and keep their own material
+for the default look. On paint selection they follow the general rule below,
+with no `paint_looks` entries.
 
 `scene.json` children have a `follows_root_look` boolean. Only followers
 of the package root set it. A follower of another controller has its
 resolved look in `palette_id` and `material_sidecar`. On paint selection,
 apply the paint's palette to the root and to followers with that flag.
+A follower using the same controller palette references that entity's
+`palette_id` so edits to the palette affect both. A paint look supplied by
+the package root uses the paint's `palette_id`. It only needs an entry when
+its material file differs from the general rule.
 A follower whose default `material_sidecar` is the root's also takes the paint's
 `exterior_material_sidecar` when present. Other children and interior
 placements keep their look. A child's optional `paint_looks` entry with
@@ -1788,10 +1794,11 @@ slot past a multi-material's submaterials (a mesh compiled against an older
 `.mtl`) draws with the engine default `Materials/material_default.mtl`. A
 DataCore material override (`SGeometryDataParams.Material`) without
 `<SubMaterials>` therefore serves every slot of the mesh it is set on; only a
-multi-material override too short for the mesh falls back to the mesh's own
-`.mtl` (WOR-2125). Such
-a mesh's sidecar appends that material at the slot's `index`, so its content
-differs and it is written under a hashed variant of the shared path.
+multi-material override too short for the slots used by the mesh falls back
+to the mesh's own `.mtl` when it covers those slots (WOR-2125). Attached parts
+apply that same test under a paint. When a slot draws with the engine default,
+the sidecar appends that material at the slot's `index` and uses a hashed
+variant of the shared path.
 
 A submaterial that its `.mtl` hides (the NoDraw shader; opacity never drops
 geometry, the shader's pass blends with it, WOR-2125) is left out of

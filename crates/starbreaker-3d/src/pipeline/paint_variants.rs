@@ -73,9 +73,16 @@ fn own_geometry_path(component: &Value, node: &Value) -> Option<String> {
 pub(crate) struct PaintMaterials {
     geometries: HashMap<String, Option<String>>,
     materials: crate::decomposed::MtlCache,
+    slots: HashMap<(String, u32), Option<u32>>,
 }
 
 impl PaintMaterials {
+    pub(super) fn geometry_slots(&mut self, p4k: &MappedP4k, geometry: &str, lod: u32) -> Option<u32> {
+        *self.slots.entry((geometry.to_ascii_lowercase(), lod)).or_insert_with(|| {
+            super::mesh_material_fit::geometry_slots(p4k, geometry, lod)
+        })
+    }
+
     pub(super) fn own_material(&mut self, p4k: &MappedP4k, geometry: &str) -> Option<String> {
         let geometry = datacore_path_to_p4k(geometry);
         self.geometries.entry(geometry.to_ascii_lowercase()).or_insert_with(|| {

@@ -34,6 +34,20 @@ pub struct TintPalette {
     pub finish: TintPaletteFinish,
 }
 
+impl TintPalette {
+    /// Palette data that affects the rendered material, independent of its record name.
+    pub(crate) fn same_appearance(&self, other: &Self) -> bool {
+        self.primary == other.primary
+            && self.secondary == other.secondary
+            && self.tertiary == other.tertiary
+            && self.glass == other.glass
+            && self.finish == other.finish
+            && self.decal_texture == other.decal_texture
+            && (self.decal_color_r, self.decal_color_g, self.decal_color_b)
+                == (other.decal_color_r, other.decal_color_g, other.decal_color_b)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaintOverrideInfo {
     pub paint_item_name: String,

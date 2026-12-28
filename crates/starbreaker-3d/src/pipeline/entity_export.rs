@@ -680,23 +680,16 @@ pub(crate) fn load_single_mesh_with(
         }
     })?;
 
-    let (nmc, mut mtl_file) = load_nmc_and_material(p4k, geometry_path, material_path);
+    let (nmc, mtl_file) = load_nmc_and_material(p4k, geometry_path, material_path);
     // The metadata file (.skin / .cgf) holds the bone table naming the skin's joints.
     let metadata_bytes = crate::socpak::read_geometry_file(p4k, &p4k_geom_path);
     let mut mesh = crate::parse_skin_pair_with_options(&mesh_bytes, metadata_bytes.as_deref(), use_model_bbox)?;
-    if material_path_is_incompatible_with_mesh(&mesh, mtl_file.as_ref()) {
-        if let Some(fallback_mtl) = resolve_material(p4k, "", &p4k_geom_path, metadata_bytes.as_deref()) {
-            if !material_path_is_incompatible_with_mesh(&mesh, Some(&fallback_mtl)) {
-                log::debug!(
-                    "material override '{}' does not cover mesh material ids for {}; using geometry metadata material {}",
-                    material_path,
-                    geometry_path,
-                    fallback_mtl.source_path.as_deref().unwrap_or("<unknown>")
-                );
-                mtl_file = Some(fallback_mtl);
-            }
-        }
-    }
+    let required = super::mesh_material_fit::mesh_slots(&mesh);
+    let mut mtl_file = mtl_file.map(|material| {
+        super::mesh_material_fit::choose_material(material, required, || {
+            resolve_material(p4k, "", &p4k_geom_path, metadata_bytes.as_deref())
+        })
+    });
     // Every submesh draws with the material the engine resolves for its slot.
     if let Some(mtl) = mtl_file.as_mut() {
         if let Some(block_size) = metadata_bytes.as_deref().and_then(mtl_name_material_count) {
@@ -732,27 +725,6 @@ pub(crate) fn load_single_mesh_with(
     };
 
     Ok((mesh, mtl_file, textures, nmc))
-}
-
-fn material_path_is_incompatible_with_mesh(
-    mesh: &crate::Mesh,
-    mtl_file: Option<&mtl::MtlFile>,
-) -> bool {
-    let Some(mtl_file) = mtl_file else {
-        return false;
-    };
-    // A single material (no `<SubMaterials>`) serves every slot, as in the
-    // engine (`crate::material_slots`): it always covers the mesh.
-    if !mtl_file.material_set.sub_materials {
-        return false;
-    }
-    !mesh_material_ids_fit_material_count(mesh, mtl_file.materials.len() as u32)
-}
-
-fn mesh_material_ids_fit_material_count(mesh: &crate::Mesh, material_count: u32) -> bool {
-    mesh.submeshes
-        .iter()
-        .all(|submesh| submesh.material_id < material_count)
 }
 
 /// Number of material slots declared after the fixed-size name in MtlName.
@@ -978,8 +950,7 @@ mod tests {
     #[test]
     fn mesh_material_ids_detect_material_override_that_cannot_cover_mesh() {
         let mesh = slots_0_and_2_mesh();
-        assert!(mesh_material_ids_fit_material_count(&mesh, 3));
-        assert!(!mesh_material_ids_fit_material_count(&mesh, 2));
+        assert_eq!(super::super::mesh_material_fit::mesh_slots(&mesh), 3);
     }
 
     /// WOR-2125: a DataCore material override that is a single material (no
@@ -990,12 +961,13 @@ mod tests {
     fn single_material_override_covers_every_mesh_slot() {
         let mesh = slots_0_and_2_mesh();
         let single = mtl::parse_mtl(&crate::test_xml::encode(r#"<Material Shader="Illum"/>"#)).unwrap();
-        assert!(!material_path_is_incompatible_with_mesh(&mesh, Some(&single)));
+        let required = super::super::mesh_material_fit::mesh_slots(&mesh);
+        assert!(super::super::mesh_material_fit::covers_slots(&single, required));
         let multi = mtl::parse_mtl(&crate::test_xml::encode(
             r#"<Material MtlFlags="256"><SubMaterials><Material Shader="Illum"/></SubMaterials></Material>"#,
         ))
         .unwrap();
-        assert!(material_path_is_incompatible_with_mesh(&mesh, Some(&multi)));
+        assert!(!super::super::mesh_material_fit::covers_slots(&multi, required));
     }
 
     fn slots_0_and_2_mesh() -> crate::Mesh {

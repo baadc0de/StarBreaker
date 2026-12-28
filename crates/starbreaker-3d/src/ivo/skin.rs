@@ -272,12 +272,10 @@ impl SubMeshDescriptor {
 use crate::error::Error;
 
 impl SkinMesh {
-    pub fn read(data: &[u8]) -> Result<Self, Error> {
-        let mut reader = SpanReader::new(data);
-
+    fn read_header(reader: &mut SpanReader<'_>) -> Result<(u32, MeshInfo, Vec<SubMeshDescriptor>), Error> {
         // Header: 4 bytes flags + 76 bytes MeshInfo + 88 bytes padding = 168
         let flags = reader.read_u32()?;
-        let info = MeshInfo::read(&mut reader)?;
+        let info = MeshInfo::read(reader)?;
         reader.advance(88)?;
 
         // Submesh descriptors
@@ -285,6 +283,17 @@ impl SkinMesh {
             reader.read_slice::<RawSubMeshDescriptor>(info.num_submeshes as usize)?;
         let submeshes: Vec<SubMeshDescriptor> =
             raw_submeshes.iter().map(SubMeshDescriptor::from_raw).collect();
+        Ok((flags, info, submeshes))
+    }
+
+    /// Read authored submesh slots without decoding the vertex streams.
+    pub(crate) fn read_submesh_descriptors(data: &[u8]) -> Result<Vec<SubMeshDescriptor>, Error> {
+        Self::read_header(&mut SpanReader::new(data)).map(|(_, _, submeshes)| submeshes)
+    }
+
+    pub fn read(data: &[u8]) -> Result<Self, Error> {
+        let mut reader = SpanReader::new(data);
+        let (flags, info, submeshes) = Self::read_header(&mut reader)?;
 
         let extra_words = if info.extra_count == 0 {
             Vec::new()
