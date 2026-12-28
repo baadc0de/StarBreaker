@@ -29,6 +29,10 @@ struct EngineEmitter {
     rotation: Option<[f32; 3]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     spool_seconds: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_since_boost_on_rtpc: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    time_since_boost_off_rtpc: Option<String>,
     /// Old group declarations remain inspectable even when the ship uses item audio.
     inactive: bool,
     events: BTreeMap<&'static str, String>,
@@ -183,12 +187,17 @@ fn parameter(
 fn outputs(rows: Option<&Value<'_>>, source_field: &str, child: bool) -> Vec<Parameter> {
     let mut result = Vec::new();
     for row in array(rows) {
-        if child && !enabled(field(row, "sendToChildEmitters")) {
-            continue;
-        }
         let Some(source) = text(field(row, source_field)) else {
             continue;
         };
+        // The item's engine bank can mix against ship-wide boost as well as local thruster boost.
+        let ship_boost = matches!(
+            source,
+            "Ship_AfterburnerEnabled" | "Ship_AfterburnerCommanded" | "Ship_AfterburnerRampUpRatio"
+        );
+        if child && !ship_boost && !enabled(field(row, "sendToChildEmitters")) {
+            continue;
+        }
         let default = number(field(row, "defaultValue"));
         let player_only = enabled(field(row, "calculateOnlyOnPlayerVehicle"));
         for binding in array(field(row, "RTPCs")) {
@@ -320,6 +329,8 @@ where
             }
             audio.emitters.push(EngineEmitter {
                 group: Some(kind.to_owned()),
+                time_since_boost_on_rtpc: rtpc(field(group, "timeSinceLastAfterburnerEnabledRtpc"))
+                    .map(str::to_owned),
                 inactive: !legacy,
                 events,
                 offset,
@@ -363,6 +374,10 @@ where
             offset: xyz(field(item, "offsetTranslation")),
             rotation: xyz(field(item, "offsetRotation")),
             spool_seconds: number(field(item, "spoolTime")),
+            time_since_boost_on_rtpc: rtpc(field(item, "timeSinceLastAfterburnerEnabledRtpc"))
+                .map(str::to_owned),
+            time_since_boost_off_rtpc: rtpc(field(item, "timeSinceLastAfterburnerDisabledRtpc"))
+                .map(str::to_owned),
             events,
             switches: item_switches,
             parameters,

@@ -48,10 +48,26 @@ fn groups_keep_their_own_events_and_share_one_trigger_reference() {
 
 #[test]
 fn an_item_port_keeps_its_group_offset_switch_and_authored_slew() {
-    let ship = object(vec![(
-        "shipSizeSwitch",
-        object(vec![("switch", Value::String("TestSize:Large"))]),
-    )]);
+    let ship = object(vec![
+        (
+            "shipSizeSwitch",
+            object(vec![("switch", Value::String("TestSize:Large"))]),
+        ),
+        (
+            "ifcsOutputsToRtpcs",
+            Value::Array(vec![object(vec![
+                ("ifcsOutput", Value::Enum("Ship_AfterburnerEnabled")),
+                ("sendToChildEmitters", Value::Bool(false)),
+                (
+                    "RTPCs",
+                    Value::Array(vec![object(vec![(
+                        "rtpc",
+                        object(vec![("rtpc", Value::String("Test_Boost"))]),
+                    )])]),
+                ),
+            ])]),
+        ),
+    ]);
     let item = object(vec![
         ("thrusterLoopStart", resource("Test_Loop")),
         ("spoolUpStarted", resource("Test_Start")),
@@ -93,10 +109,20 @@ fn an_item_port_keeps_its_group_offset_switch_and_authored_slew() {
     assert_eq!(emitter.port_path, port);
     assert_eq!(emitter.offset, Some([1.0, 2.0, 3.0]));
     assert_eq!(emitter.events["start"], "Test_Start");
-    assert_eq!(emitter.parameters[0].name, "Test_Thrust");
-    assert_eq!(emitter.parameters[0].attack_slew, Some(1.0));
-    assert_eq!(emitter.parameters[0].release_slew, Some(2.0));
-    assert_eq!(emitter.parameters[0].source, "FireStrength");
+    let thrust = emitter
+        .parameters
+        .iter()
+        .find(|p| p.name == "Test_Thrust")
+        .unwrap();
+    assert_eq!(thrust.attack_slew, Some(1.0));
+    assert_eq!(thrust.release_slew, Some(2.0));
+    assert_eq!(thrust.source, "FireStrength");
+    let boost = emitter
+        .parameters
+        .iter()
+        .find(|p| p.name == "Test_Boost")
+        .unwrap();
+    assert_eq!(boost.source, "Ship_AfterburnerEnabled");
     assert_eq!(emitter.switches["TestSize"], "Large");
 }
 
