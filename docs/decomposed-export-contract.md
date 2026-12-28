@@ -2786,6 +2786,11 @@ values. Clips that were not built by this merge (the player's) have no
 `sources`; their clip-level values apply to every
 channel.
 
+In an export with a Mannequin controller, a DBA-backed wildcard rule can
+supply an animation the ADB requests by filename stem. The rig's rule must
+cover that CAF path, and the name must identify a single CAF. Explicit event
+names keep their declared paths, including explicit aliases of the same CAF.
+
 Known gaps of the pairing (flagged, not worked around):
 
 - The engine's global CAF index (`Animations/Animations.img`) is not parsed, so
@@ -2793,7 +2798,6 @@ Known gaps of the pairing (flagged, not worked around):
   declare gets no clip.
 - Only the last `$TracksDatabase` of a chrparams is read; a file declaring
   several loses the events stored in the others.
-- Wildcard animation rules (`name="*"`) are not expanded into events.
 - A merged clip has one set of fragment references (the first contributor's);
   the other contributors' own fragments are dropped.
 - Clips are merged by name alone, so unrelated items whose animations share a
@@ -4237,16 +4241,25 @@ plus whether it drives rotation or translation. It carries the input endpoints
 or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
 `interpolation` type and `time` in seconds.
 
-`can_drive` is read from the vehicle XML's user FlightController priority
-routing. A missing routing definition leaves it null. The dashboard's port is
-resolved through the seat controller's usable group tags and used to annotate
-that dashboard's animation clips from its authored ADB.
+`attachment.type` selects the named helper on the seat item (`Seat`) or its
+host (`Host`). The immediate port owner supplies `can_drive` through the
+user FlightController priority group, including on an attached vehicle.
+The exporter uses the owner's vehicle XML or, for a port without an XML
+role, its DataCore item-port controls. Observe-only is a crew role. A usable
+controller without a user definition supplies no flight grant. A seat port
+without either definition leaves `can_drive` null. The dashboard's port is
+resolved through the same owner's usable group tags and used to annotate that
+dashboard's animation clips from its authored ADB.
 
 `seat_access.entrances` carries authored conditions, linked gateways, enter and
 exit transitions, and the resolved `seat_port_path` under the same loadout
 owner. A missing target remains null. `seat.user_fragments` identifies the
 resolved player ADB fragment and requested tags for each state and look layer.
 SubADB tags constrain resolution and are retained on their fragments.
+An animation-driven seat without templates uses its own class-tagged options
+from the player ADB. A body transition must match its state tag along with any
+entrance tags it requires. An untagged body Idle can hold the occupied pose
+while the seat rig runs Deploy and Retract.
 `layers[].animation` names a logical player clip, and `procedurals` retains the
 authored type, blend and parameter tree.
 
