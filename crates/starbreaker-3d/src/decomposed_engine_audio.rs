@@ -360,7 +360,7 @@ where
         );
         let mut parameters = child_outputs.clone();
         parameters.extend(outputs(
-            field(item, "thrusterOutputsToRtpcs"),
+            field(item, "thrustersOutputsToRtpcs"),
             "thrusterOutput",
             false,
         ));

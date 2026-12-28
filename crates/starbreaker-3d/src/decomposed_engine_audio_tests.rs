@@ -72,7 +72,7 @@ fn an_item_port_keeps_its_group_offset_switch_and_authored_slew() {
         ("thrusterLoopStart", resource("Test_Loop")),
         ("spoolUpStarted", resource("Test_Start")),
         (
-            "thrusterOutputsToRtpcs",
+            "thrustersOutputsToRtpcs",
             Value::Array(vec![object(vec![
                 ("thrusterOutput", Value::Enum("FireStrength")),
                 (
