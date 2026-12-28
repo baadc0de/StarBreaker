@@ -28,7 +28,7 @@ running this same sequence) before the parent's passes. At one level:
 | # | Pass | Probe identifier | Source container | Palette (fills / chrome) | Scope |
 |---|---|---|---|---|---|
 | 1 | Widget-standard module sheets (during expansion) | `sk_<brand>_buttonsecondarystyles` etc. | `sk_<brand>_*styles` records | module sheet's own palette refs | expanded standard subtrees only |
-| 2 | Deferred child late-state passes | the child's ORIGIN identifier (e.g. `s_drak_hud`) | child-canvas entries gated on then-PENDING state tags, collected at merge | empty palette (token-only — an unchanged token is a no-op) | that child's subtree |
+| 2 | Deferred child late-state passes | the child's ORIGIN identifier (e.g. `s_drak_hud`) | child-canvas entries gated on then-PENDING state tags, collected at merge | the palettes of the child's own passes 6 and 7 | that child's subtree |
 | 3 | Widget-standard embedded | `widget-standard-embedded` | the expanded standards' own `embeddedStyles` | empty raw | whole scene (entries self-condition) |
 | 4 | Style-link | linked record name | the canvas `style` record link — applied ONLY when no brand container resolves | the linked style record | whole scene |
 | 5 | Shared styles | the shared record's name (`mfd_g_content`, `mfd_g_header`, `h_hud_g_controlhints_b`, …) | `defaultStyles.sharedStyles` URL | fills: brand container (or palette source / canvas); chrome: fetched brand `Style` record (`PaletteSources`) | whole scene |
@@ -73,6 +73,20 @@ Around the table above, per resolve level (`bb_resolve/standard_styles.rs`, `eng
 - **Modular-kit sheets are scoped to their standard** (pass 1 / the pipeline re-application): the
   `_buttonlargestyles`, `_buttonprimarystyles` and `_buttonsecondarystyles` sheets apply to the
   subtrees of large, primary and secondary button hosts respectively; other sheets stay scene-wide.
+- **A component's own look ranks under the canvases around it** (`bb_brand_apply::FieldRank`): the game styles a
+  node with its own canvas first (embedded entries, then the shared sheet and the entries of the brand container,
+  or of `defaultStyles` when no brand matches) and then with each canvas outwards, so the outer value stands
+  (StarCitizen.exe 4.10.201.48085 sub_1422f1fb0; sub_1422939c0 numbers the lists in that order for the default,
+  optimised path). A component template is such an inner canvas and its kit sheet the container's shared sheet.
+  Passes 5–7 therefore record the fields they set on a node (modifier type and field: an enumerated field,
+  `WidthBehavior` or `HeightBehavior`, is an object that names itself by its type), and a `StandardModule` sheet applied after them (pass 9,
+  the pipeline's re-application, a parent level) leaves those alone. The canvas `style` record (pass 4) records
+  nothing: the game applies it before every other list. The light panel's icons take `LightControl_Component`'s
+  `SizeY 0.55` over the kit's `RootIcon SizeY 1`.
+- **An `Ancestor` condition with `breakConditions`** tests one ancestor: the first that meets every break condition
+  (StarCitizen.exe 4.10.201.48085 sub_1422f9160). A match on the way to it does not count, nor one beyond it; with no
+  such ancestor the condition fails, and with no `conditions` its presence is enough. The text of a light panel's row
+  thus asks the row's root for `selected`, not the filled box around the text. Without breaks any ancestor will do.
 - **Styled component parameters, second pass** (after the kit sheets, before
   `finalize_widget_standard_fields`): slots set by entries the probe could not see (state-gated ones) are
   routed and their state tags rebuilt. Hosts expanded by a child canvas are not reached from a parent
@@ -81,8 +95,20 @@ Around the table above, per resolve level (`bb_resolve/standard_styles.rs`, `eng
 ### Pending-state filtering
 
 Entries gated on a PENDING state tag (producing chain unresolvable at this
-level — a parent-injected param) are filtered out of passes 4–7 and re-run
-later as pass 2 of the PARENT level, against the then-resolved tags.
+level — a parent-injected param) are filtered out of passes 4–7. Those of the
+containers that the child's own passes 6 and 7 used, `defaultStyles` where no
+brand matches included (the light panel's selected row), are re-run later as
+pass 2 of the PARENT level, against the then-resolved tags.
+A late entry keeps its place among its canvas's entries (embedded, then brand or
+default) and takes its colours from the same palettes: the record of styled fields
+(`_HostStyledFields_`) names the place of the entry that set each, and a late entry
+leaves alone what one behind it set (`LightControl_Component` gives the selected
+row's icon `Background` and then, whatever its state, every icon `Bright`). The
+entries that ran in time do not run again: the parent's parameters also set tags
+that were not pending, and the MFD header's `BG_Warning` would then show its frame.
+A canvas starts with the places of the canvases inside it set to 0: its own entries
+all stand over theirs. A role that a field already has at the same alpha is left as
+resolved; at another alpha it is a new colour.
 Evidence: the offline chiclet's glow (mis-styled when evaluated with the
 tag assumed absent).
 

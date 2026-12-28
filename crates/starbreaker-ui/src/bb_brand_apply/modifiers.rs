@@ -5,6 +5,7 @@ use super::colors::{
     PaletteSources,
     color_style_role_for_field,
     color_style_token,
+    drop_resolved_color,
     ensure_border,
     parse_color_value,
     write_color_to_raw,
@@ -129,19 +130,22 @@ pub(super) fn apply_modifier(
                     // for this field — the same overwrite semantics as the
                     // resolved path; a leftover RGBA would shadow the token at
                     // draw (the medical close-button X kept its Base light-blue
-                    // under the bioc ghost entry's Bright token). An UNCHANGED
-                    // token keeps its already-resolved RGBA: re-applying the same
-                    // entry (the deferred child-subtree pass) must be a no-op.
+                    // under the bioc ghost entry's Bright token). The SAME role at
+                    // the same alpha keeps its already-resolved RGBA: re-applying
+                    // the same entry (the deferred child-subtree pass) must be a
+                    // no-op. At another alpha (the hovered `Base`@0.3 over the
+                    // resting `Base`@0.175) it is a new colour.
                     let existing_token = node
                         .raw
                         .get(format!("{field_name}Token"))
                         .and_then(|v| v.as_str());
-                    if token.as_deref() != existing_token
+                    let resolved_alpha = node.raw.get(field_name).and_then(|c| c.get("a")).and_then(|a| a.as_f64());
+                    let alpha = value.get("alpha").and_then(|a| a.as_f64()).unwrap_or(1.0);
+                    let same_alpha = resolved_alpha.is_none_or(|resolved| (resolved - alpha).abs() < 1e-3);
+                    if (token.as_deref() != existing_token || !same_alpha)
                         && token.is_some()
                     {
-                        node.raw
-                            .as_object_mut()
-                            .and_then(|obj| obj.remove(field_name));
+                        drop_resolved_color(field_name, node);
                     }
                     write_color_token_to_raw(field_name, token.as_deref(), node);
                 }
@@ -230,7 +234,7 @@ fn record_styled_component_param(type_str: &str, field_name: &str, value: Option
     }
 }
 
-fn modifier_parts(modifier: &serde_json::Value) -> Option<(&str, &str, Option<&serde_json::Value>)> {
+pub(super) fn modifier_parts(modifier: &serde_json::Value) -> Option<(&str, &str, Option<&serde_json::Value>)> {
     let modifier_type = modifier.get("_Type_").and_then(|v| v.as_str());
 
     match modifier.get("field")? {

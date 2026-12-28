@@ -37,7 +37,7 @@ fn records_land_on_their_nodes_in_their_frames() {
         PhysicsEntry { node: None, part: 1, surface: Some(0), geometry: PhysicsGeometry::Box { axes: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], center: [0.0; 3], half_size: [1.0; 3] } },
         PhysicsEntry { node: Some(0), part: 1, surface: None, geometry: PhysicsGeometry::Sdf { bytes: 12 } },
     ];
-    let out = attach_physics(glb(), &entries, None, Some(&nmc(&["A", "B"]))).unwrap();
+    let out = attach_physics(glb(), &entries, None, &[], Some(&nmc(&["A", "B"]))).unwrap();
     let (root, bin) = split_glb(&out).unwrap();
     assert_eq!(&bin[..4], &[1, 2, 3, 4], "existing binary kept first");
     assert_eq!(root["buffers"][0]["byteLength"].as_u64().unwrap() as usize, bin.len());
@@ -61,11 +61,11 @@ fn records_land_on_their_nodes_in_their_frames() {
 #[test]
 fn rejects_nodes_that_do_not_match_the_nmc() {
     let entries = vec![PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: tri() }];
-    assert!(attach_physics(glb(), &entries, None, Some(&nmc(&["B", "A"]))).is_err(), "glTF node 0 is A, not B");
+    assert!(attach_physics(glb(), &entries, None, &[], Some(&nmc(&["B", "A"]))).is_err(), "glTF node 0 is A, not B");
     let far = vec![PhysicsEntry { node: Some(5), part: 1, surface: Some(0), geometry: tri() }];
-    assert!(attach_physics(glb(), &far, None, Some(&nmc(&["A", "B"]))).is_err(), "node outside the NMC");
+    assert!(attach_physics(glb(), &far, None, &[], Some(&nmc(&["A", "B"]))).is_err(), "node outside the NMC");
     let source = nmc(&["A", "X", "C"]).nodes;
-    assert!(attach_physics(glb(), &entries, Some(&source), Some(&nmc(&["A", "B"]))).is_err(), "B is not in the source NMC");
+    assert!(attach_physics(glb(), &entries, Some(&source), &[], Some(&nmc(&["A", "B"]))).is_err(), "B is not in the source NMC");
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn dropped_proxy_nodes_are_recreated_in_their_frames() {
         PhysicsEntry { node: Some(1), part: 1, surface: Some(0), geometry: tri() },
         PhysicsEntry { node: Some(2), part: 1, surface: Some(0), geometry: PhysicsGeometry::Sphere { center: [0.0; 3], radius: 1.0 } },
     ];
-    let out = attach_physics(glb(), &entries, Some(&source), Some(&nmc(&["A", "B"]))).unwrap();
+    let out = attach_physics(glb(), &entries, Some(&source), &[], Some(&nmc(&["A", "B"]))).unwrap();
     let (root, _) = split_glb(&out).unwrap();
     assert_eq!(root["nodes"][1]["extras"]["sc_physics"][0]["kind"], "sphere", "source node 2 is glTF node 1 (B)");
     let proxy = root["nodes"].as_array().unwrap().iter().position(|n| n["name"] == "$proxy_Body").unwrap();
@@ -104,7 +104,7 @@ fn whole_object_physics_rides_the_single_geometry_node() {
     let mut kept = nmc(&["A", "B"]);
     kept.nodes[0].geometry_type = 3;
     let entries = vec![PhysicsEntry { node: None, part: 1, surface: Some(0), geometry: PhysicsGeometry::Sphere { center: [0.0; 3], radius: 1.0 } }];
-    let out = attach_physics(glb(), &entries, None, Some(&kept)).unwrap();
+    let out = attach_physics(glb(), &entries, None, &[], Some(&kept)).unwrap();
     let (root, _) = split_glb(&out).unwrap();
     assert_eq!(root["nodes"][1]["extras"]["sc_physics"][0]["kind"], "sphere");
     assert!(root["nodes"].as_array().unwrap().iter().all(|n| n["name"] != "$physics_object"));
@@ -121,7 +121,7 @@ fn records_carry_the_collision_class_of_their_node() {
         root["nodes"][1]["name"] = json!("$IP_SeatAccess");
         join_glb(&root, &bin).unwrap()
     };
-    let out = attach_physics(root_glb, &entries, None, Some(&nmc(&["A", "$IP_SeatAccess"]))).unwrap();
+    let out = attach_physics(root_glb, &entries, None, &[], Some(&nmc(&["A", "$IP_SeatAccess"]))).unwrap();
     let (root, _) = split_glb(&out).unwrap();
     assert_eq!(root["nodes"][1]["extras"]["sc_physics"][0]["class"], "interaction");
     assert!(root["nodes"][0]["extras"]["sc_physics"][0].get("class").is_none(), "ordinary colliders carry no class");
@@ -157,6 +157,34 @@ fn sphere_physics(radius: f32) -> Vec<u8> {
     chunk.extend(blob);
     ivo(&[(starbreaker_chunks::known_types::ivo::STATOBJ_PHYSICS, chunk)])
 }
+/// An NMC chunk with one geometry node, a root, of `name` and `flags`.
+fn one_node(name: &str, flags: u32) -> Vec<u8> {
+    let mut chunk = Vec::new();
+    for v in [0i32, 1, 1, 0, 0, name.len() as i32 + 1, 0, 0] { chunk.extend(v.to_le_bytes()); }
+    let mut entry = vec![0u8; 208];
+    entry[148..150].copy_from_slice(&u16::MAX.to_le_bytes());
+    entry[184..188].copy_from_slice(&flags.to_le_bytes());
+    chunk.extend(entry);
+    chunk.extend([0u8; 32]);
+    chunk.extend(name.as_bytes());
+    chunk.push(0);
+    chunk
+}
+
+#[test]
+fn a_nodes_flag_makes_its_colliders_a_grid_volume() {
+    for (flags, class) in [(0x4c, Some("grid_volume")), (0xc, None)] {
+        let mut file = sphere_physics(0.5);
+        let physics = file.split_off(32); // after the header and the one table entry
+        let bytes = ivo(&[(crate::nmc::NMC_FULL, one_node("localgrid_bay", flags)), (starbreaker_chunks::known_types::ivo::STATOBJ_PHYSICS, physics)]);
+        let mut read = |_: &str| Ok(Some(bytes.clone()));
+        let out = attach_physics_from(&mut read, "objects/synthetic/bay.cga", None, glb()).unwrap();
+        let (root, _) = split_glb(&out).unwrap();
+        let node = root["nodes"].as_array().unwrap().iter().find(|n| n["name"] == "localgrid_bay").expect("the node, recreated");
+        assert_eq!(node["extras"]["sc_physics"][0]["class"].as_str(), class, "flags {flags:#x}");
+    }
+}
+
 /// Content root `body` (translated by (1, 2, 3)) with the bone node `display_01` (translated by (0, 0, 4)) under it.
 fn character_glb() -> Vec<u8> {
     let t = |x: f64, y: f64, z: f64| json!([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, x, y, z, 1.0]);
@@ -233,7 +261,7 @@ fn triangles_without_a_surface_become_a_no_surface_record() {
         PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: quad(vec![7, 255]) },
         PhysicsEntry { node: Some(1), part: 1, surface: Some(0), geometry: quad(vec![255, 255]) },
     ];
-    let out = attach_physics(glb(), &entries, None, Some(&nmc(&["A", "B"]))).unwrap();
+    let out = attach_physics(glb(), &entries, None, &[], Some(&nmc(&["A", "B"]))).unwrap();
     let (root, bin) = split_glb(&out).unwrap();
     let count = |r: &Value| {
         let mesh = &root["meshes"][r["mesh"].as_u64().unwrap() as usize];

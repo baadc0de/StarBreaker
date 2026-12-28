@@ -172,6 +172,16 @@ pub(super) fn write_color_to_raw(field_name: &str, color: [f32; 4], node: &mut B
         .and_then(|obj| obj.insert(field_name.to_string(), color_obj));
 }
 
+/// Forget the colour a field was resolved to, in the raw and in the typed background that took it: its role
+/// (`{field}Token`) is resolved at render time.
+pub(super) fn drop_resolved_color(field_name: &str, node: &mut BbNode) {
+    let Some(old) = node.raw.as_object_mut().and_then(|obj| obj.remove(field_name)) else { return };
+    let old = old.as_object().map(parse_literal_color);
+    if let Some(background) = node.background.as_mut().filter(|background| background.fill_colour == old) {
+        background.fill_colour = None;
+    }
+}
+
 pub(super) fn write_color_token_to_raw(field_name: &str, token: Option<&str>, node: &mut BbNode) {
     let Some(token) = token.map(str::trim).filter(|value| !value.is_empty()) else {
         // A token-less (literal / `ColorSolid`) application must DROP any stale

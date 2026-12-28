@@ -121,6 +121,38 @@ use serde_json::json;
         assert!(node.raw.get("FillColorTokenAlpha").is_none(), "a resolved fill carries its own alpha");
     }
 
+    /// The same role at another alpha is another colour: over a fill that an earlier sheet resolved (the button at rest,
+    /// `Base`@0.175), a sheet without a palette (the hovered one, `Base`@0.3) leaves the role and its alpha to the
+    /// renderer. The same alpha keeps the resolved fill.
+    #[test]
+    fn a_later_alpha_of_a_resolved_role_is_not_lost() {
+        let slots: Vec<_> = (0..5).map(|_| json!({"color": {"r": 0.1, "g": 0.4, "b": 0.8, "a": 1.0}})).collect();
+        let (palette, none) = (json!({"colorStyles": slots}), json!({}));
+        let apply = |scene: &mut BbScene, raw: &serde_json::Value, alpha: f64| {
+            let entries = [json!({"modifiers": [{
+                "_Type_": "BuildingBlocks_FieldModifierColor", "field": "BackgroundColor",
+                "color": {"_Type_": "BuildingBlocks_ColorStyle", "color": "Base", "alpha": alpha}
+            }]})];
+            apply_brand_modifiers(scene, &BrandStyle { identifier: "test".to_string(), entries: &entries, raw }, None);
+        };
+        let fill = |scene: &BbScene| {
+            let ir = crate::ui_ir::compile_ui_ir_from_scene(
+                scene, None, "guid", None, (1920, 1080), &Default::default(), None, None, &[], Vec::new(), Vec::new(), 100,
+            );
+            let node = &ir.nodes[0];
+            (node.background_fill_colour, node.background_fill_colour_token.clone(), node.background_fill_alpha)
+        };
+        let mut scene = make_test_scene();
+        scene.nodes.get_mut(&1).unwrap().background = Some(Default::default());
+        apply(&mut scene, &palette, 0.175);
+        let resolved = Some([0.1, 0.4, 0.8, 0.175]);
+        assert_eq!(fill(&scene).0, resolved);
+        apply(&mut scene, &none, 0.175);
+        assert_eq!(fill(&scene).0, resolved, "the same entry again");
+        apply(&mut scene, &none, 0.3);
+        assert_eq!(fill(&scene), (None, Some("Base".to_string()), Some(0.3)));
+    }
+
     /// When a HIGHER-priority entry resolves token-only (entries-only
     /// palette), a stale RGBA written by an earlier pass for the same field
     /// must not shadow it at draw time: the medical close-button X kept its

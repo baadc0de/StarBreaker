@@ -671,6 +671,38 @@
         );
     }
 
+    /// The door pad's shelf authors its `UnlockButton` inactive and shows it by the owner's state: with the lock's
+    /// controls not hidden and the door locked. A pad that hides the lock's controls shows none, nor does an unlocked one;
+    /// a button that no state of the owner decides keeps what it authors.
+    #[test]
+    fn forced_active_shows_the_button_of_the_owners_state() {
+        let button = |ptr: u32, name: &str| {
+            json!({"_Pointer_": format!("ptr:{ptr}"), "_Type_": "BuildingBlocks_ComponentGeneralButtonSecondary", "name": name})
+        };
+        let rv = json!({
+            "_Type_": "BuildingBlocks_Canvas",
+            "scene": [button(5, "UnlockButton"), button(6, "other")],
+            "operations": [
+                variable_op(10, "ui_HideLockControls"),
+                {"_Pointer_": "ptr:11", "_Type_": "BuildingBlocks_BindingsBooleanInvert", "input": "_PointsTo_:ptr:10"},
+                variable_op(12, "state.doorlockstate.doorlocked"),
+                {"_Pointer_": "ptr:13", "_Type_": "BuildingBlocks_BindingsBooleanEvaluateAnd",
+                 "inputs": ["_PointsTo_:ptr:11", "_PointsTo_:ptr:12"]},
+                {"_Type_": "BuildingBlocks_BindingsBooleanField", "widget": "_PointsTo_:ptr:5", "field": "IsActive", "input": "_PointsTo_:ptr:13"},
+                {"_Type_": "BuildingBlocks_BindingsBooleanField", "widget": "_PointsTo_:ptr:6", "field": "IsActive", "input": "_PointsTo_:ptr:11"},
+            ],
+        });
+        let active = |hidden: bool, locked: bool| {
+            let state = std::collections::HashMap::from([
+                ("ui_HideLockControls".to_string(), hidden),
+                ("state.doorlockstate.doorlocked".to_string(), locked),
+            ]);
+            forced_active_widgets_with_defaults(&rv, &[], &state, None)
+        };
+        assert_eq!(active(false, true), std::collections::HashSet::from([5]));
+        assert!(active(true, true).is_empty() && active(false, false).is_empty());
+    }
+
     /// Two sibling canvas variants gated on a mutually-exclusive toggle (`X` and
     /// `NOT X`) whose selector is UNSET at static rest must BOTH stay instantiated
     /// — with no value we can't pick a mode, so the static export composites both

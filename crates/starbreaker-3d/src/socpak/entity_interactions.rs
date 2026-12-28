@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn ladder_mid_access_overrides() {
         let bytes = crate::test_xml::encode(r#"<Entity><PropertiesDataCore>
-          <Ladder __type="LadderComponentParams">
+          <Ladder __type="LadderComponentParams" autoDismountOnHighestMidPointWhenNoTopAvailable="1">
             <autoMountableRadiusParametersAtBottom __type="AutoMountRadiusParams" radiusWhenWalking="0.45" />
             <midAccessPoints>
               <Element __type="LadderAccessPointParams" rungNumber="13" directionIncludesLeft="1">
@@ -313,6 +313,15 @@ mod tests {
         let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
         let values = overrides(&xml, xml.root());
         assert_eq!(values.ladder_fields["autoMountableRadiusParametersAtBottom.radiusWhenWalking"], "0.45");
+        let mut ladder = serde_json::json!({
+            "autoDismountOnHighestMidPointWhenNoTopAvailable": false,
+            "directionAtTopIncludesLeft": false
+        });
+        crate::character::player::ladder_motion::apply_overrides(&mut ladder, &values.ladder_fields);
+        assert_eq!(ladder, serde_json::json!({
+            "autoDismountOnHighestMidPointWhenNoTopAvailable": true,
+            "directionAtTopIncludesLeft": false
+        }));
         assert_eq!(values.ladder_mid_points.unwrap(), vec![serde_json::json!({
             "rungNumber": 13,
             "directionIncludesLeft": true,
