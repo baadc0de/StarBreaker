@@ -9,6 +9,43 @@ use crate::hirc_fixture::*;
 const BANK: &str = "Test_Bank.bnk";
 const OTHER: &str = "Other_Bank.bnk";
 
+#[test]
+fn two_events_share_media_and_an_assigned_switch_branch_keeps_its_media() {
+    let group = crate::fnv1_hash("Test_Size");
+    let small = crate::fnv1_hash("Small");
+    let large = crate::fnv1_hash("Large");
+    let mut switch = crate::hirc_fixture::node_base(&Base::default());
+    switch.push(1);
+    for word in [group, small] { switch.extend(word.to_le_bytes()); }
+    switch.push(0);
+    for word in [2u32, 31, 32, 2, small, 1, 31, large, 1, 32, 0] { switch.extend(word.to_le_bytes()); }
+    let objects = vec![
+        crate::hirc::HircEntry { type_id: 6, object_id: 30, data: switch },
+        sound(31, 100, 0x0001_0001, &Base::default()),
+        sound(32, 101, 0x0001_0001, &Base::default()),
+        event("Play_Group_One", &[1000]),
+        event("Play_Group_Two", &[1001]),
+        action(1000, 0x0403, 30, None),
+        action(1001, 0x0403, 32, None),
+    ];
+    let lib = library(
+        atl(&[("Play_Group_One", BANK, "Infinite"), ("Play_Group_Two", BANK, "Infinite")], &[]),
+        vec![(BANK, objects, vec![(100, vec![1]), (101, vec![2])])],
+    );
+    let mut builder = crate::manifest::ManifestBuilder::new(&lib, "Audio");
+    builder.switch_value("Test_Size", "Large");
+    assert_eq!(builder.trigger("Play_Group_One"), "playable");
+    assert_eq!(builder.trigger("Play_Group_Two"), "playable");
+    let out = &builder.resolver().out;
+    let root = &out.nodes[out.triggers["Play_Group_One"].play[0].root];
+    let NodeKind::Switch { switch_branches, .. } = &root.kind else { panic!("{root:?}") };
+    assert_eq!(root.children.len(), 1);
+    assert_eq!(switch_branches[&large], [out.triggers["Play_Group_Two"].play[0].root]);
+    assert_eq!(out.media_homes.len(), 2, "one media entry per id across both groups");
+    let (manifest, _) = builder.finish();
+    assert_eq!(manifest.media.len(), 2, "shared media is decoded and reported once");
+}
+
 /// Mixer 10 (bus 99, 3D, attenuation 77, game aux used, -3 dB) → random 20 (avoid 2, weights 50/25, +2 dB,
 /// pitch ±100) → sounds 30 (media 300, loops forever) and 31 (media 301, embedded in another bank).
 fn library_with_ambience() -> crate::library::AudioLibrary<'static> {

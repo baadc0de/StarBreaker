@@ -639,6 +639,7 @@ struct InteriorContainerRecord {
     /// Placed audio (WP-A1): `audio_spots[]` / `audio_areas[]` with class defaults resolved.
     audio_spots: Vec<serde_json::Value>,
     audio_areas: Vec<serde_json::Value>,
+    vehicle_audio_points: Vec<serde_json::Value>,
     projectors: Vec<crate::SceneProjector>,
     projector_refusals: Vec<crate::SceneProjectorRefusal>,
     proximity_sensors: Vec<serde_json::Value>,
@@ -2325,6 +2326,7 @@ pub(crate) fn write_decomposed_export(
             room_volumes: container.room_volumes.iter().map(|volume| volume.to_json()).collect(),
             audio_spots: audio_classes.spots_json(db, &container.audio),
             audio_areas: audio_classes.areas_json(db, &container.audio),
+            vehicle_audio_points: audio_classes.vehicle_points_json(db, &container.audio),
             projectors: container.projectors.iter().cloned().map(|projector| {
                 let source = projector.material_file();
                 let sidecar = (!opts.ui_only_files).then(|| load_mtl_cached(p4k, &mut mtl_cache, &source)).flatten().map(|materials| {
@@ -2968,6 +2970,7 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
         "room_volumes": container.room_volumes,
         "audio_spots": container.audio_spots,
         "audio_areas": container.audio_areas,
+        "vehicle_audio_points": container.vehicle_audio_points,
         "projectors": container.projectors,
         "projector_refusals": container.projector_refusals,
         "proximity_sensors": container.proximity_sensors,
@@ -9429,6 +9432,7 @@ mod tests {
             room_volumes: vec![serde_json::json!({ "kind": "box" })],
             audio_spots: Vec::new(),
             audio_areas: Vec::new(),
+            vehicle_audio_points: Vec::new(),
             projector_refusals: vec![crate::SceneProjectorRefusal {
                 source_soc: "synthetic.soc".into(), source_chunk_id: 71,
                 refusal: crate::ProjectorRefusal { record_offset: Some(77), reason: "synthetic_refusal".into() },
