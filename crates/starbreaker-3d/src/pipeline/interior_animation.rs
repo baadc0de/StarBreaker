@@ -9,6 +9,7 @@
 //! removes the static duplicates so the existing decomposed animation pipeline
 //! produces their clips.
 
+use starbreaker_common::progress::{Progress, report_checked};
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::{Record, StringId, StringId2};
 use starbreaker_p4k::MappedP4k;
@@ -90,7 +91,8 @@ pub(crate) fn extract_animated_interior_children(
     p4k: &MappedP4k,
     interiors: &mut LoadedInteriors,
     opts: &ExportOptions,
-) -> Vec<EntityPayload> {
+    progress: Option<&Progress>,
+) -> Result<Vec<EntityPayload>, crate::Error> {
     use rayon::prelude::*;
 
     // Snapshot per-CGF info so the container loop can mutate placements while
@@ -131,6 +133,7 @@ pub(crate) fn extract_animated_interior_children(
         let container_mat = glam::Mat4::from_cols_array_2d(&container.container_transform);
         let mut kept = Vec::with_capacity(container.placements.len());
         for placement in std::mem::take(&mut container.placements) {
+            report_checked(progress, 0.0, "Finding animated placements")?;
             let Some((cgf_path, material_path)) = cgf_info.get(placement.mesh_index).cloned() else {
                 kept.push(placement);
                 continue;
@@ -183,7 +186,7 @@ pub(crate) fn extract_animated_interior_children(
     }
 
     if anim_placements.is_empty() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
 
     // The package takes a child's textures from the archive, through its material
@@ -200,6 +203,7 @@ pub(crate) fn extract_animated_interior_children(
     let loaded: Vec<Option<LoadedChildPayload>> = unique_keys
         .par_iter()
         .map(|(geometry_path, material_path)| {
+            report_checked(progress, 0.33, "Loading animated interior meshes")?;
             let node = ResolvedNode {
                 paint_tag: None,
                 entity_name: cga_entity_name(geometry_path),
@@ -220,13 +224,14 @@ pub(crate) fn extract_animated_interior_children(
                 allows_child_object_containers: false,
                 children: Vec::new(),
             };
-            load_child_payload_asset(&node, db, p4k, &load_opts, load_opts.material_mode, None)
+            Ok(load_child_payload_asset(&node, db, p4k, &load_opts, load_opts.material_mode, None))
         })
-        .collect();
+        .collect::<Result<_, starbreaker_common::progress::Cancelled>>()?;
 
     // Phase 3: build one EntityPayload per placement, sharing the loaded geometry.
     let mut children = Vec::with_capacity(anim_placements.len());
     for ap in anim_placements {
+        report_checked(progress, 0.66, "Building animated placements")?;
         let Some(loaded_payload) = loaded[ap.unique_index].as_ref() else {
             continue;
         };
@@ -269,7 +274,7 @@ pub(crate) fn extract_animated_interior_children(
             ui_bindings: ap.ui_bindings,
         });
     }
-    children
+    Ok(children)
 }
 
 #[cfg(test)]

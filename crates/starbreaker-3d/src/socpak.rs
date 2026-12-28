@@ -19,6 +19,7 @@ use quick_xml::{Reader, XmlVersion};
 use quick_xml::events::Event;
 use starbreaker_chunks::ChunkFile;
 use starbreaker_chunks::known_types::crch;
+use starbreaker_common::progress::{Progress, report_checked};
 use starbreaker_cryxml::CryXml;
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
@@ -209,6 +210,25 @@ pub fn load_interior_from_socpak(
     non_item_port_transform_delta: [[f32; 4]; 4],
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
 ) -> Result<InteriorPayload, Error> {
+    load_interior_from_socpak_checked(
+        p4k,
+        socpak_path,
+        container_transform,
+        non_item_port_transform_delta,
+        root_item_port_reference_candidates,
+        None,
+    )
+}
+
+fn load_interior_from_socpak_checked(
+    p4k: &MappedP4k,
+    socpak_path: &str,
+    container_transform: [[f32; 4]; 4],
+    non_item_port_transform_delta: [[f32; 4]; 4],
+    root_item_port_reference_candidates: &[[[f32; 4]; 4]],
+    checked: Option<&Progress>,
+) -> Result<InteriorPayload, Error> {
+    report_checked(checked, 0.0, "Opening socpak archive")?;
     let p4k_path = normalize_socpak_path(socpak_path);
 
     let entry = p4k
@@ -285,6 +305,7 @@ pub fn load_interior_from_socpak(
     let mut tint_palette_names = Vec::new();
 
     for soc_entry in &soc_entries {
+        report_checked(checked, 0.0, "Reading .soc payload")?;
         let soc_data = match inner.read(soc_entry) {
             Ok(d) => d,
             Err(e) => {
@@ -349,6 +370,7 @@ pub fn load_interior_from_socpak(
     }
 
     // A port a `.soc` entity occupies is dropped where the entity is placed (`pipeline::occupied_port`).
+    report_checked(checked, 0.0, "Resolving container item ports")?;
     meshes.extend(extract_root_item_port_meshes(&inner, &name, container_transform, root_item_port_reference_candidates));
     if let Some((_, descriptor)) = read_root_container_xml(&inner, &name) {
         light_anchor::assign_item_port_positions(
@@ -357,6 +379,7 @@ pub fn load_interior_from_socpak(
         );
     }
 
+    report_checked(checked, 0.0, "Resolving environment probes")?;
     environment_probe::attach_cubes(&mut environment_probes, &inner, &p4k_path);
 
     Ok(InteriorPayload {
@@ -391,6 +414,7 @@ pub(crate) fn load_interior_tree_from_socpak_filtered_with_progress<F>(
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
     path_filter: Option<&HashSet<String>>,
     progress: &mut F,
+    checked: Option<&Progress>,
 ) -> Result<Vec<InteriorPayload>, Error>
 where
     F: FnMut(SocpakTreeProgress),
@@ -411,6 +435,7 @@ where
         &mut containers_loaded,
         path_filter,
         progress,
+        checked,
     )?;
     Ok(payloads)
 }
@@ -516,6 +541,7 @@ fn collect_interior_tree_from_socpak<F>(
     containers_loaded: &mut usize,
     path_filter: Option<&HashSet<String>>,
     progress: &mut F,
+    checked: Option<&Progress>,
 ) -> Result<(), Error>
 where
     F: FnMut(SocpakTreeProgress),
@@ -536,18 +562,20 @@ where
         stage: "Opening socpak archive".to_string(),
     });
 
-    let payload = load_interior_from_socpak(
+    let payload = load_interior_from_socpak_checked(
         p4k,
         socpak_path,
         container_transform,
         non_item_port_transform_delta,
         root_item_port_reference_candidates,
+        checked,
     )?;
     *containers_loaded += 1;
     let mesh_count = payload.meshes.len();
     let light_count = payload.lights.len();
     payloads.push(payload);
 
+    report_checked(checked, 0.0, "Reading child container manifest")?;
     let child_refs = merge_child_refs(inline_children, read_child_socpak_refs(p4k, socpak_path)?);
     progress(SocpakTreeProgress {
         socpak_path: socpak_path.to_string(),
@@ -591,6 +619,7 @@ where
             containers_loaded,
             path_filter,
             progress,
+            checked,
         )?;
     }
 

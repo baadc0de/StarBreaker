@@ -373,7 +373,7 @@ pub fn assemble_glb_with_loadout_with_progress(
     );
 
     let mut preloaded_interior_meshes = if opts.kind == ExportKind::Bundled {
-        preload_interior_meshes(&loaded_interiors, p4k, &child_opts)
+        preload_interior_meshes(&loaded_interiors, p4k, &child_opts, None)?
     } else {
         Vec::new()
     };

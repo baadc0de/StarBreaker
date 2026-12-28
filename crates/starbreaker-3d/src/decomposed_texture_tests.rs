@@ -176,9 +176,9 @@ fn smoothness_ref_and_prewarm_do_not_decode_or_encode_png() {
         "Data/Test/synthetic.cgf".into(),
     )];
     let (png, _, ddna_sources) =
-        prewarm_decomposed_textures(p4k, &assets, 0, TextureContainer::Dds, None, Default::default());
+        prewarm_decomposed_textures(p4k, &assets, 0, TextureContainer::Dds, None, Default::default(), None).unwrap();
     assert!(png.is_empty());
-    let mut rough = prewarm_decomposed_roughness(p4k, &ddna_sources, 0, TextureContainer::Dds);
+    let mut rough = prewarm_decomposed_roughness(p4k, &ddna_sources, 0, TextureContainer::Dds, None).unwrap();
     let loaded = rough.get(source).unwrap().as_ref().unwrap();
     assert!(loaded.png.is_empty());
     assert!(loaded.smoothness_mean.is_none());

@@ -14,6 +14,7 @@
 use crate::socpak::light_component::LightResolver;
 use std::str::FromStr;
 
+use starbreaker_common::progress::{Progress, report_checked};
 use starbreaker_datacore::database::Database;
 use starbreaker_datacore::query::value::Value;
 use starbreaker_datacore::types::Record;
@@ -197,6 +198,7 @@ pub(crate) fn load_interiors(
             reference_candidates,
             opts.socpak_path_filter.as_ref(),
             &mut |_| {},
+            None,
         ) {
             Ok(mut tree_payloads) => {
                 apply_root_container_parenting(
@@ -566,6 +568,7 @@ pub(crate) fn load_child_interiors(
                     std::slice::from_ref(&container_transform),
                     path_filter,
                     &mut |_| {},
+                    None,
                 ) {
                     Ok(mut tree_payloads) => {
                         let (parent_entity_name, parent_node_name) = child_interior_parent_target(
@@ -738,6 +741,20 @@ pub(crate) fn build_interiors_from_payloads(
     light_resolver: &mut LightResolver<'_, '_>,
     vehicle: Option<&[crate::types::ResolvedNode]>,
 ) -> LoadedInteriors {
+    build_interiors_from_payloads_checked(db, p4k, payloads, include_lights, lod_level, light_resolver, vehicle, None)
+        .expect("no cancellation without a progress observer")
+}
+
+pub(crate) fn build_interiors_from_payloads_checked(
+    db: &Database,
+    p4k: &MappedP4k,
+    payloads: &[crate::types::InteriorPayload],
+    include_lights: bool,
+    lod_level: u32,
+    light_resolver: &mut LightResolver<'_, '_>,
+    vehicle: Option<&[crate::types::ResolvedNode]>,
+    progress: Option<&Progress>,
+) -> Result<LoadedInteriors, Error> {
     use std::collections::{HashMap, HashSet};
 
     let guid_geom_compiled = db.compile_rooted::<String>(
@@ -763,7 +780,9 @@ pub(crate) fn build_interiors_from_payloads(
     let mut ladder_motion = None;
     let mut fog_defaults = crate::socpak::fog_volume::ClassDefaults::default();
 
-    for payload in payloads {
+    for (index, payload) in payloads.iter().enumerate() {
+        let fraction = index as f32 / payloads.len() as f32;
+        report_checked(progress, fraction, "Building interiors")?;
         log::debug!(
             "  {} → {} meshes, {} lights",
             payload.name,
@@ -782,6 +801,7 @@ pub(crate) fn build_interiors_from_payloads(
         // Root item ports occupied by a placed `.soc` entity (see `occupied_port`).
         let mut placed_ports: HashSet<String> = HashSet::new();
         for im in &payload.meshes {
+            report_checked(progress, fraction, "Resolving interior placements")?;
             if occupied_port(im, &placed_ports) {
                 log::debug!("  item port {:?} is its placed .soc entity; not placed again", im.entity.tile_port_name);
                 continue;
@@ -971,6 +991,7 @@ pub(crate) fn build_interiors_from_payloads(
         prune_colocated_standard_canvas_overlays(&mut placements);
         inherit_colocated_ui_rotations(&mut placements);
         let placed: HashSet<String> = placements.iter().filter_map(|p| p.identity.entity_id.clone()).collect();
+        report_checked(progress, fraction, "Resolving interior interactions")?;
         let (entities, lifts) = super::lifts::resolve_container(
             &mut interaction_resolver,
             Some(p4k),
@@ -1034,11 +1055,11 @@ pub(crate) fn build_interiors_from_payloads(
         container_data.len()
     );
 
-    LoadedInteriors {
+    Ok(LoadedInteriors {
         unique_cgfs,
         containers: container_data,
         promoted: Vec::new(),
-    }
+    })
 }
 
 /// Root container `ItemPort`s describe the entities attached to them. A port whose occupant (the `.soc` entity naming it
@@ -1678,15 +1699,17 @@ pub(crate) fn preload_interior_meshes(
     interiors: &LoadedInteriors,
     p4k: &MappedP4k,
     opts: &ExportOptions,
-) -> Vec<Option<InteriorMeshAsset>> {
+    progress: Option<&Progress>,
+) -> Result<Vec<Option<InteriorMeshAsset>>, Error> {
     use rayon::prelude::*;
 
     interiors
         .unique_cgfs
         .par_iter()
         .map(|entry| {
+            report_checked(progress, 0.0, "Loading interior meshes")?;
             let mut png_cache = PngCache::new();
-            load_interior_mesh_asset(p4k, entry, opts, &mut png_cache)
+            Ok(load_interior_mesh_asset(p4k, entry, opts, &mut png_cache))
         })
         .collect()
 }

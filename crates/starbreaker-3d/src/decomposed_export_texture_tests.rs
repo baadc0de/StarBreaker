@@ -238,7 +238,7 @@ fn a_promoted_interior_child_is_loaded_without_its_textures() {
                 ..Default::default()
             };
             BUNDLED_TEXTURE_LOADS.set(0);
-            let children = extract_animated_interior_children(&db, &fixture.p4k, &mut interiors, &opts);
+            let children = extract_animated_interior_children(&db, &fixture.p4k, &mut interiors, &opts, None).unwrap();
             assert!(interiors.containers[0].placements.is_empty(), "both placements became children");
             (children, BUNDLED_TEXTURE_LOADS.get())
         };

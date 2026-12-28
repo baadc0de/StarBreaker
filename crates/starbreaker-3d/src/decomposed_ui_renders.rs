@@ -369,7 +369,8 @@ pub(super) fn prerender_ui_bindings(
     loc_data: &crate::ui_pipeline::UiLocData,
     defaults_registry: &starbreaker_ui::DefaultValueRegistry,
     ship_data: &crate::ui_pipeline::UiShipData,
-) -> UiRenders {
+    progress: Option<&super::Progress>,
+) -> Result<UiRenders, super::Error> {
     let mut out = UiRenders::default();
     // One representative binding per unique key (first wins; any is equivalent), and stems in binding order.
     let mut representatives: Vec<(UiRenderKey, &UiBinding)> = Vec::new();
@@ -405,9 +406,10 @@ pub(super) fn prerender_ui_bindings(
         }
     }
     let hover_tag = crate::ui_pipeline::hover_tag_id(db);
-    let render = |jobs: &[(UiRenderKey, &UiBinding, Vec<(String, String)>)]| -> Vec<_> {
+    let render = |jobs: &[(UiRenderKey, &UiBinding, Vec<(String, String)>)]| -> Result<Vec<_>, super::Error> {
         jobs.par_iter()
             .map(|(key, binding, states)| {
+                super::report_progress(progress, 0.0, "Rendering package screens")?;
                 let pins: Vec<(&str, &str)> = states.iter().map(|(t, s)| (t.as_str(), s.as_str())).collect();
                 let hovered = key.hovered.as_deref().zip(hover_tag.as_deref());
                 let result = crate::ui_pipeline::render_ui_binding(
@@ -423,13 +425,13 @@ pub(super) fn prerender_ui_bindings(
                     Some(defaults_registry),
                     Some(root_entity_name),
                 );
-                (key.clone(), result)
+                Ok((key.clone(), result))
             })
             .collect()
     };
     let defaults = jobs.iter().filter(|(_, _, s)| s.is_empty()).count();
     let singles = jobs.len() - defaults;
-    out.renders = render(&jobs).into_iter().collect();
+    out.renders = render(&jobs)?.into_iter().collect();
     // Then every pair of states of two bound types; the pairs the canvas cannot tell apart share one render.
     let mut pair_jobs: Vec<(UiRenderKey, &UiBinding, Vec<(String, String)>)> = Vec::new();
     let mut pair_count = 0;
@@ -463,11 +465,11 @@ pub(super) fn prerender_ui_bindings(
         "[ui] renders: {defaults} default, {singles} single-state, {} state-pair (for {pair_count} pairs)",
         pair_jobs.len()
     );
-    out.renders.extend(render(&pair_jobs));
+    out.renders.extend(render(&pair_jobs)?);
     // Then each written render with the cursor on each of its buttons (the engine's hover tag on that node).
     if hover_tag.is_none() {
         log::warn!("[ui] the tag database has no UI.Style.__Internal.hover tag: no hover renders");
-        return out;
+        return Ok(out);
     }
     let mut hover_jobs: Vec<(UiRenderKey, &UiBinding, Vec<(String, String)>)> = Vec::new();
     // Only the panels a player operates (the consumer shows hover there; a cockpit MFD's dozens of pips would multiply
@@ -489,8 +491,8 @@ pub(super) fn prerender_ui_bindings(
         }
     }
     log::info!("[ui] renders: {} hover", hover_jobs.len());
-    out.renders.extend(render(&hover_jobs));
-    out
+    out.renders.extend(render(&hover_jobs)?);
+    Ok(out)
 }
 
 #[cfg(test)]

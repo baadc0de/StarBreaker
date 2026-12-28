@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use rayon::prelude::*;
-use starbreaker_common::progress::{report as report_progress, Progress};
+use starbreaker_common::progress::{report_checked as report_progress, Progress};
 use starbreaker_datacore::Database;
 use starbreaker_p4k::MappedP4k;
 use starbreaker_blend::{
@@ -932,6 +932,7 @@ pub fn write_decomposed_export_blend(
 
     let total_start = Instant::now();
     let mut phase_start = Instant::now();
+    report_progress(progress, 0.0, "Preparing package assets")?;
     // Phase 1: Extract mesh data from input children BEFORE calling write_decomposed_export.
     // Key by the exact final .blend mesh asset path; loose entity-name matching is not
     // stable enough for similarly named ship parts.
@@ -966,6 +967,7 @@ pub fn write_decomposed_export_blend(
     );
     
     for child in &input.children {
+        report_progress(progress, 0.0, "Preparing child meshes")?;
         let mesh_asset = crate::decomposed::mesh_asset_relative_path(
             p4k,
             &child.geometry_path,
@@ -1031,7 +1033,7 @@ pub fn write_decomposed_export_blend(
         ..opts.clone()
     };
     let preload_start = Instant::now();
-    let preloaded_interior_meshes = preload_interior_meshes(&input.interiors, p4k, &interior_mesh_opts);
+    let preloaded_interior_meshes = preload_interior_meshes(&input.interiors, p4k, &interior_mesh_opts, progress)?;
     log::info!(
         "[timing][blend] preload_interior_meshes: {:.2}s ({} unique cgfs)",
         preload_start.elapsed().as_secs_f32(),
@@ -1083,6 +1085,7 @@ pub fn write_decomposed_export_blend(
         }
     }
     for entry in &input.interiors.unique_cgfs {
+        report_progress(progress, 0.0, "Collecting interior materials")?;
         let lookup_key = crate::decomposed::interior_asset_lookup_key(
             &entry.cgf_path,
             entry.material_path.as_deref(),
@@ -1115,7 +1118,8 @@ pub fn write_decomposed_export_blend(
                 let path = super::datacore_path_to_p4k(material.source_path.as_deref()?).to_ascii_lowercase();
                 Some((path, Some(std::sync::Arc::new(material.clone()))))
             }).collect(),
-        );
+            progress,
+        )?;
     log::info!(
         "[timing][blend] prewarm_textures: {:.2}s ({} assets, {} cached, {} mtl)",
         prewarm_start.elapsed().as_secs_f32(),
@@ -1125,7 +1129,9 @@ pub fn write_decomposed_export_blend(
     );
     let prewarm_rough_start = Instant::now();
     let prewarmed_roughness_cache =
-        crate::decomposed::prewarm_decomposed_roughness(p4k, &prewarm_ddna_sources, opts.texture_mip, opts.texture_container);
+        crate::decomposed::prewarm_decomposed_roughness(
+            p4k, &prewarm_ddna_sources, opts.texture_mip, opts.texture_container, progress,
+        )?;
     log::info!(
         "[timing][blend] prewarm_roughness: {:.2}s ({} sources)",
         prewarm_rough_start.elapsed().as_secs_f32(),
@@ -1170,7 +1176,7 @@ pub fn write_decomposed_export_blend(
         Some(loaded)
     };
 
-    report_progress(progress, 0.0, "Generating decomposed export with .blend mesh files");
+    report_progress(progress, 0.0, "Generating decomposed export with .blend mesh files")?;
     let base_progress = progress.map(|progress| progress.sub(0.0, BASE_DECOMPOSED_END));
 
     // Generate package manifests, sidecars, textures, palettes, and the reusable
@@ -1194,7 +1200,7 @@ pub fn write_decomposed_export_blend(
     // below schedules every scene mesh, which would otherwise overwrite GLBs
     // with compressed Blend payloads and add a redundant scene.blend.
     if opts.format != crate::ExportFormat::Blend {
-        report_progress(progress, 1.0, "Export complete");
+        report_progress(progress, 1.0, "Export complete")?;
         return Ok(base_export);
     }
     let streamed_paths = base_export.streamed_paths.clone();
@@ -1220,7 +1226,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[blend-debug] Extracted {} light projector texture paths", light_projector_texture_map.len());
 
     // Phase 4: Collect vertex groups for all meshes BEFORE creating .blend files
-    report_progress(progress, DECAL_GROUPS_START, "Collecting decal vertex groups from meshes");
+    report_progress(progress, DECAL_GROUPS_START, "Collecting decal vertex groups from meshes")?;
     
     let mut mesh_vertex_groups: HashMap<String, Vec<VertexGroup>> = HashMap::new();
     
@@ -1264,7 +1270,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[timing][blend] collect_decal_vertex_groups: {:.2}s", phase_start.elapsed().as_secs_f32());
     phase_start = Instant::now();
 
-    report_progress(progress, NATIVE_BLEND_ASSETS_START, "Writing native .blend mesh assets with real geometry");
+    report_progress(progress, NATIVE_BLEND_ASSETS_START, "Writing native .blend mesh assets with real geometry")?;
 
     // Populate native .blend mesh asset payloads with real geometry.
     let mut blend_files = Vec::new();
@@ -1596,7 +1602,7 @@ pub fn write_decomposed_export_blend(
     let custom_normal_mesh_refs = mesh_refs_where(|mesh_ref| mesh_ref.has_custom_normals);
 
     // Phase 3: Create scene.blend with lights and empties
-    report_progress(progress, SCENE_BLEND_START, "Creating scene.blend with linked mesh instances");
+    report_progress(progress, SCENE_BLEND_START, "Creating scene.blend with linked mesh instances")?;
     
     // Create scene.blend with properly linked mesh instances and lights
     // Library paths are relative to scene.blend location, which is in Packages/{package}/
@@ -1644,7 +1650,7 @@ pub fn write_decomposed_export_blend(
     log::info!("[timing][blend] final_file_assembly: {:.2}s", phase_start.elapsed().as_secs_f32());
     log::info!("[timing][blend] total: {:.2}s", total_start.elapsed().as_secs_f32());
 
-    report_progress(progress, 1.0, "Export complete");
+    report_progress(progress, 1.0, "Export complete")?;
 
     Ok(DecomposedExport { files: all_files, streamed_paths })
 }
@@ -2787,7 +2793,7 @@ fn build_native_blend_assets(
                     progress,
                     progress_from + progress_range * fraction,
                     "Writing native .blend mesh assets with real geometry",
-                );
+                )?;
                 Ok(built)
             })
             .collect();
@@ -2811,7 +2817,7 @@ fn build_native_blend_assets(
                     progress,
                     progress_from + progress_range * fraction,
                     "Writing native .blend mesh assets with real geometry",
-                );
+                )?;
                 Ok(built)
             })
             .collect()
