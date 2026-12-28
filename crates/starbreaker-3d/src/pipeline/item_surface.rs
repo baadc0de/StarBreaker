@@ -47,10 +47,6 @@ pub(crate) struct SurfaceTypes {
 }
 
 impl SurfaceTypes {
-    pub(crate) fn default_type(&self) -> &str {
-        &self.default.surface_type
-    }
-
     /// The row of `name` in any case; the default row for an empty or unknown one.
     fn get(&self, name: &str) -> &ItemSurface {
         self.rows.get(&name.to_ascii_lowercase()).unwrap_or(&self.default)

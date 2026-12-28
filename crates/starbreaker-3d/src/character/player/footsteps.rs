@@ -1,11 +1,12 @@
 //! Resolve a player's equipped footstep definition and enumerate its audio triggers.
 
 use super::{loadouts::Item, ports::query, xml::{Result, error}};
-use crate::pipeline::item_surface::read_surface_types;
 use serde_json::{Value, json};
 use starbreaker_common::CigGuid;
 use starbreaker_datacore::{loadout::EntityIndex, query::record_json::record_json, types::Record};
-use starbreaker_p4k::MappedP4k;
+
+// StarCitizen.exe 4.10.201.48085 sub_145afcd70 and sub_145b2a080 use this row when the material has no foley mapping.
+const FALLBACK_SURFACE: &str = "metal_dense";
 
 const ITEM_BINDINGS: &[(&str, &str)] = &[
     ("SCItemSuitArmorParams", "automaticFootstepDef"),
@@ -23,7 +24,7 @@ pub(crate) fn triggers(definition: &Value) -> impl Iterator<Item = &str> {
         .filter(|trigger| !trigger.is_empty())
 }
 
-pub(super) fn of(p4k: &MappedP4k, index: &EntityIndex, player: &Record, kit: &Item) -> Result<Value> {
+pub(super) fn of(index: &EntityIndex, player: &Record, kit: &Item) -> Result<Value> {
     let db = index.db;
     if db.struct_index_by_name("FoleyFootstepDefinition").is_none() {
         return Ok(Value::Null);
@@ -66,8 +67,7 @@ pub(super) fn of(p4k: &MappedP4k, index: &EntityIndex, player: &Record, kit: &It
     definition["footBones"] = json!(names);
     definition["definition"] = definition["__record_name"].take();
     definition["item"] = json!(item);
-    let surface_types = read_surface_types(p4k).map_err(|failure| error(failure.to_string()))?;
-    definition["default_surface"] = json!(surface_types.default_type());
+    definition["default_surface"] = json!(FALLBACK_SURFACE);
     Ok(definition)
 }
 

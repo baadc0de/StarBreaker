@@ -149,7 +149,7 @@ pub fn export_player_with_shader_graphs(
     scene["player"] = json!({"gender":request.gender.to_ascii_lowercase(),"loadout":loadout,"skeleton":skeleton,"hand_ports":hand_ports,
         "camera_bone":PLAYER_CAMERA_BONE,"root_motion_bone":bones.iter().find(|b|b.parent_index.is_none()).ok_or_else(||error("root joint missing"))?.name,
         "weapon_selection":request.weapons,"spare_attachments":request.spare_attachments,"weapons":weapons,"flashlights":flashlights,"motion":motion,"blend_spaces":spaces,"diagnostics":diagnostics});
-    scene["player"]["footsteps"] = super::footsteps::of(p4k, &idx, player, &tree)?;
+    scene["player"]["footsteps"] = super::footsteps::of(&idx, player, &tree)?;
     if scene["player"]["footsteps"].is_object() {
         scene["player"]["footsteps"]["jump_landings"] = super::jump_landing_audio::of(p4k, db, player, &controller)?;
     }
