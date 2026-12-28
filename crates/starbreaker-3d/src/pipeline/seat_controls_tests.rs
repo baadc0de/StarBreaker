@@ -2,6 +2,20 @@
 use super::*;
 
 #[test]
+fn a_seat_with_usable_controls_and_no_user_definition_has_no_flight_grant() {
+    let xml = crate::test_xml::encode(r#"<Vehicle><Parts>
+        <Part name="seat"><ItemPort><Types><Type type="Seat"/></Types>
+            <ControllerDef><UsableDef/></ControllerDef></ItemPort></Part>
+        <Part name="unclassified"><ItemPort><Types><Type type="Seat"/></Types></ItemPort></Part>
+    </Parts></Vehicle>"#);
+    let xml = starbreaker_cryxml::from_bytes(&xml).unwrap();
+    let mut ports = BTreeMap::new();
+    collect(&xml, xml.root(), &mut ports);
+    assert_eq!(route(&ports, "seat").can_drive, Some(false));
+    assert_eq!(route(&ports, "unclassified").can_drive, None);
+}
+
+#[test]
 fn seat_role_is_from_flight_priority_and_dashboard_follows_usable_tags() {
     let xml = crate::test_xml::encode(
         r#"<Vehicle><Parts>

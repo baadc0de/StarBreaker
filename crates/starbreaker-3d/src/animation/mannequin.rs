@@ -3,7 +3,7 @@
 //! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
 //! (`scope_defs`: context, layer, tags), read by `read_controller_scopes`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::matching::{clip_name_lookup_keys, parse_f32_attr, split_tag_list};
 use super::scopes::{ControllerScopes, assign_option_scopes};
@@ -39,6 +39,16 @@ pub fn annotate_animation_fragments_json(
     }
 
     Ok(())
+}
+
+pub(super) fn requested_animation_names(
+    p4k: &starbreaker_p4k::MappedP4k,
+    source: &AnimationControllerSource,
+) -> Result<BTreeSet<String>, Error> {
+    let fragments = read_mannequin_fragments(p4k, source)?;
+    Ok(fragments.iter().filter_map(|fragment| fragment["animations"].as_array()).flatten()
+        .filter_map(|animation| animation["name"].as_str().map(str::to_owned))
+        .collect())
 }
 
 fn read_mannequin_fragments_by_clip(
