@@ -4140,56 +4140,16 @@ fn generated_ui_binding_record(
     };
     match render_result {
         Ok(render) => {
-            let png_bytes = render.png;
             binding.image_size_px = Some(render.size_px);
-            binding.buttons = render.buttons;
+            binding.buttons = render.buttons.clone();
             let stem = render_cache.stem(&key, &binding);
             let export_path =
                 generated_ui_binding_path_for_stem(root_entity_name, root_geometry_path, root_manufacturer_id, &stem);
-            // The owner's other states the canvas shows (one state type away from the default; I1-3): a render that
-            // equals the default shows nothing the default does not, and is not written. Then the pairs of states
-            // (C2 fixes): a pair is written only when it shows something neither the default nor any single state
-            // render shows.
-            let mut file_record = Vec::new();
-            let mut single_pngs: Vec<Vec<u8>> = Vec::new();
-            let singles = render_cache.states.get(&key).into_iter().flatten().map(|state| vec![state.clone()]);
-            let pairs = render_cache.pairs.get(&key).into_iter().flatten().map(|pair| pair.to_vec());
-            for pins in singles.chain(pairs) {
-                let pin_refs: Vec<(&str, &str)> = pins.iter().map(|(t, s)| (t.as_str(), s.as_str())).collect();
-                let state_key = ui_render_key(&binding, &pin_refs);
-                let label = || pins.iter().map(|(t, s)| format!("{t}.{s}")).collect::<Vec<_>>().join("+");
-                match render_cache.render(&state_key) {
-                    Some(Ok(state_render)) => {
-                        let state_png = &state_render.png;
-                        let single = pins.len() == 1;
-                        if single {
-                            single_pngs.push(state_png.clone());
-                        }
-                        if *state_png == png_bytes || (!single && single_pngs.contains(state_png)) {
-                            continue;
-                        }
-                        let path = generated_ui_binding_path_for_stem(
-                            root_entity_name,
-                            root_geometry_path,
-                            root_manufacturer_id,
-                            &render_cache.state_stem(&state_key, &stem, &pins),
-                        );
-                        file_record.push((path.clone(), state_png.clone()));
-                        binding.state_images.push(crate::types::UiStateImage::new(
-                            &pins,
-                            path,
-                            &state_render.buttons,
-                            &binding.buttons,
-                        ));
-                    }
-                    Some(Err(e)) => log::warn!(
-                        "ui render failed for {:?} state {}: {e}",
-                        binding.helper_name.as_deref().unwrap_or(&binding.source_entity_name),
-                        label()
-                    ),
-                    None => {}
-                }
-            }
+            // The owner's other states the canvas shows (one state type away from the default; I1-3), then the pairs of
+            // states (C2 fixes).
+            let path_of = |stem: &str| generated_ui_binding_path_for_stem(root_entity_name, root_geometry_path, root_manufacturer_id, stem);
+            let (state_images, mut file_record) = render_cache.state_images(&key, &binding, &render, &export_path, path_of);
+            binding.state_images = state_images;
             // The renders with the cursor on each button of the default and of each state image written (a hover that
             // changes nothing on that image is not written).
             let mut written: Vec<(Vec<(String, String)>, UiRenderKey)> = vec![(Vec::new(), key.clone())];
@@ -4204,8 +4164,7 @@ fn generated_ui_binding_record(
                     match render_cache.render(hover_key) {
                         Some(Ok(hover)) if hover.png != base.png => {
                             let Some(stem) = render_cache.hover_stem(hover_key) else { continue };
-                            let path =
-                                generated_ui_binding_path_for_stem(root_entity_name, root_geometry_path, root_manufacturer_id, stem);
+                            let path = path_of(stem);
                             file_record.push((path.clone(), hover.png.clone()));
                             binding.hover_images.push(crate::types::UiHoverImage {
                                 node: node.clone(),
@@ -4224,7 +4183,7 @@ fn generated_ui_binding_record(
                     }
                 }
             }
-            file_record.insert(0, (export_path.clone(), png_bytes));
+            file_record.insert(0, (export_path.clone(), render.png));
             binding.generated_image_path = Some(export_path);
             binding.generated_context_manifest_path = Some(scene_manifest_path.to_string());
             let selected_style_source = root_manufacturer_id
