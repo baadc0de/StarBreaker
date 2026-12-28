@@ -3894,6 +3894,7 @@ The additive top-level `player` object is:
     overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
+          limbs: [{handle, solver, root, end_effector}],
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
           grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint},
     breathing: {style: AudioBreathStyle, shoulder_joint,
@@ -3973,6 +3974,7 @@ to its middle one, on top of the pose below), `override` or `excluded`; `skip_in
 joints are left alone by a look pose. `direction_joint` is the joint whose forward axis is
 the direction a pose of the clip stands for; the last `head_joints` joints up to it share what is still
 missing to the wanted direction. `aim_poses.layer` is the component's `aimIKLayer`.
+`limbs` is the body's `LimbIK_Definition` from its skeleton parameters.
 `ik_targets` are the animation-driven limb solutions in their order of evaluation: the
 limb from `root` to `end_effector` goes to the joint `target` by the weight that the joint
 `weight` carries (its position's native X). `grips` name the targets that a held weapon
@@ -4248,6 +4250,19 @@ interaction's display name when the point authors a nonempty localization key.
 `seat` describes an `SCItemSeatParams` child. It includes its class,
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
+`seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
+`{limb, bone, blend_time, align_end_effector, is_foot}` entries. The bone belongs to the
+child that declares the binding. The limb handle resolves against `player.motion.rig.limbs`.
+`is_foot` identifies the paired ankle and heel IK chains in the player skeletons and their
+`.chrparams`. An older seat entry carries the limb and bone alone.
+
+`seat_joint_controls` carries linear player-input curves on a child with actor
+IK targets. Each curve names its joint, variable and native axis (0 to 2 for X to Z),
+plus whether it drives rotation or translation. It carries the input endpoints
+(`from_start`, `from_end`), output endpoints (`to_start`, `to_end`, in degrees
+or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
+`interpolation` type and `time` in seconds.
+
 `attachment.type` selects the named helper on the seat item (`Seat`) or its
 host (`Host`). The immediate port owner supplies `can_drive` through the
 user FlightController priority group, including on an attached vehicle.
@@ -4278,11 +4293,16 @@ dependencies. Clip names are requested as a deduplicated, case-insensitive set.
 ### Interior ladder placements
 
 An interior placement whose entity class has `LadderComponentParams` can carry a `ladder` object.
-`definition` holds the class component with scalar overrides from that .soc placement applied.
-`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed walk
-mount, manually sampled climb and supported dismount fragments selected from the player's third-person
-Mannequin database. Action layers use the same animation, timing and procedural metadata as the seat
-records. Clients can request the referenced body clips using the separate player-clip archive.
+`definition` holds the class component with scalar settings, mount radii and middle access points overridden by the .soc placement.
+`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed end and
+middle mounts, climb, look, slide and dismount fragments selected from the player's third-person
+Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,
+loop and `SlideEnterFinished` event. The separate `slide_loop` row references the subsequent cyclic
+clip so clients can request it through the same clip list as the other actions. The look rows are
+manually sampled, like the climb loop. `jump_launch` selects the back-hop sample of the unarmed
+`MotionJumpV2` blend space. `jump_fall` carries the cyclic `MotionFallV2` post-jump pose.
+Action layers use the same animation, timing and procedural
+metadata as the seat records. Clients request the body clips using the separate player-clip archive.
 
 ### Preserved authored projectors (WOR-1064)
 

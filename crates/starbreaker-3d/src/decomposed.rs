@@ -2920,6 +2920,8 @@ fn scene_instance_fields_json(instance: &SceneInstanceRecord) -> serde_json::Val
         "interaction_points": instance.seat_data.interaction_points,
         "seat": instance.seat_data.seat,
         "seat_access": instance.seat_data.access,
+        "actor_iks": instance.seat_data.actor_iks,
+        "seat_joint_controls": instance.seat_data.joint_controls,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }
