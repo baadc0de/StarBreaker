@@ -101,7 +101,7 @@ fn catalogue_from_sources(
             .ok()
             .and_then(|data| crate::skeleton::parse_rig_node_names(&data))
             .unwrap_or_default();
-        let values = read_source_clips(p4k, &source, true);
+        let values = read_source_clips(p4k, &source, true, controller.as_ref());
         if names.is_empty() && values.is_none() {
             continue;
         }

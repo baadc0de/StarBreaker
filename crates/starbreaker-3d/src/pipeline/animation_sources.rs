@@ -74,7 +74,7 @@ pub(crate) fn discover_animation_sources(
     }
     if opts.include_interior {
         let mut lights = crate::socpak::light_component::LightResolver::new(db);
-        let interiors = load_interiors(db, p4k, record, opts, &mut lights);
+        let interiors = load_interiors(db, p4k, record, opts, &mut lights, None);
         let by_geometry = interior_controllers_by_geometry(db, record, &interiors);
         for entry in interiors.unique_cgfs {
             let controller = entry.animation_controller.or_else(|| {

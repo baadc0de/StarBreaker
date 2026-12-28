@@ -68,12 +68,15 @@ pub(crate) fn read_source_clips(
     p4k: &MappedP4k,
     source: &RigSource,
     endpoints: bool,
+    root_controller: Option<&super::AnimationControllerSource>,
 ) -> Option<Vec<Value>> {
+    let controller = source.controller.as_ref().or_else(|| if source.is_root { root_controller } else { None });
     match super::extraction::extract_skeleton_json(
         p4k,
         &source.skeleton_path,
         source.is_root,
         endpoints,
+        controller,
     ) {
         Ok(Some(Value::Array(mut clips))) => {
             if let Some(controller) = &source.controller {
