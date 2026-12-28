@@ -17,9 +17,16 @@ const ROOT_TAG: &str = "21788313-6aff-45b4-a3ad-fdc62b1cf849";
 const ICON_TAG: &str = "91fd1afb-05f3-4736-bfbe-704b9e16fef1";
 const SELECTED_TAG: &str = "797684dc-56d9-452f-9496-e0b7a2ae8dac";
 const PANEL_URL: &str = "file://./test_light_control.json";
+const PALETTE_URL: &str = "file://./s_test_palette.json";
 
 fn number(field: &str, value: f64) -> serde_json::Value {
     serde_json::json!({"_Type_": "BuildingBlocks_FieldModifierNumber", "field": field, "value": value})
+}
+
+/// `WidthBehavior` and its like: the records name the field by the type of the `field` object.
+fn enumerated(field: &str, value: &str) -> serde_json::Value {
+    serde_json::json!({"_Type_": "BuildingBlocks_FieldModifierEnumerated",
+        "field": {"_Type_": format!("BuildingBlocks_FieldModifierEnumeratedType{field}"), "value": value}})
 }
 
 fn has_tag(tag: &str) -> serde_json::Value {
@@ -35,6 +42,13 @@ fn entry(name: &str, conditions: Vec<serde_json::Value>, modifiers: Vec<serde_js
 
 fn icon_entry(name: &str, modifiers: Vec<serde_json::Value>) -> serde_json::Value {
     entry(name, vec![has_tag(ICON_TAG)], modifiers)
+}
+
+/// The root of a button whose state is `Selected`.
+fn selected_root() -> Vec<serde_json::Value> {
+    vec![has_tag(ROOT_TAG), serde_json::json!({
+        "_Type_": "BuildingBlocks_StyleSelectorConditionParent", "conditions": [has_tag(SELECTED_TAG)]
+    })]
 }
 
 fn background(role: &str, alpha: f64) -> serde_json::Value {
@@ -90,14 +104,17 @@ fn fetch(path: &str) -> Result<serde_json::Value, String> {
                 row("OnLightsButton", 2), row("AuxLightsButton", 3)
             ],
             "operations": operations,
+            "embeddedStyles": [entry("Embedded Selected", selected_root(), vec![number("PaddingTop", 9.0)])],
             "defaultStyles": {"sharedStyles": null, "entries": [
-                entry("Root", vec![has_tag(ROOT_TAG)], vec![background("Background", 1.0)]),
-                entry("Root Selected", vec![has_tag(ROOT_TAG), serde_json::json!({
-                    "_Type_": "BuildingBlocks_StyleSelectorConditionParent", "conditions": [has_tag(SELECTED_TAG)]
-                })], vec![background("Selected", 0.5)]),
+                entry("Root", vec![has_tag(ROOT_TAG)], vec![background("Background", 1.0), number("PaddingTop", 4.0), number("PaddingBottom", 4.0)]),
+                entry("Root Selected", selected_root(), vec![background("Selected", 0.5), number("PaddingLeft", 9.0)]),
+                entry("Root Last", vec![has_tag(ROOT_TAG)], vec![number("PaddingLeft", 4.0)]),
                 icon_entry("IconWidgetInstance", vec![number("SizeY", 0.55)])
             ]}
         })))
+    } else if path == PALETTE_URL {
+        let slots: Vec<_> = (0..17).map(|i| serde_json::json!({"color": {"r": f64::from(i) / 32.0, "g": 0.0, "b": 0.0, "a": 1.0}})).collect();
+        Ok(serde_json::json!({"_RecordValue_": {"colorStyles": slots}}))
     } else if path == tag_database_path() {
         Ok(serde_json::json!({"tags": [
             {"tagName": "canvas-proxy-root", "_RecordId_": ROOT_TAG},
@@ -125,7 +142,14 @@ fn fetch(path: &str) -> Result<serde_json::Value, String> {
 
 /// The panel while the lights are dimmed.
 fn panel_scene() -> BbScene {
+    panel_scene_in_style(None)
+}
+
+/// The same with a `style` record on the screen's canvas.
+fn panel_scene_in_style(style: Option<&str>) -> BbScene {
     let root = canvas("Screen_LightControl", serde_json::json!({
+        "style": style,
+        "embeddedStyles": [entry("Screen", vec![has_tag(ROOT_TAG)], vec![number("PaddingBottom", 7.0)])],
         "scene": [
             {"_Pointer_": "ptr:1", "_Type_": "BuildingBlocks_DisplayWidget", "name": "screen", "sizing": full_size()},
             {"_Pointer_": "ptr:2", "_Type_": "BuildingBlocks_WidgetCanvas", "name": "Canvas_LightControl",
@@ -137,6 +161,12 @@ fn panel_scene() -> BbScene {
     state.insert_path("state.lightswitchlow", crate::canvas::Value::Bool(true));
     resolve_canvas_graph_with_defaults_and_host_stage(&root, Some("test"), &fetch, None, None, &state, None, Some("s_test_env"))
         .expect("resolve")
+}
+
+/// The template's root in a row.
+fn row_root<'a>(scene: &'a BbScene, button: &str) -> &'a crate::bb_scene::BbNode {
+    let host = scene.nodes.values().find(|n| n.name == button).expect("the row").id;
+    scene.nodes.values().find(|n| n.name == "ComponentRoot" && n.parent == Some(host)).expect("its root")
 }
 
 fn icon(scene: &BbScene) -> &crate::bb_scene::BbNode {
@@ -178,6 +208,50 @@ fn the_selected_row_of_the_light_panel_shows_it() {
     };
     assert_eq!(look("OnLightsButton"), ("Background".to_string(), 1.0));
     assert_eq!(look("AuxLightsButton"), ("Selected".to_string(), 0.5));
+}
+
+/// An entry that waited for its state keeps its place in the canvas's styles: what stands after it, in its list or in the
+/// one applied after that, still has the field. `LightControl_Component` lists the selected icon's colour before every
+/// icon's. Those are not applied a second time: the parent's parameters may have changed the tags that they ask for.
+#[test]
+fn a_late_entry_keeps_its_place_among_the_styles_of_its_canvas() {
+    let scene = panel_scene();
+    for button in ["OnLightsButton", "AuxLightsButton"] {
+        let root = row_root(&scene, button);
+        assert_eq!((root.padding.left, root.padding.top), (4.0, 4.0), "{button}");
+        let applied = root.raw["__AppliedStyleEntries"].as_array().expect("entries");
+        assert_eq!(applied.iter().filter(|e| e["name"] == "Root Last").count(), 1, "{button}");
+    }
+}
+
+/// The places count within one canvas: any entry of the screen's stands over all of the panel's.
+#[test]
+fn a_canvas_overrides_the_ones_inside_it_whatever_the_place_of_its_entry() {
+    assert_eq!(row_root(&panel_scene(), "AuxLightsButton").padding.bottom, 7.0);
+}
+
+/// A late entry takes its colours from the same palette as the others of its canvas: the `style` record around it.
+#[test]
+fn a_late_entry_resolves_its_role_in_the_palette_of_its_canvas() {
+    let scene = panel_scene_in_style(Some(PALETTE_URL));
+    let fill = |button: &str| row_root(&scene, button).raw.get("BackgroundColor").cloned();
+    let slot = |slot: f64, alpha: f64| Some(serde_json::json!({"r": slot / 32.0, "g": 0.0, "b": 0.0, "a": alpha}));
+    assert_eq!(fill("OnLightsButton"), slot(9.0, 1.0), "Background");
+    assert_eq!(fill("AuxLightsButton"), slot(7.0, 0.5), "Selected");
+}
+
+/// A field that a canvas sets is that field only: with the icon's height rule set, its width rule is still the kit's.
+#[test]
+fn a_height_rule_of_the_canvas_leaves_the_width_rule_to_the_kit() {
+    let palette = serde_json::json!({});
+    let outer = [icon_entry("outer", vec![enumerated("HeightBehavior", "Fixed")])];
+    let kit = [icon_entry("kit", vec![enumerated("HeightBehavior", "Auto"), enumerated("WidthBehavior", "Auto")])];
+    let mut scene = panel_scene();
+    let sheets =
+        [StyleSheet::uniform(Tier::Brand, "outer", &palette, &outer), StyleSheet::uniform(Tier::StandardModule, "kit", &palette, &kit)];
+    crate::bb_style_engine::apply(&mut scene, &sheets, None);
+    let rule = |field: &str| icon(&scene).raw.get(field).and_then(|v| v.as_str()).map(str::to_owned);
+    assert_eq!((rule("WidthBehavior").as_deref(), rule("HeightBehavior").as_deref()), (Some("Auto"), Some("Fixed")));
 }
 
 /// Every style list of a canvas around the component outranks the kit, except the canvas's

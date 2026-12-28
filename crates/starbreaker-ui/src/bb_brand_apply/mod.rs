@@ -32,8 +32,13 @@ pub(crate) const STYLED_PARAMS_KEY: &str = "_StyledParams_";
 pub(crate) const BOUND_IS_ACTIVE_KEY: &str = "_BoundIsActive_";
 
 /// Raw object of the fields that the styles of a canvas around a node's own set on it (`"<modifier type>:<field>"` ->
-/// true): a kit sheet, which is part of the component's own canvas, leaves them alone ([`FieldRank`]).
+/// the place of the entry, [`ENTRY_PLACE_KEY`], else 0): a kit sheet, which is part of the component's own canvas, leaves
+/// them alone, and so does an entry that stands before the one which set the field ([`outranked`]).
 pub(crate) const HOST_STYLED_FIELDS_KEY: &str = "_HostStyledFields_";
+
+/// An entry's place in the order in which its canvas applies its lists, given to it by the resolver: an entry that waits
+/// for a state is applied after the ones that stand behind it.
+pub(crate) const ENTRY_PLACE_KEY: &str = "_Place_";
 
 /// Where a sheet stands to a widget standard's kit sheets. The game styles a node with its own canvas (a component
 /// template with its kit sheet is one) and then with each canvas around it, so an outer canvas's value stands
@@ -516,10 +521,10 @@ fn apply_entry_text_format_modifiers(
     };
     let mut sets_font_size = false;
     for modifier in modifiers {
-        if is_text_format_modifier(modifier) {
+        if is_text_format_modifier(modifier) && !outranked(node, modifier, entry, rank) {
             apply_modifier(modifier, node, palettes, loc_fetcher);
             if rank == FieldRank::Host {
-                record_host_styled_field(node, modifier);
+                record_host_styled_field(node, modifier, entry);
             }
             if serde_json::to_string(modifier)
                 .unwrap_or_default()
@@ -550,7 +555,7 @@ fn apply_entry_text_format_modifiers(
 /// styling authority for a custom shape's intrinsic fill, so their
 /// `BackgroundColor` modifier is skipped when the shape already carries an
 /// authored background colour (see `shared_background_override_suppressed`).
-/// `rank`: a component's own sheet leaves the fields its host canvases styled alone.
+/// `rank`: a component's own sheet leaves the fields its host canvases styled alone ([`outranked`]).
 ///
 /// `provenance_pass` (Some only under `SB_UI_STYLE_PROVENANCE=1`) records, for
 /// each modifier ACTUALLY applied, `node.raw["__StyleProvenance"][field] =
@@ -576,12 +581,12 @@ fn apply_entry_modifiers(
         if shared_tier && shared_background_override_suppressed(modifier, node) {
             continue;
         }
-        if rank == FieldRank::Component && host_styled_field(node, modifier) {
+        if outranked(node, modifier, entry, rank) {
             continue;
         }
         apply_modifier(modifier, node, palettes, loc_fetcher);
         if rank == FieldRank::Host {
-            record_host_styled_field(node, modifier);
+            record_host_styled_field(node, modifier, entry);
         }
         if let Some(pass) = provenance_pass
             && let Some(field) = provenance_field(modifier)
@@ -591,22 +596,42 @@ fn apply_entry_modifiers(
     }
 }
 
-/// What a modifier sets: its type and, where the type alone does not say it, its field.
+/// What a modifier sets, as [`apply_modifier`] reads it: the type and the field. An enumerated field (`WidthBehavior`,
+/// `HeightBehavior`) is an object that names it by its own type; a component's `ParamInputN` slots are counted per type.
 fn styled_field_key(modifier: &serde_json::Value) -> Option<String> {
-    let kind = modifier.get("_Type_")?.as_str()?.trim_start_matches("BuildingBlocks_FieldModifier");
-    Some(format!("{kind}:{}", modifier.get("field").and_then(|f| f.as_str()).unwrap_or_default()))
+    let (kind, field, _) = modifiers::modifier_parts(modifier)?;
+    Some(format!("{}:{field}", kind.trim_start_matches("BuildingBlocks_FieldModifier")))
 }
 
-fn host_styled_field(node: &BbNode, modifier: &serde_json::Value) -> bool {
+fn entry_place(entry: &serde_json::Value) -> Option<u64> {
+    entry.get(ENTRY_PLACE_KEY)?.as_u64()
+}
+
+/// Whether the node has this field from a style that stands over `entry`: for a component's own sheet, any of a canvas
+/// around it; for an entry of a canvas, one behind it in the same canvas.
+fn outranked(node: &BbNode, modifier: &serde_json::Value, entry: &serde_json::Value, rank: FieldRank) -> bool {
     let Some(fields) = node.raw.get(HOST_STYLED_FIELDS_KEY) else { return false };
-    styled_field_key(modifier).is_some_and(|key| fields.get(&key).is_some())
+    let Some(set_by) = styled_field_key(modifier).and_then(|key| fields.get(&key)?.as_u64()) else { return false };
+    match rank {
+        FieldRank::Host => entry_place(entry).is_some_and(|place| place < set_by),
+        FieldRank::Component => true,
+        FieldRank::Base => false,
+    }
 }
 
-fn record_host_styled_field(node: &mut BbNode, modifier: &serde_json::Value) {
+/// Before a canvas applies its own styles: what the canvases inside it set stands before every entry of its own.
+pub(crate) fn settle_styled_fields(scene: &mut BbScene) {
+    for node in scene.nodes.values_mut() {
+        let fields = node.raw.get_mut(HOST_STYLED_FIELDS_KEY).and_then(|fields| fields.as_object_mut());
+        fields.into_iter().flat_map(|fields| fields.values_mut()).for_each(|place| *place = 0.into());
+    }
+}
+
+fn record_host_styled_field(node: &mut BbNode, modifier: &serde_json::Value, entry: &serde_json::Value) {
     let (Some(key), Some(raw)) = (styled_field_key(modifier), node.raw.as_object_mut()) else { return };
     let fields = raw.entry(HOST_STYLED_FIELDS_KEY).or_insert_with(|| serde_json::json!({}));
     if let Some(fields) = fields.as_object_mut() {
-        fields.insert(key, serde_json::Value::Bool(true));
+        fields.insert(key, entry_place(entry).unwrap_or(0).into());
     }
 }
 
