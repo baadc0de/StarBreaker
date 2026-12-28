@@ -98,9 +98,10 @@ pub(crate) fn discover_animation_sources(
 
 fn has_item_port_scope(db: &Database, record: &Record) -> bool {
     use super::{interior_entities::field, interior_interactions::{query, text}};
-    let Some(Value::Array(scopes)) = query(db, record, "Components[SAnimationControllerParams].ScopeContexts") else {
+    let Some(component) = query(db, record, "Components[SAnimationControllerParams]") else {
         return false;
     };
+    let Some(scopes) = super::palette::get_value_array(&component, "ScopeContexts") else { return false };
     scopes.iter().any(|scope| {
         matches!(field(scope, "type"), Some(Value::Enum("ItemPort")))
             && field(scope, "scopeContext").and_then(text).is_some_and(|name| !name.is_empty())
