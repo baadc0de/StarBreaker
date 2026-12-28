@@ -14,6 +14,8 @@ pub(crate) struct RigSource {
     pub owner_entity: String,
     pub skeleton_path: String,
     pub is_root: bool,
+    /// The vehicle's hull or a leg of its landing gear; else a part of its loadout or its interior.
+    pub of_vehicle: bool,
     pub namespace: Option<String>,
     pub controller: Option<super::AnimationControllerSource>,
     /// An independent loadout character, identified by its exact port path in the scene.
@@ -51,6 +53,7 @@ pub(crate) fn rig_sources(
             owner_entity,
             skeleton_path,
             is_root: true,
+            of_vehicle: true,
             namespace: None,
             controller: None,
             receiver_port_path: None,
@@ -68,6 +71,7 @@ pub(crate) fn rig_sources(
                 owner_entity,
                 skeleton_path,
                 is_root: false,
+                of_vehicle: !namespace_children,
             }),
     );
     sources
@@ -194,6 +198,20 @@ pub(crate) struct CollectedClip {
     pub value: Value,
     pub owner_entity: String,
     pub contributors: Vec<String>,
+    /// A rig of the vehicle's own is among them.
+    of_vehicle: bool,
+}
+impl CollectedClip {
+    /// A clip without an owner is the vehicle's, for every part. One that only parts bring is for those parts, by name.
+    fn name_receivers(&mut self, of_vehicle: bool) {
+        self.of_vehicle |= of_vehicle;
+        let Some(clip) = self.value.as_object_mut().filter(|clip| !clip.contains_key("owner_entity")) else { return };
+        if self.of_vehicle || self.contributors.is_empty() {
+            clip.remove("receiver_entities");
+        } else {
+            clip.insert("receiver_entities".into(), serde_json::json!(self.contributors));
+        }
+    }
 }
 #[derive(Default)]
 pub(crate) struct ClipCollection {
@@ -313,6 +331,7 @@ impl ClipCollection {
                     existing.contributors.push(contributor);
                 }
             }
+            existing.name_receivers(source.of_vehicle && contributes);
             if let Some(path) = receiver {
                 let receiver = serde_json::json!(path);
                 if let Some(receivers) = existing.value.get_mut("receiver_port_paths").and_then(Value::as_array_mut) {
@@ -328,11 +347,9 @@ impl ClipCollection {
             }
             clip["sources"] = Value::Array(contributes.then_some(record).into_iter().collect());
             stamp_channel_source(&mut clip, 0);
-            self.clips.push(CollectedClip {
-                value: clip,
-                owner_entity: source.owner_entity.clone(),
-                contributors,
-            });
+            let mut clip = CollectedClip { value: clip, owner_entity: source.owner_entity.clone(), contributors, of_vehicle: false };
+            clip.name_receivers(source.of_vehicle && contributes);
+            self.clips.push(clip);
         }
     }
 }
@@ -393,6 +410,19 @@ mod tests {
         assert_eq!(clips.clips[0].contributors, ["left", "right"]);
         assert!(clips.clips[0].value.get("receiver_port_paths").is_none());
         assert!(clips.clips[1..].iter().all(|clip| clip.value["name"].as_str().unwrap().ends_with("__open")));
+    }
+
+    #[test]
+    fn a_shared_clip_that_only_parts_bring_is_for_those_parts() {
+        let vehicle = rig_sources(Some(("ship".into(), "hull.chr".into())), [("leg.cdf".into(), "leg.chr".into())]);
+        let part = |owner: &str| RigSource { owner_entity: owner.into(), of_vehicle: false, ..vehicle[1].clone() };
+        let mut collection = ClipCollection::default();
+        for (source, name) in [(&part("pilot"), "deploy"), (&part("copilot"), "deploy"), (&part("pilot"), "extend"),
+            (&vehicle[1], "extend"), (&vehicle[0], "idle"), (&part("pilot"), "idle")] {
+            collection.append(source, serde_json::json!({"name":name, "bones":{"0x1":{}}}));
+        }
+        let receivers: Vec<_> = collection.clips.iter().map(|clip| clip.value["receiver_entities"].clone()).collect();
+        assert_eq!(receivers, [serde_json::json!(["pilot", "copilot"]), Value::Null, Value::Null]);
     }
 
     #[test]

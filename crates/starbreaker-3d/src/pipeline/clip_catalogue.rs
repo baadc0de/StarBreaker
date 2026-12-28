@@ -181,6 +181,7 @@ mod tests {
                     owner_entity: "broken".into(),
                     skeleton_path: "Objects/synthetic/broken.chr".into(),
                     is_root: true,
+                    of_vehicle: true,
                     namespace: None,
                 },
                 RigSource {
@@ -190,6 +191,7 @@ mod tests {
                     owner_entity: "good".into(),
                     skeleton_path: "Objects/synthetic/good.chr".into(),
                     is_root: true,
+                    of_vehicle: true,
                     namespace: None,
                 },
             ],
@@ -223,6 +225,7 @@ mod tests {
                 owner_entity: "mixed".into(),
                 skeleton_path: "Objects/synthetic/mixed.chr".into(),
                 is_root: true,
+                of_vehicle: true,
                 namespace: None,
             }],
             None,
@@ -251,6 +254,7 @@ mod tests {
             owner_entity: owner.into(),
             skeleton_path: format!("Objects/synthetic/{owner}.chr"),
             is_root,
+            of_vehicle: is_root,
             namespace: None,
         };
         let catalogue = catalogue_from_sources(

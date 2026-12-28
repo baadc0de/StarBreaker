@@ -2834,8 +2834,10 @@ human-readable. This prevents a child's `door_open` from selecting an unrelated
 root animation. A clip with an `owner_entity` is one for that owner's rigs (for
 those at its `receiver_port_paths` when it has them), not for another item's
 whose nodes have the same names. A clip without one is ordered by the vehicle
-and is for every part whose nodes it keys. Interior controllers come from
-entity-class identity where
+and is for every part whose nodes it keys, unless it has `receiver_entities`:
+then no rig of the vehicle's hull or landing gear has an animation of that
+name, and it is for the parts listed there, which have one (a dashboard's
+clip). Interior controllers come from entity-class identity where
 available (a `.soc` entity's `EntityClassGUID`, kept when the entity authors
 inline geometry; the first class-spawned placement of a geometry supplies it
 when the geometry also appears as raw `IncludedObjects`), otherwise an exact
