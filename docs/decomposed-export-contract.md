@@ -4236,7 +4236,9 @@ middle mounts, climb, look, slide and dismount fragments selected from the playe
 Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,
 loop and `SlideEnterFinished` event. The separate `slide_loop` row references the subsequent cyclic
 clip so clients can request it through the same clip list as the other actions. The look rows are
-manually sampled, like the climb loop. Action layers use the same animation, timing and procedural
+manually sampled, like the climb loop. `jump_launch` selects the back-hop sample of the unarmed
+`MotionJumpV2` blend space. `jump_fall` carries the cyclic `MotionFallV2` post-jump pose.
+Action layers use the same animation, timing and procedural
 metadata as the seat records. Clients request the body clips using the separate player-clip archive.
 
 ### Preserved authored projectors (WOR-1064)

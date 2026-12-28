@@ -1,8 +1,8 @@
 //! Resolves the player's authored ladder contact configuration and unarmed
 //! mount, climb, slide, look and dismount fragments through the regular Mannequin resolver.
 use super::{
-    motion, ports,
-    xml::{Result, error},
+    blend_space, loadouts::read, motion, ports, sources::Sources,
+    xml::{self, Result, error},
 };
 use serde_json::{Value, json};
 use starbreaker_datacore::{
@@ -12,6 +12,35 @@ use starbreaker_datacore::{
 };
 use starbreaker_p4k::MappedP4k;
 use std::collections::BTreeSet;
+
+const JUMP: &str = "MotionJumpV2";
+
+fn jump_launch(p4k: &MappedP4k, db: &Database, fragments: &[Value]) -> Result<Option<Value>> {
+    let Some(launch) = motion::resolve(fragments, JUMP, &[], &ports::words("backward_hip+JumpStageArc")) else {
+        return Ok(None);
+    };
+    let Some(space) = launch["layers"][0]["animation"].as_str() else { return Ok(None) };
+    let skeleton = super::super::body::actor_skeleton_path(db, "male").ok_or_else(|| error("no player skeleton"))?;
+    let sources = Sources::new(p4k, &skeleton)?;
+    let Some(path) = sources.files.get(space) else { return Ok(None) };
+    let blend = blend_space::parse(&xml::parse(&read(p4k, path)?)?)?;
+    let axis = |key| blend["dimensions"].as_array()?.iter().position(|dim| dim["name"] == key);
+    let (Some(angle), Some(speed)) = (axis("TravelAngle"), axis("MoveSpeed")) else { return Ok(None) };
+    // At the edge of the blend space, the moving example facing away from travel is the back hop.
+    let example = blend["examples"].as_array().into_iter().flatten().filter_map(|row| {
+        let speed = row["params"][speed].as_f64()?;
+        (speed > 0.0).then_some((row, row["params"][angle].as_f64()?.abs(), speed))
+    }).max_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2)));
+    let Some((example, _, _)) = example else { return Ok(None) };
+    let mut launch = launch.clone();
+    launch["state"] = json!("jump_launch");
+    launch["layers"][0]["blend_space_source"] = json!(path);
+    launch["layers"][0]["animation"] = example["clip"].clone();
+    let authored_rate = launch["layers"][0]["speed"].as_f64().ok_or_else(|| error("missing jump animation rate"))?;
+    let sample_rate = example["playback_scale"].as_f64().ok_or_else(|| error("missing jump sample rate"))?;
+    launch["layers"][0]["speed"] = json!(authored_rate * sample_rate);
+    Ok(Some(launch))
+}
 
 pub(crate) fn definition(db: &Database, record: &Record) -> Option<Value> {
     let class = ports::query(db, record, "Components[LadderComponentParams]").ok()?;
@@ -79,6 +108,7 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
     const DISMOUNT: &str = "LadderGetOffV2";
     const SLIDE: &str = "LadderSlideV2";
     const LOOK: &str = "LadderLookAroundV2";
+    const FALL: &str = "MotionFallV2";
     let requests = [
         ("mount_bottom", MOUNT, "up+walk"),
         ("mount_top", MOUNT, "lfoot+down+walk"),
@@ -107,12 +137,13 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
         ("slide_dismount", SLIDE, "slideDismount"),
         ("look_left", LOOK, "lfoot"),
         ("look_right", LOOK, "rfoot"),
+        ("jump_fall", FALL, "FromJump+FallStageLoop"),
     ];
     let mut fragments = Vec::new();
     motion::adb(
         p4k,
         database,
-        &BTreeSet::from([MOUNT.into(), CLIMB.into(), DISMOUNT.into(), SLIDE.into(), LOOK.into()]),
+        &BTreeSet::from([MOUNT.into(), CLIMB.into(), DISMOUNT.into(), SLIDE.into(), LOOK.into(), JUMP.into(), FALL.into()]),
         &[],
         &mut BTreeSet::new(),
         &mut fragments,
@@ -127,6 +158,11 @@ pub(crate) fn resolve(p4k: &MappedP4k, db: &Database, index: &EntityIndex) -> Re
             Some(chosen)
         })
         .collect::<Vec<_>>();
+    match jump_launch(p4k, db, &fragments) {
+        Ok(Some(launch)) => actions.push(launch),
+        Ok(None) => {}
+        Err(failure) => log::warn!("[ladder] jump launch: {failure}"),
+    }
     // Both feet enter the same cyclic clip after their own entry animation.
     // Expose it as an action so every traversal-clip reader can load it.
     if let Some(entry) = actions.iter().find(|row| row["state"] == "slide_enter_left")
@@ -170,6 +206,9 @@ mod tests {
             assert_eq!(action(&format!("slide_stop_{side}"))["fragment"], "LadderSlideV2");
         }
         assert_eq!(action("slide_dismount")["fragment"], "LadderSlideV2");
+        assert_eq!(action("jump_launch")["fragment"], JUMP);
+        assert!(action("jump_launch")["layers"][0]["blend_space_source"].is_string());
+        assert_eq!(action("jump_fall")["layers"][0]["loop"], true);
     }
 
     #[test]
