@@ -1317,6 +1317,15 @@ fn resolve_canvas_graph_inner(
                 inherited_boolean_bindings,
             ),
         );
+        // What this canvas makes of the owner's state is a guess of the state at rest: the state that the render pins
+        // stands over it in the canvases inside.
+        for (binding, value) in &mut bindings {
+            if binding.starts_with("state.")
+                && let Some(crate::canvas::Value::Bool(pinned)) = defaults.lookup_path(binding)
+            {
+                *value = *pinned;
+            }
+        }
         bindings
     };
 
