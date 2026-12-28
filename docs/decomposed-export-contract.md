@@ -4047,8 +4047,9 @@ with the same base as its idle and validates all clip/blend-space references.
 
 `player.footsteps` in a player-kit scene carries its equipped `FoleyFootstepDefinition` with the source
 field names, `definition` (record name), `item` (entity or null), resolved `footBones` names and
-`default_surface` from `SurfaceTypes.xml`. The trigger dictionary and Ogg payloads include the
-definition's own and its `surfaceMap.audioSurfaces` triggers.
+`default_surface` from `SurfaceTypes.xml`. Its `jump_landings` rows carry the default jump's
+`min_speed` in metres per second and the primary `{trigger,bone}` of each view's landing fragment.
+The trigger dictionary and Ogg payloads include the footwear, surface and landing triggers.
 
 A decomposed package carries the game's audio for what it contains: `Packages/<package name>/audio.json` and the
 media it references under the shared `Audio/` root (`Audio/<media id>.ogg`, `Audio/ir/<media id>.f32`), reused
