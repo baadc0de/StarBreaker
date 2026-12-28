@@ -47,7 +47,7 @@ pub(super) fn of(p4k: &MappedP4k, db: &Database, player: &Record, character: &Va
 fn primary(procedurals: &Value) -> Value {
     for entry in procedurals.as_array().into_iter().flatten().filter(|p| p["type"] == "Audio") {
         let params = &entry["params"]["children"];
-        let param = |name| params.as_array().into_iter().flatten().find(|p| p["name"] == name)
+        let param = |name: &str| params.as_array().into_iter().flatten().find(|p| p["name"] == name)
             .map_or("", |p| text(&p["attributes"]["value"]));
         let trigger = param("StartTrigger");
         if !trigger.is_empty() {

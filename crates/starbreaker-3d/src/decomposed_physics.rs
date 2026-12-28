@@ -181,6 +181,9 @@ fn add_records(
         let mut cap = None;
         let mut solid = None;
         if let (None, PhysicsGeometry::Trimesh { vertices, triangles, material_ids }) = (name_class, &e.geometry) {
+            if !material_ids.is_empty() && material_ids.len() != triangles.len() {
+                return Err(Error::Other("physics: material count differs from triangle count".into()));
+            }
             let is_cap = |i: usize| material_ids.get(i) == Some(&crate::physics_class::NO_SURFACE);
             let caps: Vec<[u16; 3]> = triangles.iter().enumerate().filter(|(i, _)| is_cap(*i)).map(|(_, t)| *t).collect();
             if !caps.is_empty() && caps.len() < triangles.len() {

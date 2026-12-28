@@ -16,9 +16,9 @@ const TRIGGERS: &[&str] = &["heelLandAudioTrigger", "toeLandAudioTrigger", "foot
 pub(crate) fn triggers(definition: &Value) -> impl Iterator<Item = &str> {
     std::iter::once(definition)
         .chain(definition["surfaceMap"]["audioSurfaces"].as_array().into_iter().flatten())
-        .flat_map(|row| TRIGGERS.iter().filter_map(|field| row[*field].as_str()))
+        .flat_map(|row| TRIGGERS.iter().filter_map(move |field| row[*field].as_str()))
         .chain(definition["jump_landings"].as_array().into_iter().flatten().flat_map(|row| {
-            ["first_person", "third_person"].into_iter().filter_map(|view| row[view]["trigger"].as_str())
+            ["first_person", "third_person"].into_iter().filter_map(move |view| row[view]["trigger"].as_str())
         }))
         .filter(|trigger| !trigger.is_empty())
 }
@@ -66,7 +66,8 @@ pub(super) fn of(p4k: &MappedP4k, index: &EntityIndex, player: &Record, kit: &It
     definition["footBones"] = json!(names);
     definition["definition"] = definition["__record_name"].take();
     definition["item"] = json!(item);
-    definition["default_surface"] = json!(read_surface_types(p4k)?.default_type());
+    let surface_types = read_surface_types(p4k).map_err(|failure| error(failure.to_string()))?;
+    definition["default_surface"] = json!(surface_types.default_type());
     Ok(definition)
 }
 
