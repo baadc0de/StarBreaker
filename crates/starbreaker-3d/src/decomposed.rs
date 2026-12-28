@@ -3291,6 +3291,9 @@ fn write_material_sidecar_with(
         &extracted,
         &sidecar_original_indices,
     );
+    if let Some(source) = load_mtl_cached(p4k, mtl_cache, &source_material_path) {
+        value["collision_surfaces"] = collision_surfaces(&source);
+    }
     if let Some(shader_graphs) = shader_graphs {
         if declared_defaults {
             add_declared_param_defaults(&mut value, p4k, shader_graphs, &sidecar_materials);
@@ -3645,6 +3648,15 @@ fn extract_material_entry(
     }
 }
 
+/// Slots as numbered by CryPhysics. Render material filtering can remove collider-only submaterials.
+pub(crate) fn collision_surfaces(source: &MtlFile) -> serde_json::Value {
+    if source.material_set.sub_materials {
+        serde_json::json!(source.materials.iter().map(|m| m.surface_type.as_str()).collect::<Vec<_>>())
+    } else {
+        serde_json::json!(source.materials.first().map(|m| m.surface_type.as_str()))
+    }
+}
+
 fn build_material_sidecar_value(
     materials: &MtlFile,
     source_material_path: &str,
@@ -3796,6 +3808,7 @@ fn build_submaterial_json(
         "blender_material_name": blender_material_name,
         "shader": material.shader,
         "shader_family": material.shader_family_name(),
+        "surface_type": material.surface_type,
         "authored_attributes": authored_attributes_json(&material.authored_attributes),
         "authored_public_params": raw_public_params_json(&material.public_params),
         "authored_child_blocks": authored_blocks_json(&material.authored_child_blocks),
@@ -7041,6 +7054,23 @@ fn hash_finish_entry(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn collision_surfaces_keep_hidden_slots_and_do_not_take_layer_surfaces() {
+        let material = crate::mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material><SubMaterials>
+              <Material Name="collision" Shader="NoDraw" SurfaceType="synthetic_tin"/>
+              <Material Name="untyped" Shader="LayerBlend_V2"><MaterialLayers>
+                <Layer Name="first" Material="synthetic_layer.mtl"/>
+              </MaterialLayers></Material>
+            </SubMaterials></Material>"#,
+        )).unwrap();
+        assert_eq!(super::collision_surfaces(&material), serde_json::json!(["synthetic_tin", ""]));
+        let single = crate::mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material Name="single" Shader="Illum" SurfaceType="synthetic_felt"/>"#,
+        )).unwrap();
+        assert_eq!(super::collision_surfaces(&single), serde_json::json!("synthetic_felt"));
+    }
+
     use super::*;
     use crate::mtl;
 

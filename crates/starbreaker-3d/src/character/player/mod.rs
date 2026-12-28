@@ -17,6 +17,8 @@ mod action_clips;
 mod breathing;
 mod fire;
 mod flashlight;
+pub(crate) mod footsteps;
+mod jump_landing_audio;
 mod handling;
 mod weapon_motion;
 mod loadouts;
