@@ -506,6 +506,47 @@ fn smoothness_size_mismatch_preserves_png_roughness_fallback() {
     assert_eq!(files.len(), 0);
 }
 
+/// A ground layer's gloss and a material's go to one path of the package: the bytes have to be the same.
+#[test]
+fn a_loose_gloss_map_is_the_file_of_a_sidecar() {
+    let fixture = archive();
+    let p4k = &fixture.p4k;
+    for (source, texture_container, holds) in [
+        ("Data/Test/synthetic_ddna.dds", TextureContainer::Png, "roughness"),
+        ("Data/Test/synthetic_ddna.dds", TextureContainer::Dds, "smoothness"),
+        // Its smoothness cannot be passed on as DDS.
+        ("Data/Test/fallback_ddna.dds", TextureContainer::Dds, "roughness"),
+    ] {
+        let mut files = OutputFiles::new();
+        let (reference, _) = export_ddna_roughness_asset_with_status(
+            &mut files,
+            p4k,
+            &mut HashMap::new(),
+            &mut HashMap::new(),
+            &mut RoughnessCache::new(),
+            source,
+            0,
+            None,
+            texture_container,
+        );
+        let path = reference.unwrap().export_path;
+
+        let opts = ExportOptions { texture_container, texture_mip: 0, ..Default::default() };
+        let mut loose = LooseTextures::new(p4k, &opts);
+        let gloss = loose.gloss(source).unwrap();
+        assert_eq!(serde_json::to_value(gloss).unwrap(), serde_json::json!({ holds: path }));
+        let exported = loose.into_files();
+        assert_eq!(exported.len(), 1);
+        assert_eq!(exported[0].relative_path, path);
+        assert_eq!(Some(&exported[0].bytes), files.get(&path).as_ref(), "{path}");
+        if holds == "roughness" {
+            let pixel = image::load_from_memory(&exported[0].bytes).unwrap().to_rgba8().get_pixel(0, 0).0;
+            assert!(pixel[0] > 0 && pixel[..3] == [pixel[0]; 3], "{path} {pixel:?}");
+        }
+    }
+    assert!(LooseTextures::new(p4k, &ExportOptions::default()).gloss("Data/Test/none_ddna.dds").is_none());
+}
+
 #[test]
 fn unaligned_compressed_tops_use_identical_png_fallback() {
     let fixture = archive();

@@ -51,6 +51,24 @@ For the LIVE 4.10.2 Gladius fixture at LOD 1 / mip 2, the root has 274 nodes,
 referenced slot is 26. The package has 45 non-empty mesh GLBs, 23 material
 sidecars, 366 PNGs and 63 animation sidecars.
 
+### Biome of a planet
+
+`planet export <socpak> <biome> <output> --kind decomposed` writes a package
+of the usual form for one biome of a planet or moon: the biome's plants and
+rocks as the placements of one interior, side by side (their positions mean
+nothing), and the textures of its ground layers under `Data/`. No other export
+writes them.
+
+`biome.json` stands beside `scene.json`:
+
+| Key | Value |
+| --- | --- |
+| `biome` | The biome as the planet's `.ale` and the object presets (`.opr`) describe it: its cells in the climate tables, colours, `layers` with their archive textures, and `presets` with groups, limits and placement rules. |
+| `layer_files` | For each of `biome.layers`, in their order: the package paths of `diffuse`, `normal`, `height` and `medium_normal`; `null` where the archive has no such texture. The alpha part of the normal map is the same file that a material's sidecar gets, under the name of what it holds: `smoothness` (a DDS, the game's value in R) or `roughness` (a grey PNG, √(1 − smoothness): without `--dds`, or where the texture cannot be written as DDS). A layer has one of the two keys, or neither where the texture has no such part. |
+| `meshes` | Each mesh with each of its materials: `mesh`, `material` (`null`: the mesh's own), whether it is placed as `object` or `cover`, and `facts` (`own_material`, triangles of every level of detail, vertices, bounds); `facts` is `null` for a mesh that the archive lacks, and the scene leaves it out. |
+
+The format is a prototype and has no version; nothing imports it yet.
+
 ### Skybox world
 
 Packages can carry a `world` object in `scene.json`. A decomposed
@@ -173,6 +191,11 @@ assets (`decomposed_physics.rs`):
   `radius`), `cylinder` / `capsule` (`center`, `axis`, `radius`, `half_height`), `trimesh` (`mesh` = index of an
   unreferenced one-primitive glTF mesh, `vertices`, `triangles` counts), or `damage_mesh` / `sdf` (`bytes` only:
   Star Engine damage physics, not collision).
+- `material_slot` is the collider's authored submaterial index when present. A trimesh primitive's optional
+  `extras.sc_material_slots` points to an unsigned-byte scalar accessor, in triangle order. Index 255 takes the
+  collider's own slot. A material sidecar's `collision_surfaces` is the original submaterial array, including
+  hidden slots, or a string for a single material used by every index. An attachment's own table can appear as
+  `attachment_surfaces` on its record. Render slots carry `surface_type` from the submaterial.
 - `class` is present when the node name gives one (`physics_class.rs`, the engine's naming convention; the chunk
   itself carries no filter): `interaction` (`$IP_*` interaction volumes), `tires_only`
   (`TIRES_ONLY_COLLISION(S)`), `player_only` (`PLAYER_ONLY_COLLISIONS`), `no_terrain` (`IGNORE_TERRAIN_COLLIDE` /
@@ -1888,8 +1911,8 @@ Each `*.materials.json` sidecar preserves:
   `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
   that the game shader declares for this submaterial's shader family and
   `StringGenMask` flags. The game uses these for a parameter the `.mtl` leaves
-  out. It is written only with shader graphs on (it needs the shader cache; every CLI and app export since WOR-2508),
-  only on the material sidecars of authored projectors
+  out. The exporter reads it from the shader cache even when graph translation is disabled.
+  It is written only on the dedicated material sidecars of authored projectors
   (`interiors[].projectors[].material_sidecar`, see
   [Projector composition fields](#projector-composition-fields-wor-1065)), and
   only when the family source decodes and declares at least one default.
@@ -3911,6 +3934,7 @@ The additive top-level `player` object is:
     overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
+          limbs: [{handle, solver, root, end_effector}],
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
           grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint},
     breathing: {style: AudioBreathStyle, shoulder_joint,
@@ -3990,6 +4014,7 @@ to its middle one, on top of the pose below), `override` or `excluded`; `skip_in
 joints are left alone by a look pose. `direction_joint` is the joint whose forward axis is
 the direction a pose of the clip stands for; the last `head_joints` joints up to it share what is still
 missing to the wanted direction. `aim_poses.layer` is the component's `aimIKLayer`.
+`limbs` is the body's `LimbIK_Definition` from its skeleton parameters.
 `ik_targets` are the animation-driven limb solutions in their order of evaluation: the
 limb from `root` to `end_effector` goes to the joint `target` by the weight that the joint
 `weight` carries (its position's native X). `grips` name the targets that a held weapon
@@ -4095,6 +4120,14 @@ The verifier requires every armed standing state to have looping movement querie
 with the same base as its idle and validates all clip/blend-space references.
 
 ## Audio (WP-A1)
+
+`player.footsteps` in a player-kit scene carries its equipped `FoleyFootstepDefinition` with the source
+field names, `definition` (record name), `item` (entity or null), resolved `footBones` names and
+`default_surface`: the client's foley fallback (`metal_dense`), a row of the definition's own surface map, for an
+untyped hit or a type without a row. Its `jump_landings` rows carry the default jump's
+`min_speed` in metres per second and the primary `{trigger,bone}` of each view's landing fragment;
+`jump_takeoff` (or null) has the same `first_person` and `third_person` entries for the takeoff.
+The trigger dictionary and Ogg payloads include the footwear, surface, takeoff and landing triggers.
 
 A decomposed package carries the game's audio for what it contains: `Packages/<package name>/audio.json` and the
 media it references under the shared `Audio/` root (`Audio/<media id>.ogg`, `Audio/ir/<media id>.f32`), reused
@@ -4265,6 +4298,19 @@ interaction's display name when the point authors a nonempty localization key.
 `seat` describes an `SCItemSeatParams` child. It includes its class,
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
+`seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
+`{limb, bone, blend_time, align_end_effector, is_foot}` entries. The bone belongs to the
+child that declares the binding. The limb handle resolves against `player.motion.rig.limbs`.
+`is_foot` identifies the paired ankle and heel IK chains in the player skeletons and their
+`.chrparams`. An older seat entry carries the limb and bone alone.
+
+`seat_joint_controls` carries linear player-input curves on a child with actor
+IK targets. Each curve names its joint, variable and native axis (0 to 2 for X to Z),
+plus whether it drives rotation or translation. It carries the input endpoints
+(`from_start`, `from_end`), output endpoints (`to_start`, `to_end`, in degrees
+or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
+`interpolation` type and `time` in seconds.
+
 `attachment.type` selects the named helper on the seat item (`Seat`) or its
 host (`Host`). The immediate port owner supplies `can_drive` through the
 user FlightController priority group, including on an attached vehicle.
@@ -4295,11 +4341,16 @@ dependencies. Clip names are requested as a deduplicated, case-insensitive set.
 ### Interior ladder placements
 
 An interior placement whose entity class has `LadderComponentParams` can carry a `ladder` object.
-`definition` holds the class component with scalar overrides from that .soc placement applied.
-`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed walk
-mount, manually sampled climb and supported dismount fragments selected from the player's third-person
-Mannequin database. Action layers use the same animation, timing and procedural metadata as the seat
-records. Clients can request the referenced body clips using the separate player-clip archive.
+`definition` holds the class component with scalar settings, mount radii and middle access points overridden by the .soc placement.
+`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed end and
+middle mounts, climb, look, slide and dismount fragments selected from the player's third-person
+Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,
+loop and `SlideEnterFinished` event. The separate `slide_loop` row references the subsequent cyclic
+clip so clients can request it through the same clip list as the other actions. The look rows are
+manually sampled, like the climb loop. `jump_launch` selects the back-hop sample of the unarmed
+`MotionJumpV2` blend space. `jump_fall` carries the cyclic `MotionFallV2` post-jump pose.
+Action layers use the same animation, timing and procedural
+metadata as the seat records. Clients request the body clips using the separate player-clip archive.
 
 ### Preserved authored projectors (WOR-1064)
 
