@@ -2406,30 +2406,12 @@ pub(crate) fn write_decomposed_export(
     let mut sound_only_fragments = Vec::new();
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
-        let dashboard_controllers: HashMap<_, _> = child_instances.iter()
-            .filter_map(|instance| {
-                let dashboard = &instance.seat_data.seat.as_ref()?["dashboard"];
-                let port = dashboard["port"].as_str()?;
-                let item = child_instances.iter().find(|child| {
-                    child.port_path.as_ref().is_some_and(|path| path.len() == 1 && path[0].eq_ignore_ascii_case(port))
-                })?;
-                Some((item.entity_name.as_str(), crate::animation::AnimationControllerSource {
-                    animation_database: dashboard["adb"].as_str()?.to_owned(),
-                    animation_controller: dashboard["controller"].as_str()?.to_owned(),
-                    tags: dashboard["tags"].as_array().into_iter().flatten().filter_map(|tag| tag.as_str().map(str::to_owned)).collect(),
-                    ..Default::default()
-                }))
-            }).collect();
-        for original in &input.animation_sources {
-            let mut source = original.clone();
-            if let Some(controller) = dashboard_controllers.get(source.owner_entity.as_str()) {
-                source.controller = Some(controller.clone());
-            }
+        for source in &input.animation_sources {
             let (clips, fragments) = crate::animation::rig_sources::read_source_clips(
-                p4k, &source, false, input.root_animation_controller.as_ref(),
+                p4k, source, false, input.root_animation_controller.as_ref(),
             );
             for clip in clips.into_iter().flatten() {
-                collection.append(&source, clip);
+                collection.append(source, clip);
             }
             for fragment in fragments {
                 if !sound_only_fragments.contains(&fragment) {
@@ -2944,6 +2926,8 @@ fn scene_instance_fields_json(instance: &SceneInstanceRecord) -> serde_json::Val
         "interaction_points": instance.seat_data.interaction_points,
         "seat": instance.seat_data.seat,
         "seat_access": instance.seat_data.access,
+        "actor_iks": instance.seat_data.actor_iks,
+        "seat_joint_controls": instance.seat_data.joint_controls,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }

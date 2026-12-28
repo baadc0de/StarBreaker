@@ -53,9 +53,7 @@ pub(crate) fn annotate_fragments_and_collect_sounds(
                 }
             }
         }
-        if !fragments.is_empty() {
-            clip["fragments"] = serde_json::Value::Array(fragments);
-        }
+        merge_fragments(clip, fragments);
     }
 
     Ok(sound_only)
@@ -64,6 +62,18 @@ pub(crate) fn annotate_fragments_and_collect_sounds(
 pub(crate) fn audio_procedurals(fragment: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
     fragment["procedurals"].as_array().into_iter().flatten()
         .filter(|p| matches!(p["type"].as_str(), Some("Audio" | "PlaySound")))
+}
+
+/// Keep all authored options, once each, when several sources contribute to a clip.
+pub(super) fn merge_fragments(clip: &mut serde_json::Value, fragments: Vec<serde_json::Value>) {
+    if fragments.is_empty() { return; }
+    if let Some(existing) = clip["fragments"].as_array_mut() {
+        for fragment in fragments {
+            if !existing.contains(&fragment) { existing.push(fragment); }
+        }
+    } else {
+        clip["fragments"] = serde_json::Value::Array(fragments);
+    }
 }
 
 pub(super) fn requested_animation_names(

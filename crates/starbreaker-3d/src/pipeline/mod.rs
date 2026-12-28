@@ -91,6 +91,7 @@ mod light_catalogue;
 pub use light_catalogue::{EntityLight, LightCatalogue, entity_light_catalogue};
 pub(crate) use light_catalogue::collect_entity_lights;
 pub(crate) mod animation_sources;
+mod attachable_animation;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
 mod glb_assembly;
