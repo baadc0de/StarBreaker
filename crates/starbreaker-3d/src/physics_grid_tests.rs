@@ -97,3 +97,25 @@ fn zero_node_matrix_is_identity() {
     let grid = grid_json("g", &[trimesh(Some(0))], &[zero]).unwrap().unwrap();
     assert_eq!(grid["shapes"][0]["vertices"][1], serde_json::json!([1.0, 0.0, 0.0]));
 }
+
+/// A vehicle that names a grid file which the game does not ship has no grid; none is refused.
+#[test]
+#[ignore = "needs Data.p4k"]
+fn no_vehicle_of_the_game_is_refused_for_its_grid() {
+    let Ok(p4k) = starbreaker_p4k::open_p4k() else { return };
+    let dcb = p4k.read_file("Data\\Game2.dcb").unwrap();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let id = db.struct_id("EntityClassDefinition").unwrap();
+    let path = db.compile_path::<String>(id, "Components[VehicleComponentParams].physicsGrid.physicsProxy.path").unwrap();
+    let (mut with, mut missing) = (0, 0);
+    for record in db.records_by_type_name("EntityClassDefinition") {
+        let Some(file) = db.query_single::<String>(&path, record).ok().flatten().filter(|f| !f.is_empty()) else { continue };
+        let shipped = p4k.entry_case_insensitive(&crate::pipeline::datacore_path_to_p4k(&file)).is_some();
+        let grid = query_physics_grid(&db, &p4k, record).unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert!(shipped || grid.is_none(), "{file}");
+        with += usize::from(grid.is_some());
+        missing += usize::from(!shipped);
+    }
+    println!("grids: {with} read, {missing} named and not shipped");
+    assert!(with > 0);
+}

@@ -13,7 +13,8 @@ use starbreaker_datacore::database::Database;
 use starbreaker_datacore::types::Record;
 use starbreaker_p4k::MappedP4k;
 
-/// `root_entity.physics_grid` for a vehicle record; `None` when the record names no grid volume.
+/// `root_entity.physics_grid` for a vehicle record; `None` when the record names no grid volume, or one whose file
+/// the game does not ship (in 4.10.2 the Dragonfly's): that vehicle has none, which is no reason to refuse it.
 pub(crate) fn query_physics_grid(db: &Database, p4k: &MappedP4k, record: &Record) -> Result<Option<Value>, Error> {
     let path = db
         .compile_path::<String>(record.struct_id(), "Components[VehicleComponentParams].physicsGrid.physicsProxy.path")
@@ -21,9 +22,10 @@ pub(crate) fn query_physics_grid(db: &Database, p4k: &MappedP4k, record: &Record
         .and_then(|path| db.query_single::<String>(&path, record).ok().flatten())
         .filter(|path| !path.is_empty());
     let Some(path) = path else { return Ok(None) };
-    let entry = p4k
-        .entry_case_insensitive(&crate::pipeline::datacore_path_to_p4k(&path))
-        .ok_or_else(|| Error::Other(format!("physics grid: {path} is not in the P4k")))?;
+    let Some(entry) = p4k.entry_case_insensitive(&crate::pipeline::datacore_path_to_p4k(&path)) else {
+        log::warn!("physics grid: {path} is not in the P4k; the vehicle is exported without one");
+        return Ok(None);
+    };
     let bytes = p4k.read(entry).map_err(|e| Error::Other(format!("physics grid {path}: {e}")))?;
     let entries = read_physics(&bytes).map_err(|e| Error::Other(format!("physics grid {path}: {e}")))?.unwrap_or_default();
     let nodes = crate::nmc::parse_nmc_full(&bytes).map(|(nodes, _)| nodes).unwrap_or_default();
