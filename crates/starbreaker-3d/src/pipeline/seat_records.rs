@@ -104,7 +104,12 @@ fn input_curve(joint: &str, axis: usize, rotation: bool, value: &Value) -> Optio
 
 fn joint_controls(controller: &Value) -> Vec<Json> {
     let mut curves = Vec::new();
-    for control in array(controller, "AnimationJointControls") {
+    let controls = match field(controller, "AnimationJointControls") {
+        Some(Value::Array(items)) => items.as_slice(),
+        Some(control @ Value::Object { .. }) => std::slice::from_ref(control),
+        _ => return curves,
+    };
+    for control in controls {
         for movement in array(control, "movements") {
             let Some(joint) = string(movement, "joint") else { continue };
             for (key, rotation) in [("rotations", true), ("translations", false)] {

@@ -4213,7 +4213,7 @@ transition, and control templates, attachment, look limits, dashboard controller
 camera, usable exit-validation rule, IK targets and ordered player fragments.
 `seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
 `{limb, bone, blend_time, align_end_effector}` entries. The bone belongs to the
-child that declares the binding. The limb handle resolves against `player.rig.limbs`.
+child that declares the binding. The limb handle resolves against `player.motion.rig.limbs`.
 An older seat entry carries the limb and bone alone.
 
 `seat_joint_controls` carries linear player-input curves on a child with actor
