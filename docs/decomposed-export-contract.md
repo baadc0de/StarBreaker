@@ -51,6 +51,24 @@ For the LIVE 4.10.2 Gladius fixture at LOD 1 / mip 2, the root has 274 nodes,
 referenced slot is 26. The package has 45 non-empty mesh GLBs, 23 material
 sidecars, 366 PNGs and 63 animation sidecars.
 
+### Biome of a planet
+
+`planet export <socpak> <biome> <output> --kind decomposed` writes a package
+of the usual form for one biome of a planet or moon: the biome's plants and
+rocks as the placements of one interior, side by side (their positions mean
+nothing), and the textures of its ground layers under `Data/`. No other export
+writes them.
+
+`biome.json` stands beside `scene.json`:
+
+| Key | Value |
+| --- | --- |
+| `biome` | The biome as the planet's `.ale` and the object presets (`.opr`) describe it: its cells in the climate tables, colours, `layers` with their archive textures, and `presets` with groups, limits and placement rules. |
+| `layer_files` | For each of `biome.layers`, in their order: the package paths of `diffuse`, `normal`, `height` and `medium_normal`; `null` where the archive has no such texture. The alpha part of the normal map is the same file that a material's sidecar gets, under the name of what it holds: `smoothness` (a DDS, the game's value in R) or `roughness` (a grey PNG, √(1 − smoothness): without `--dds`, or where the texture cannot be written as DDS). A layer has one of the two keys, or neither where the texture has no such part. |
+| `meshes` | Each mesh with each of its materials: `mesh`, `material` (`null`: the mesh's own), whether it is placed as `object` or `cover`, and `facts` (`own_material`, triangles of every level of detail, vertices, bounds); `facts` is `null` for a mesh that the archive lacks, and the scene leaves it out. |
+
+The format is a prototype and has no version; nothing imports it yet.
+
 ### Skybox world
 
 Packages can carry a `world` object in `scene.json`. A decomposed
@@ -173,6 +191,11 @@ assets (`decomposed_physics.rs`):
   `radius`), `cylinder` / `capsule` (`center`, `axis`, `radius`, `half_height`), `trimesh` (`mesh` = index of an
   unreferenced one-primitive glTF mesh, `vertices`, `triangles` counts), or `damage_mesh` / `sdf` (`bytes` only:
   Star Engine damage physics, not collision).
+- `material_slot` is the collider's authored submaterial index when present. A trimesh primitive's optional
+  `extras.sc_material_slots` points to an unsigned-byte scalar accessor, in triangle order. Index 255 takes the
+  collider's own slot. A material sidecar's `collision_surfaces` is the original submaterial array, including
+  hidden slots, or a string for a single material used by every index. An attachment's own table can appear as
+  `attachment_surfaces` on its record. Render slots carry `surface_type` from the submaterial.
 - `class` is present when the node gives one (`physics_class.rs`; the physics chunk itself carries no filter). By the
   node's compiled flags (u32 at +184 of its NMC entry, bit `0x40`): `grid_volume`, a volume of the vehicle's local
   physics grid, no obstacle: the grid reaches as far as the volume does, in the pose of the part that carries it. By
@@ -4082,6 +4105,14 @@ The verifier requires every armed standing state to have looping movement querie
 with the same base as its idle and validates all clip/blend-space references.
 
 ## Audio (WP-A1)
+
+`player.footsteps` in a player-kit scene carries its equipped `FoleyFootstepDefinition` with the source
+field names, `definition` (record name), `item` (entity or null), resolved `footBones` names and
+`default_surface`: the client's foley fallback (`metal_dense`), a row of the definition's own surface map, for an
+untyped hit or a type without a row. Its `jump_landings` rows carry the default jump's
+`min_speed` in metres per second and the primary `{trigger,bone}` of each view's landing fragment;
+`jump_takeoff` (or null) has the same `first_person` and `third_person` entries for the takeoff.
+The trigger dictionary and Ogg payloads include the footwear, surface, takeoff and landing triggers.
 
 A decomposed package carries the game's audio for what it contains: `Packages/<package name>/audio.json` and the
 media it references under the shared `Audio/` root (`Audio/<media id>.ogg`, `Audio/ir/<media id>.f32`), reused

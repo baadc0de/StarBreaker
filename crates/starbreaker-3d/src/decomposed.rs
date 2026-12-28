@@ -2596,7 +2596,13 @@ pub(crate) fn write_decomposed_export(
 
     crate::decomposed_audio::add_package_audio(db, p4k, &mut files, &package_name);
 
-    let mut streamed_paths = std::collections::HashSet::new();
+    let (files, streamed_paths) = exported_files(files);
+    Ok(DecomposedExport { files, streamed_paths })
+}
+
+/// The files of a package and the paths of those already on disk.
+fn exported_files(files: OutputFiles) -> (Vec<ExportedFile>, HashSet<String>) {
+    let mut streamed_paths = HashSet::new();
     let files = files.into_files().into_iter().map(|(relative_path, stored)| {
         let bytes = match stored {
             StoredBytes::Mem(bytes) => bytes,
@@ -2612,7 +2618,7 @@ pub(crate) fn write_decomposed_export(
             }
         })
         .collect();
-    Ok(DecomposedExport { files, streamed_paths })
+    (files, streamed_paths)
 }
 
 /// A graph file of `Data/ShaderGraphs/` (not its index).
@@ -3285,6 +3291,9 @@ fn write_material_sidecar_with(
         &extracted,
         &sidecar_original_indices,
     );
+    if let Some(source) = load_mtl_cached(p4k, mtl_cache, &source_material_path) {
+        value["collision_surfaces"] = collision_surfaces(&source);
+    }
     if let Some(shader_graphs) = shader_graphs {
         if declared_defaults {
             add_declared_param_defaults(&mut value, p4k, shader_graphs, &sidecar_materials);
@@ -3639,6 +3648,15 @@ fn extract_material_entry(
     }
 }
 
+/// Slots as numbered by CryPhysics. Render material filtering can remove collider-only submaterials.
+pub(crate) fn collision_surfaces(source: &MtlFile) -> serde_json::Value {
+    if source.material_set.sub_materials {
+        serde_json::json!(source.materials.iter().map(|m| m.surface_type.as_str()).collect::<Vec<_>>())
+    } else {
+        serde_json::json!(source.materials.first().map(|m| m.surface_type.as_str()))
+    }
+}
+
 fn build_material_sidecar_value(
     materials: &MtlFile,
     source_material_path: &str,
@@ -3790,6 +3808,7 @@ fn build_submaterial_json(
         "blender_material_name": blender_material_name,
         "shader": material.shader,
         "shader_family": material.shader_family_name(),
+        "surface_type": material.surface_type,
         "authored_attributes": authored_attributes_json(&material.authored_attributes),
         "authored_public_params": raw_public_params_json(&material.public_params),
         "authored_child_blocks": authored_blocks_json(&material.authored_child_blocks),
@@ -4939,6 +4958,82 @@ pub(crate) fn texture_png(
         ),
         bytes,
     ))
+}
+
+/// The package file made of the alpha part of a `_ddna` texture, by what it holds (see [`ddna_roughness_texture_ref`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GlossFile {
+    /// DDS: the game's smoothness, in R.
+    Smoothness(String),
+    /// PNG: √(1 − smoothness), grey.
+    Roughness(String),
+}
+
+/// Textures that no material names (the ground layers of a planet), each as the package file that a material would
+/// get.
+pub(crate) struct LooseTextures<'a> {
+    p4k: &'a MappedP4k,
+    mip: u32,
+    container: TextureContainer,
+    files: OutputFiles,
+    png_cache: PngCache,
+    known: HashMap<(String, TextureFlavor, TextureContainer), String>,
+    gloss: HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
+}
+
+impl<'a> LooseTextures<'a> {
+    pub(crate) fn new(p4k: &'a MappedP4k, opts: &ExportOptions) -> Self {
+        Self {
+            p4k,
+            mip: opts.texture_mip,
+            container: opts.texture_container,
+            files: OutputFiles::new(),
+            png_cache: PngCache::new(),
+            known: HashMap::new(),
+            gloss: HashMap::new(),
+        }
+    }
+
+    /// The package path of a picture; `None`, here and below, when the archive has none of that kind there.
+    pub(crate) fn picture(&mut self, source: &str) -> Option<String> {
+        self.export(source, TextureFlavor::Generic)
+    }
+
+    pub(crate) fn normal(&mut self, source: &str) -> Option<String> {
+        self.export(source, TextureFlavor::Normal)
+    }
+
+    /// The smoothness or roughness of a `_ddna` texture.
+    pub(crate) fn gloss(&mut self, source: &str) -> Option<GlossFile> {
+        let (reference, _) = export_ddna_roughness_asset_with_status(
+            &mut self.files,
+            self.p4k,
+            &mut self.known,
+            &mut self.gloss,
+            &mut RoughnessCache::new(),
+            source,
+            self.mip,
+            None,
+            self.container,
+        );
+        let reference = reference?;
+        Some(if reference.packed_texture_format.as_deref() == Some("smoothness") {
+            GlossFile::Smoothness(reference.export_path)
+        } else {
+            GlossFile::Roughness(reference.export_path)
+        })
+    }
+
+    fn export(&mut self, source: &str, flavor: TextureFlavor) -> Option<String> {
+        export_texture_asset(
+            &mut self.files, self.p4k, &mut self.png_cache, &mut self.known, source, flavor, self.mip, None, self.container,
+        )
+    }
+
+    pub(crate) fn into_files(self) -> Vec<ExportedFile> {
+        exported_files(self.files).0
+    }
 }
 
 fn register_palette(
@@ -6959,6 +7054,23 @@ fn hash_finish_entry(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn collision_surfaces_keep_hidden_slots_and_do_not_take_layer_surfaces() {
+        let material = crate::mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material><SubMaterials>
+              <Material Name="collision" Shader="NoDraw" SurfaceType="synthetic_tin"/>
+              <Material Name="untyped" Shader="LayerBlend_V2"><MaterialLayers>
+                <Layer Name="first" Material="synthetic_layer.mtl"/>
+              </MaterialLayers></Material>
+            </SubMaterials></Material>"#,
+        )).unwrap();
+        assert_eq!(super::collision_surfaces(&material), serde_json::json!(["synthetic_tin", ""]));
+        let single = crate::mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material Name="single" Shader="Illum" SurfaceType="synthetic_felt"/>"#,
+        )).unwrap();
+        assert_eq!(super::collision_surfaces(&single), serde_json::json!("synthetic_felt"));
+    }
+
     use super::*;
     use crate::mtl;
 
