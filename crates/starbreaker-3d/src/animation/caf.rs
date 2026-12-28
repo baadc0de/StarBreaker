@@ -1,8 +1,8 @@
 //! CAF (Animation Clip) and shared full/sparse block-parsing helpers.
 //!
 //! Both `.dba` and `.caf` use the same block format internally;
-//! [`parse_animation_blocks_mode`] and [`parse_single_block`] are called from
-//! [`super::dba`] as well. A block that fails to decode stays in the block list
+//! [`parse_animation_blocks_where`] is called from [`super::dba`] as well. A
+//! block that fails to decode, or is not asked for, stays in the block list
 //! as `None`, so a block's index is always its position in the file: DBA
 //! metadata entry `i` names block `i`.
 
@@ -77,10 +77,18 @@ pub(super) fn parse_caf_mode(data: &[u8], endpoints: bool) -> Result<AnimationDa
 
 // ── Block parsing ───────────────────────────────────────────────────────────
 
-/// One entry per block header in file order; `None` marks a block whose
-/// controllers could not be decoded (logged), keeping later blocks at their index.
+/// Every block of [`parse_animation_blocks_where`].
 pub(super) fn parse_animation_blocks_mode(
     data: &[u8], endpoints: bool,
+) -> Result<Vec<Option<Vec<BoneChannel>>>, Error> {
+    parse_animation_blocks_where(data, endpoints, |_| true)
+}
+
+/// One entry per block header in file order; `None` marks a block that `wanted` refuses by its
+/// index (not decoded) or whose controllers could not be decoded (logged), keeping later blocks
+/// at their index.
+pub(super) fn parse_animation_blocks_where(
+    data: &[u8], endpoints: bool, wanted: impl Fn(usize) -> bool,
 ) -> Result<Vec<Option<Vec<BoneChannel>>>, Error> {
     let mut blocks = Vec::new();
     let mut offset = 0usize;
@@ -111,13 +119,13 @@ pub(super) fn parse_animation_blocks_mode(
         let block_start = offset + 12;
         let headers_end = block_start + bone_count * 4 + bone_count * 24;
 
-        match parse_single_block(data, block_start, bone_count, endpoints) {
-            Ok(channels) => blocks.push(Some(channels)),
-            Err(e) => {
-                log::warn!("Failed to parse animation block at 0x{offset:x}: {e}");
-                blocks.push(None);
-            }
-        }
+        blocks.push(if wanted(blocks.len()) {
+            parse_single_block(data, block_start, bone_count, endpoints)
+                .inspect_err(|e| log::warn!("Failed to parse animation block at 0x{offset:x}: {e}"))
+                .ok()
+        } else {
+            None
+        });
 
         offset = headers_end;
     }

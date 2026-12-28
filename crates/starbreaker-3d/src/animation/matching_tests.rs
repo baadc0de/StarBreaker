@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{ClipOrigin, caf_anchored_remap, clip_for_caf_path, clips_for_caf_path};
+use super::{ClipOrigin, StoredCaf, caf_anchored_remap, clip_for_caf_path, clips_for_caf_path};
 use crate::animation::{AnimationClip, AnimationDatabase, BoneChannel, Keyframe, bone_name_hash};
 use crate::chrparams::ChrParams;
 
@@ -40,7 +40,12 @@ fn events(pairs: &[(&str, &str)]) -> ChrParams {
     }
 }
 
-/// Pair with no loose CAF files available. `_rig_bones` documents what the rig owns: the pairing
+/// A loose CAF's clips.
+fn loose(clips: Vec<AnimationClip>) -> StoredCaf {
+    StoredCaf { clips, database: None }
+}
+
+/// Pair with nothing stored outside the database. `_rig_bones` documents what the rig owns: the pairing
 /// must not depend on it.
 fn remap(
     db: &AnimationDatabase,
@@ -48,7 +53,7 @@ fn remap(
     _rig_bones: &[&str],
     include_unmatched: bool,
 ) -> Vec<AnimationClip> {
-    caf_anchored_remap(db, chrparams, include_unmatched, |_| Vec::new())
+    caf_anchored_remap(db, chrparams, include_unmatched, |_| StoredCaf::default())
         .into_iter()
         .map(|paired| paired.clip)
         .collect()
@@ -163,13 +168,13 @@ fn event_missing_from_the_database_plays_its_loose_caf() {
     let mut asked = Vec::new();
     let paired = caf_anchored_remap(&db, &chrparams, true, |path| {
         asked.push(path.to_string());
-        vec![block("", "door_left", 30.0)]
+        loose(vec![block("", "door_left", 30.0)])
     });
     assert_eq!(asked, ["Animations/Synthetic/Rig/loose.caf"]);
     assert_eq!(
         paired
             .iter()
-            .map(|p| (p.clip.name.as_str(), marker(&p.clip), p.origin))
+            .map(|p| (p.clip.name.as_str(), marker(&p.clip), p.origin.clone()))
             .collect::<Vec<_>>(),
         [
             ("close", 30.0, ClipOrigin::LooseCafEvent),
@@ -209,8 +214,28 @@ fn caf_path_missing_from_the_database_is_the_loose_file() {
     };
     let clips = clips_for_caf_path(&db, "Animations/Synthetic/ShipA/hatch_close.caf", |path| {
         assert_eq!(path, "Animations/Synthetic/ShipA/hatch_close.caf");
-        vec![block("clip_0", "hatch", 7.0)]
+        loose(vec![block("clip_0", "hatch", 7.0)])
     });
     assert_eq!(clips.iter().map(marker).collect::<Vec<_>>(), [7.0]);
 }
 
+
+#[test]
+fn an_event_from_another_database_names_that_database_and_keeps_its_own_name() {
+    let db = AnimationDatabase { clips: vec![block("animations/synthetic/rig/own.caf", "door_left", 10.0)] };
+    let chrparams = events(&[
+        ("open", "animations/synthetic/ship/door_open.caf"),
+        ("own", "animations/synthetic/rig/own.caf"),
+    ]);
+    let paired = caf_anchored_remap(&db, &chrparams, false, |_| StoredCaf {
+        clips: vec![block("animations/synthetic/ship/door_open.caf", "door_left", 40.0)],
+        database: Some("Animations/synthetic/ship.dba".into()),
+    });
+    assert_eq!(
+        paired.iter().map(|p| (p.clip.name.as_str(), marker(&p.clip), p.origin.clone())).collect::<Vec<_>>(),
+        [
+            ("open", 40.0, ClipOrigin::OtherDatabaseEvent("Animations/synthetic/ship.dba".into())),
+            ("own", 10.0, ClipOrigin::DatabaseEvent),
+        ]
+    );
+}

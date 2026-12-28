@@ -16,7 +16,7 @@ fn synthetic_catalogue_union_preserves_export_names_and_endpoints() {
     let sparse = dba::parse_dba_mode(&dba_bytes, true).unwrap();
     let full = parse_dba(&dba_bytes).unwrap();
     let remap = |db: &AnimationDatabase| {
-        matching::caf_anchored_remap(db, &params, true, |_| Vec::new())
+        matching::caf_anchored_remap(db, &params, true, |_| Default::default())
             .into_iter()
             .map(|paired| paired.clip)
             .collect::<Vec<_>>()
