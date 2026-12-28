@@ -53,6 +53,11 @@ impl SurfaceTypes {
     }
 }
 
+pub(crate) fn read_surface_types(p4k: &MappedP4k) -> Result<SurfaceTypes, Error> {
+    let bytes = p4k.read_file(SURFACE_TYPES_PATH).map_err(|e| Error::P4kRead(format!("{SURFACE_TYPES_PATH}: {e}")))?;
+    parse_surface_types(&bytes)
+}
+
 /// Parse `SurfaceTypes.xml` (CryXmlB or text): every `<SurfaceType>` with a `name` and an `fxGroup`. A table without
 /// the default row is an error, because the rule cannot be applied with it.
 pub(crate) fn parse_surface_types(bytes: &[u8]) -> Result<SurfaceTypes, Error> {
@@ -154,7 +159,7 @@ fn read_item_surface(p4k: &MappedP4k, geometry_path: &str, material_path: &str) 
     };
     let entries = geometry_physics(&file)?;
     let materials = parse_mtl(&read(material_path)?)?;
-    let types = parse_surface_types(&read(SURFACE_TYPES_PATH)?)?;
+    let types = read_surface_types(p4k)?;
     Ok(item_surface(&entries, &materials, &types))
 }
 

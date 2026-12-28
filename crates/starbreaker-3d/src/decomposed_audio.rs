@@ -417,12 +417,42 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
     for t in &triggers {
         builder.trigger(t);
     }
+    let steps: BTreeSet<&str> = crate::character::player::footsteps::triggers(&scene["player"]["footsteps"]).collect();
+    let existing_media: BTreeSet<u32> = if steps.is_empty() {
+        BTreeSet::new()
+    } else {
+        builder.resolver().out.media_homes.keys().copied().collect()
+    };
+    for trigger in &steps {
+        let status = builder.trigger(trigger);
+        if status != "playable" {
+            log::warn!("[audio] {package_name}: footstep trigger {trigger}: {status}");
+        }
+    }
     for (name, record) in &environments {
         if used_envs.contains(name) {
             builder.environment(name, record.clone());
         }
     }
     let (manifest, payloads) = builder.finish();
+    if !steps.is_empty() {
+        let mut bytes = 0;
+        let new_files: BTreeSet<&str> = manifest.media.iter().filter_map(|(id, media)| {
+            if existing_media.contains(&id.parse::<u32>().expect("manifest key is a media id")) {
+                return None;
+            }
+            if let Some(error) = &media.error {
+                log::warn!("[audio] {package_name}: footstep media {id}: {error}");
+            }
+            media.file.as_deref()
+        }).collect();
+        for payload in &payloads {
+            if new_files.contains(payload.path.as_str()) {
+                bytes += payload.bytes.len();
+            }
+        }
+        log::info!("[audio] {package_name}: {} footstep triggers, {} additional Ogg files ({bytes} bytes)", steps.len(), new_files.len());
+    }
     let Ok(mut value) = serde_json::to_value(&manifest) else { return };
     value["entity_classes"] = Json::Object(entity_classes);
     value["root_entity_class"] = json!(root_class);
