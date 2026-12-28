@@ -2813,10 +2813,12 @@ that geometry (each a rig of its own) shares them.
 A controller-less vehicle loadout rig has an independent character at its
 `children[].port_path`. Its clip ID includes that full path in the namespace
 hash, so two mounts of the same item receive distinct clips. The optional
-`receiver_port_path` in the index and sidecar gives the only receiving instance.
+`receiver_port_paths` in the index and sidecar lists the receiving instances.
+Rigs registered in an `ItemPort` scope share clip names within their attach host.
+Two hosts on different ports use distinct namespaces, even when they share a class.
 The label identifies the rig, action and port. Hull geometry, the gear in the
-vehicle's `landingSystem`, rigs registered in an `ItemPort` scope and dashboards
-assigned a controller scope by their seat retain shared clip IDs. The client
+vehicle's `landingSystem` and dashboards assigned a controller scope by their seat
+retain shared clip IDs. The client
 installs gear scopes on the vehicle controller and listens for item-port scope changes
 (StarCitizen.exe 4.10.201.48085 sub_145603fd0 and sub_142945aa0). A dashboard's seat
 supplies its ADB and scope, and the vehicle's item-port controls identify the dashboard it drives.

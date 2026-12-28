@@ -34,28 +34,34 @@ pub(crate) fn discover_animation_sources(
         let mut placements = Vec::new();
         super::child_payload::collect_child_payload_specs(children, &entity, None, &mut placements);
         let dashboards = if vehicle { dashboard_controllers(db, p4k, record, &placements) } else { Default::default() };
-        for placement in placements {
+        for placement in &placements {
             let node = placement.child;
             if !node.has_geometry { continue; }
             let Some(path) = resolve_rig(p4k, &node.entity_name, node.geometry_path.as_deref(), || {
                 entity_geometry_paths(db, &node.record, opts).map(|(path, _)| path)
             }) else { continue };
-            let port_path = placement.port_path;
-            let dashboard = port_path.as_deref().and_then(<[String]>::first)
+            let port_path = placement.port_path.as_ref();
+            let dashboard = port_path.and_then(|path| path.first())
                 .and_then(|port| dashboards.get(&port.to_ascii_lowercase()));
             let controller = node.item_port_name.as_ref().and_then(|_| query_animation_controller_source(db, &node.record))
                 .filter(|controller| !controller.animation_database.is_empty());
+            let item_port_scope = vehicle && controller.is_none() && dashboard.is_none() && has_item_port_scope(db, &node.record);
+            let scope_host = placement.loadout_parent.filter(|_| item_port_scope).and_then(|index| {
+                let host = &placements[index];
+                Some((host.child, host.port_path.as_deref()?))
+            });
+            let receiver_port_path = port_path.filter(|_| vehicle && controller.is_none() && dashboard.is_none()
+                && (!item_port_scope || scope_host.is_some())).cloned();
             let namespace = if controller.is_some() {
                 Some(rig_namespace(&node.entity_name, &path, None))
+            } else if let Some((host, host_port)) = scope_host {
+                Some(rig_namespace(&host.entity_name, host.geometry_path.as_deref().unwrap_or(""), Some(host_port)))
             } else {
-                rootless.then(|| node.entity_name.clone())
+                (rootless && receiver_port_path.is_none()).then(|| node.entity_name.clone())
             };
             // Gear and hull geometry have no item port. A seat can supply the controller for its dashboard.
             // An ItemPort scope registers this rig with the attach host's controller.
-            let controller = dashboard.filter(|_| port_path.as_ref().is_some_and(|path| path.len() == 1)).cloned().or(controller);
-            let receiver_port_path = port_path.filter(|_| {
-                vehicle && controller.is_none() && dashboard.is_none() && !has_item_port_scope(db, &node.record)
-            });
+            let controller = dashboard.filter(|_| port_path.is_some_and(|path| path.len() == 1)).cloned().or(controller);
             sources.push(RigSource {
                 owner_entity: node.entity_name.clone(),
                 skeleton_path: path,

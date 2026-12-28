@@ -151,7 +151,7 @@ impl ClipCollection {
         let original = clip["name"].as_str().unwrap_or("").to_owned();
         let port_namespace = source.receiver_port_path.as_deref()
             .map(|path| rig_namespace(&source.owner_entity, &source.skeleton_path, Some(path)));
-        let name = match port_namespace.as_ref().or(source.namespace.as_ref()) {
+        let name = match source.namespace.as_ref().or(port_namespace.as_ref()) {
             Some(owner) if !original.is_empty() => {
                 let key = crate::decomposed::interior_clip_key(owner, &original);
                 // Resolve each controller-local animation ID in the same namespace as its clip.
@@ -173,7 +173,7 @@ impl ClipCollection {
                 let mut display_name = crate::decomposed::humanize_animation_label(&source.owner_entity, &original);
                 if let Some(path) = &source.receiver_port_path {
                     display_name.push_str(&format!(" [{}]", path.join("/")));
-                    clip["receiver_port_path"] = serde_json::json!(path);
+                    clip["receiver_port_paths"] = serde_json::json!([path]);
                 }
                 clip["display_name"] = serde_json::json!(display_name);
                 key
@@ -244,6 +244,12 @@ impl ClipCollection {
             for contributor in contributors {
                 if !existing.contributors.contains(&contributor) {
                     existing.contributors.push(contributor);
+                }
+            }
+            if let Some(path) = &source.receiver_port_path {
+                let receiver = serde_json::json!(path);
+                if let Some(receivers) = existing.value.get_mut("receiver_port_paths").and_then(Value::as_array_mut) {
+                    if !receivers.contains(&receiver) { receivers.push(receiver); }
                 }
             }
             if let Some(fragments) = clip.get_mut("fragments").and_then(Value::as_array_mut) {
@@ -354,12 +360,28 @@ mod tests {
         assert_eq!(collection.clips.len(), 2);
         assert_ne!(collection.clips[0].value["name"], collection.clips[1].value["name"]);
         for (clip, port) in collection.clips.iter().zip(["left", "right"]) {
-            assert_eq!(clip.value["receiver_port_path"], serde_json::json!([port]));
+            assert_eq!(clip.value["receiver_port_paths"], serde_json::json!([[port]]));
             assert_eq!(clip.value["sources"].as_array().unwrap().len(), 1);
             assert_eq!(clip.value["fragments"][0]["fragment"], port);
             assert_eq!(clip.value["fragments"][0]["animations"][0]["name"], clip.value["name"]);
             assert!(clip.value["display_name"].as_str().unwrap().contains(port));
         }
+    }
+
+    #[test]
+    fn parts_of_one_item_port_host_share_a_clip_and_keep_both_receivers() {
+        let mut sources = rig_sources(Some(("ship".into(), "root.chr".into())),
+            [("barrel".into(), "barrel.chr".into()), ("vent".into(), "vent.chr".into()),
+             ("barrel".into(), "barrel.chr".into())]);
+        let mut collection = ClipCollection::default();
+        for (source, (mount, part)) in sources[1..].iter_mut().zip([("left", "barrel"), ("left", "vent"), ("right", "barrel")]) {
+            source.receiver_port_path = Some(vec![mount.into(), part.into()]);
+            source.namespace = Some(rig_namespace("weapon", "weapon.chr", Some(&[mount.into()])));
+            collection.append(source, serde_json::json!({"name":"recoil", "bones":{"0x1":{"source_node_name":part}}}));
+        }
+        assert_eq!(collection.clips.len(), 2);
+        assert_eq!(collection.clips[0].value["receiver_port_paths"], serde_json::json!([["left", "barrel"], ["left", "vent"]]));
+        assert_eq!(collection.clips[1].value["receiver_port_paths"], serde_json::json!([["right", "barrel"]]));
     }
     #[test]
     fn merged_clip_runs_as_long_as_its_longest_contributor() {
