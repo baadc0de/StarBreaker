@@ -757,7 +757,8 @@ Placements also carry how the entity is operated
 - `item_port_links[]` (cache format 39) contains vehicle item-port interaction
   links as on [children](#child-scene-instances). From cache format 61 this
   includes placed traversal links. The instance can replace a port name by
-  node index in the class tree. An empty replacement clears the port. A tree
+  node index in the class tree. An empty replacement clears the port. An
+  instance that supplies the whole tree replaces the class tree. A tree
   can name interactions explicitly or link the source's sendable interactions
   to the target's linkable interactions with the same tag. Instances can also
   supply `SInteractionLinkParams.vehicleItemPortInteractionLinks[i].itemPort`

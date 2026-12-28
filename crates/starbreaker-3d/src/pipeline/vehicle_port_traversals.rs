@@ -149,6 +149,48 @@ fn occupant<'a>(mut children: &'a [ResolvedNode], path: &str) -> Option<&'a Reso
     item
 }
 
+fn class_traversals<'a>(facts: &'a ClassFacts, overrides: &EntityOverrides) -> &'a [PortTraversal] {
+    if overrides.replaces_traversal_tree {
+        &[]
+    } else {
+        &facts.port_traversals
+    }
+}
+
+fn effective_port_path(ports: &[(Vec<usize>, String)], overrides: &[(Vec<usize>, String)]) -> String {
+    ports
+        .iter()
+        .map(|(index, port)| {
+            overrides
+                .iter()
+                .find(|(i, _)| i == index)
+                .map_or(port.as_str(), |(_, p)| p.as_str())
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn tagged_links(
+    port: &str,
+    sendable: &[SendableInteraction],
+    linkable: &[SendableInteraction],
+) -> Vec<ItemPortLink> {
+    let mut links = Vec::new();
+    for send in sendable {
+        let Some(tag) = send.linking_tag.as_deref() else { continue };
+        for receive in linkable {
+            if receive.linking_tag.as_deref() == Some(tag) {
+                links.push(ItemPortLink {
+                    source_slot: send.name.clone(),
+                    target_port: port.to_owned(),
+                    target_slot: receive.name.clone(),
+                });
+            }
+        }
+    }
+    links
+}
+
 pub(super) fn placed_port_links(
     resolver: &mut InteractionResolver,
     vehicle: Option<&[ResolvedNode]>,
@@ -194,29 +236,17 @@ pub(super) fn placed_port_links(
             );
         }
     }
-    for link in &facts.door_port_links {
-        append(&mut links, link.clone());
-    }
-    let Some(vehicle) = vehicle else { return links };
-
-    let class_traversals = if overrides.replaces_traversal_tree {
-        &[][..]
-    } else {
-        &facts.port_traversals
+    let Some(vehicle) = vehicle else {
+        if !overrides.replaces_traversal_tree {
+            for link in &facts.door_port_links {
+                append(&mut links, link.clone());
+            }
+        }
+        return links;
     };
-    for traversal in class_traversals {
-        let effective = traversal
-            .ports
-            .iter()
-            .map(|(index, port)| {
-                overrides
-                    .traversal_ports
-                    .iter()
-                    .find(|(i, _)| i == index)
-                    .map_or(port.as_str(), |(_, p)| p)
-            })
-            .collect::<Vec<_>>()
-            .join("/");
+
+    for traversal in class_traversals(facts, overrides) {
+        let effective = effective_port_path(&traversal.ports, &overrides.traversal_ports);
         let target = occupant(vehicle, &effective);
 
         match &traversal.operation {
@@ -247,32 +277,19 @@ pub(super) fn placed_port_links(
                     warn(&effective, "no class for loadout item");
                     continue;
                 };
-                let mut matched = false;
-                for send in &facts.sendable_interactions {
-                    if send.linking_tag.is_none() {
-                        continue;
-                    }
-                    for receive in &receiver.linkable_interactions {
-                        if send.linking_tag == receive.linking_tag {
-                            matched = true;
-                            append(
-                                &mut links,
-                                ItemPortLink {
-                                    source_slot: send.name.clone(),
-                                    target_port: effective.clone(),
-                                    target_slot: receive.name.clone(),
-                                },
-                            );
-                        }
-                    }
-                }
-                if !matched
+                let tagged = tagged_links(
+                    &effective, &facts.sendable_interactions, &receiver.linkable_interactions,
+                );
+                if tagged.is_empty()
                     && facts
                         .sendable_interactions
                         .iter()
                         .any(|send| send.linking_tag.is_some())
                 {
                     warn(&effective, "no linkable interaction with a matching tag");
+                }
+                for link in tagged {
+                    append(&mut links, link);
                 }
             }
         }
@@ -286,3 +303,7 @@ pub(super) fn placed_port_links(
     }
     links
 }
+
+#[cfg(test)]
+#[path = "vehicle_port_traversals_tests.rs"]
+mod tests;
