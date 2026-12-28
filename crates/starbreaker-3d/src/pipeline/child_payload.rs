@@ -147,8 +147,10 @@ fn child_material_path<'a>(child: &'a crate::types::ResolvedNode, plan: Option<&
     }.unwrap_or("")
 }
 
-pub(crate) struct ChildPayloadSpec {
-    pub(crate) child: crate::types::ResolvedNode,
+pub(crate) struct ChildPayloadSpec<'a> {
+    pub(crate) child: &'a crate::types::ResolvedNode,
+    /// Actual parent in the item hierarchy, indexed in the collected specs.
+    pub(crate) loadout_parent: Option<usize>,
     pub(crate) parent_entity_name: String,
     pub(crate) parent_node_name: String,
     pub(crate) no_rotation: bool,
@@ -193,13 +195,14 @@ pub(crate) struct LandingGearAsset {
     pub(crate) palette: Option<mtl::TintPalette>,
 }
 
-pub(crate) fn collect_child_payload_specs(
-    children: &[crate::types::ResolvedNode],
+pub(crate) fn collect_child_payload_specs<'a>(
+    children: &'a [crate::types::ResolvedNode],
     parent_entity_name: &str,
     override_attachment: Option<(&str, bool)>,
-    out: &mut Vec<ChildPayloadSpec>,
+    out: &mut Vec<ChildPayloadSpec<'a>>,
 ) {
     // `children` are the root entity's loadout items: their port paths start empty.
+    let start = out.len();
     super::loadout_attachments::walk_loadout_attachments(
         children,
         super::loadout_attachments::WalkOrigin::root(parent_entity_name),
@@ -208,7 +211,8 @@ pub(crate) fn collect_child_payload_specs(
         &super::loadout_attachments::creates_scene_nodes,
         &mut |attachment| {
             out.push(ChildPayloadSpec {
-                child: attachment.node.clone_payload_source(),
+                child: attachment.node,
+                loadout_parent: attachment.loadout_parent.map(|index| start + index),
                 parent_entity_name: attachment.parent_entity_name,
                 parent_node_name: attachment.parent_node_name,
                 no_rotation: attachment.no_rotation,
@@ -345,7 +349,7 @@ fn load_child_payload_asset_with_look(
 }
 
 pub(crate) fn load_child_payloads(
-    specs: Vec<ChildPayloadSpec>,
+    specs: Vec<ChildPayloadSpec<'_>>,
     db: &Database,
     p4k: &MappedP4k,
     mesh_opts: &ExportOptions,
@@ -357,7 +361,7 @@ pub(crate) fn load_child_payloads(
 }
 
 pub(crate) fn load_child_payloads_with_looks(
-    specs: Vec<ChildPayloadSpec>, db: &Database, p4k: &MappedP4k,
+    specs: Vec<ChildPayloadSpec<'_>>, db: &Database, p4k: &MappedP4k,
     mesh_opts: &ExportOptions, final_material_mode: MaterialMode, existing_asset_paths: Option<&HashSet<String>>,
     ship: Option<&super::part_look::ShipLooks>,
 ) -> Vec<(crate::types::EntityPayload, super::part_look::PartLooks)> {
@@ -482,23 +486,19 @@ pub(crate) fn load_child_payloads_with_looks(
     let mut unique_child_indices = std::collections::HashMap::new();
     let mut spec_asset_indices = Vec::with_capacity(specs.len());
 
-    let mut warned_geometry = HashSet::new();
-    let plans: Vec<_> = specs.iter().map(|spec| ship.map(|ship| {
-        let mut plan = ship.plan(db, &spec.child, spec.port_path.as_ref().is_some_and(|path| path.len() == 1), &mut warned_geometry);
-        if !spec.child.has_geometry { plan.manifest.paints.clear(); }
-        plan
-    })).collect();
+    let plans = ship.map_or_else(
+        || specs.iter().map(|_| None).collect(),
+        |ship| ship.plan_parts(db, &specs).into_iter().map(Some).collect::<Vec<_>>(),
+    );
     for (spec_index, spec) in specs.iter().enumerate() {
-        let child = &spec.child;
+        let child = spec.child;
         if !child.has_geometry {
             spec_asset_indices.push(None);
             continue;
         }
 
-        let direct_port = spec.port_path.as_ref().is_some_and(|path| path.len() == 1);
-        // A record at a direct port can use the ship paint tag. The same record
-        // on another part can still follow the root but selects its own base node.
-        let cache_key = (build_child_payload_cache_key(child), ship.map(|_| (direct_port, child.item_port_name.is_none())));
+        let look = plans[spec_index].as_ref().map(|plan| plan.cache_key.clone());
+        let cache_key = (build_child_payload_cache_key(child), look);
         let unique_index = if let Some(&index) = unique_child_indices.get(&cache_key) {
             index
         } else {
@@ -514,7 +514,7 @@ pub(crate) fn load_child_payloads_with_looks(
         .into_par_iter()
         .map(|index| {
             load_child_payload_asset_with_look(
-                &specs[index].child,
+                specs[index].child,
                 db,
                 p4k,
                 mesh_opts,
@@ -530,7 +530,7 @@ pub(crate) fn load_child_payloads_with_looks(
         .zip(plans)
         .enumerate()
         .filter_map(|(spec_index, (spec, plan))| {
-            let child = &spec.child;
+            let child = spec.child;
             let entity_category = entity_record_category(db, &child.record);
             let attach_def_type = entity_record_attach_def_type(db, &child.record);
             // The class's door and vehicle item-port interaction links (a loadout child has no instance overrides; a

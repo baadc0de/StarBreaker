@@ -1722,32 +1722,37 @@ Current retained compatibility aliases and fallbacks:
 
 ### Attached part looks
 
-The equipped paint's `@Tag` reaches the ship and the parts on its direct
-ports. Items on those parts select their base nodes. The tag selects a
-matching `Material.materialVariants` or `Geometry.SubGeometry` node and
-the corresponding base node is used when there is no match. A tagged
+An equipped paint's `@Tag` reaches its controller and the parts on that
+controller's direct ports. The tag selects a matching
+`Material.materialVariants` or `Geometry.SubGeometry` node. The
+corresponding base node is used when there is no match or no tag. A tagged
 look can change the material and palette of a part's base mesh.
 
-A part with `SItemPortContainerComponentParams` follows the ship when
-its `SGeometryResourceParams` sets `rootOverridePaint` or
-`inheritMaterialFromSpawnHost`. The game takes the first node that names
-a material or palette, in this order.
+A part follows an ancestor when its `SGeometryResourceParams` sets
+`rootOverridePaint` or `inheritMaterialFromSpawnHost` and it has
+`SItemPortContainerComponentParams` with an empty `masterController`.
+The nearest ancestor with a `masterController` in the item-port hierarchy
+supplies the look. A docked ship or any other item with a controller
+supplies the look for its own followers.
 
-1. The root ship's selected Material node.
-2. The part's own selected Material node.
-3. The root ship's selected Geometry or SubGeometry node.
-4. The part's own selected Geometry or SubGeometry node.
+The game uses the first of these nodes for a follower.
 
-For other parts the game uses only their own two nodes, in the same order.
-The material and palette come from that one node. If it has no material,
-the part uses its geometry's material. If it has no palette, use that
-material's `DefaultPalette`. The root nodes contribute only their explicit
-look. Parts defined in vehicle XML follow the root's palette and keep
-their own material.
+1. The controller's selected Material node, if it names a material or palette.
+2. The part's selected Material node, if it names a material or palette.
+3. The controller's selected Geometry or SubGeometry node, even if it is empty.
 
-`scene.json` children have a `follows_root_look` boolean. On paint selection,
-apply the paint's palette to the root and to followers. A follower whose
-default `material_sidecar` is the root's also takes the paint's
+Other parts and parts without a controller ancestor use their own selected
+Material node if it names a material or palette. Otherwise they use their
+own selected Geometry or SubGeometry node. Material and palette come from
+a single node. If it has no material, the part draws the material named in its
+mesh. If it has no palette, the drawn material supplies its `DefaultPalette`.
+Parts defined in vehicle XML follow the root's palette and keep their material.
+
+`scene.json` children have a `follows_root_look` boolean. Only followers
+of the package root set it. A follower of another controller has its
+resolved look in `palette_id` and `material_sidecar`. On paint selection,
+apply the paint's palette to the root and to followers with that flag.
+A follower whose default `material_sidecar` is the root's also takes the paint's
 `exterior_material_sidecar` when present. Other children and interior
 placements keep their look. A child's optional `paint_looks` entry with
 the matching `subgeometry_tag` takes precedence. It supplies both

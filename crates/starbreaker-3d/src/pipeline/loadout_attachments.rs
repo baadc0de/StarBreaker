@@ -7,6 +7,7 @@
 //! port path from the root entity. A node that is no scene instance passes the
 //! attachment it resolved to on to its children, which then hang where it
 //! would have (through any chain of such nodes, `no_rotation` accumulating).
+//! The loadout parent is tracked separately from the scene parent.
 //! Which nodes are scene instances is the caller's [`SceneInstances`] rule:
 //! [`creates_scene_nodes`] before loading (`collect_child_payload_specs`),
 //! or the port paths actually emitted (the inventory-container walk, so a
@@ -17,6 +18,8 @@ use crate::types::ResolvedNode;
 /// One loadout node and the attachment it resolves to.
 pub(crate) struct LoadoutAttachment<'n> {
     pub(crate) node: &'n ResolvedNode,
+    /// Visit index of the actual loadout parent, if it is inside this walk.
+    pub(crate) loadout_parent: Option<usize>,
     /// The scene entity whose geometry holds `parent_node_name`.
     pub(crate) parent_entity_name: String,
     /// The helper/bone (or item port) on that entity the node attaches to.
@@ -35,12 +38,13 @@ pub(crate) struct LoadoutAttachment<'n> {
 pub(crate) struct WalkOrigin<'a> {
     pub(crate) parent_entity_name: &'a str,
     pub(crate) parent_port_path: Option<&'a [String]>,
+    loadout_parent: Option<usize>,
 }
 
 impl<'a> WalkOrigin<'a> {
     /// A walk over the root entity's own loadout children.
     pub(crate) fn root(parent_entity_name: &'a str) -> Self {
-        Self { parent_entity_name, parent_port_path: Some(&[]) }
+        Self { parent_entity_name, parent_port_path: Some(&[]), loadout_parent: None }
     }
 }
 
@@ -70,14 +74,38 @@ pub(crate) fn walk_loadout_attachments<'n>(
     is_instance: &SceneInstances<'_>,
     visit: &mut dyn FnMut(LoadoutAttachment<'n>),
 ) {
+    let mut next_index = 0;
+    walk_children(
+        children,
+        origin,
+        override_attachment,
+        node_path_prefix,
+        is_instance,
+        visit,
+        &mut next_index,
+    );
+}
+
+fn walk_children<'n>(
+    children: &'n [ResolvedNode],
+    origin: WalkOrigin<'_>,
+    override_attachment: Option<(&str, bool)>,
+    node_path_prefix: Option<&[String]>,
+    is_instance: &SceneInstances<'_>,
+    visit: &mut dyn FnMut(LoadoutAttachment<'n>),
+    next_index: &mut usize,
+) {
     for child in children {
         let (attach_name, no_rotation) = match override_attachment {
             Some((name, parent_no_rot)) => (name.to_string(), child.no_rotation || parent_no_rot),
             None => (child.attachment_name.clone(), child.no_rotation),
         };
         let port_path = extend_path(node_path_prefix, child.item_port_name.as_ref());
+        let loadout_parent = Some(*next_index);
+        *next_index += 1;
         visit(LoadoutAttachment {
             node: child,
+            loadout_parent: origin.loadout_parent,
             parent_entity_name: origin.parent_entity_name.to_string(),
             parent_node_name: attach_name.clone(),
             no_rotation,
@@ -85,23 +113,29 @@ pub(crate) fn walk_loadout_attachments<'n>(
             parent_port_path: origin.parent_port_path.map(<[String]>::to_vec),
         });
         if is_instance(child, port_path.as_deref()) {
-            walk_loadout_attachments(
+            walk_children(
                 &child.children,
-                WalkOrigin { parent_entity_name: &child.entity_name, parent_port_path: port_path.as_deref() },
+                WalkOrigin {
+                    parent_entity_name: &child.entity_name,
+                    parent_port_path: port_path.as_deref(),
+                    loadout_parent,
+                },
                 None,
                 port_path.as_deref(),
                 is_instance,
                 visit,
+                next_index,
             );
         } else {
             // Not a scene instance: its children hang where it resolved to.
-            walk_loadout_attachments(
+            walk_children(
                 &child.children,
-                origin,
+                WalkOrigin { loadout_parent, ..origin },
                 Some((&attach_name, no_rotation)),
                 port_path.as_deref(),
                 is_instance,
                 visit,
+                next_index,
             );
         }
     }

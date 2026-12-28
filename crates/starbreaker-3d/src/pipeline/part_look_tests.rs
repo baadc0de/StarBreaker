@@ -50,10 +50,31 @@ fn part_look_follower_uses_the_first_counting_pair() {
         names(&select(PartKind::Follower, &root, &part)),
         (None, Some("geometry"))
     );
+}
+
+#[test]
+fn part_look_empty_host_geometry_replaces_the_part_geometry_pair() {
+    let part = Nodes {
+        material: None,
+        geometry: node(Some("record.mtl"), Some("part")),
+    };
+    let host = Nodes::default();
     assert_eq!(
-        names(&select(PartKind::Follower, &Nodes::default(), &part)),
-        (Some("part.mtl"), Some("part"))
+        names(&select(PartKind::Follower, &host, &part)),
+        (None, None)
     );
+    let paint = paint_for_part(
+        0,
+        PartKind::Follower,
+        &host,
+        &Selection {
+            nodes: part,
+            tagged: true,
+            tagged_geometry: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(names(&paint.look), (None, None));
 }
 
 #[test]
@@ -75,24 +96,26 @@ fn part_look_non_follower_keeps_its_own_pair_without_a_palette() {
 #[test]
 fn part_look_flags_require_ports_but_nested_items_can_follow() {
     assert_eq!(
-        PartKind::from_record_flags(true, false, false, false),
+        PartKind::from_record_flags(true, false, PortContainer::Absent, true),
         PartKind::Own
     );
     assert_eq!(
-        PartKind::from_record_flags(false, true, true, false),
+        PartKind::from_record_flags(false, true, PortContainer::Item, true),
         PartKind::Follower
     );
     assert_eq!(
-        PartKind::from_record_flags(true, false, true, false),
+        PartKind::from_record_flags(true, false, PortContainer::Item, true),
         PartKind::Follower
     );
-    assert_eq!(part_tag(Some("blue"), true), Some("blue"));
-    assert_eq!(part_tag(Some("blue"), false), None);
+    assert_eq!(
+        PartKind::from_record_flags(true, false, PortContainer::Item, false),
+        PartKind::Own
+    );
 }
 
 #[test]
 fn part_look_xml_follows_only_the_root_palette() {
-    let kind = PartKind::from_record_flags(false, false, false, true);
+    let kind = PartKind::Xml;
     let root = Nodes {
         material: node(Some("root.mtl"), Some("root")),
         geometry: None,
@@ -152,20 +175,16 @@ fn part_look_one_tagged_non_follower_override_and_no_geometry_swap() {
                 index,
                 PartKind::Own,
                 &Nodes::default(),
-                selected_nodes(&db, &part, Some(tag)),
+                &selected_nodes(&db, &part, Some(tag)),
             )
         })
         .collect();
     assert_eq!(paints.len(), 1);
     assert_eq!(paints[0].tag_index, 0);
     assert_eq!(names(&paints[0].look), (Some("blue.mtl"), None));
-    let nested = selected_nodes(&db, &part, part_tag(Some("blue"), false));
+    let nested = selected_nodes(&db, &part, None);
     assert_eq!(
-        names(&select(
-            PartKind::Follower,
-            &Nodes::default(),
-            &nested.nodes
-        )),
+        names(&select(PartKind::Own, &Nodes::default(), &nested.nodes)),
         (Some("base.mtl"), None)
     );
 }
@@ -206,3 +225,6 @@ fn part_look_nested_material_uses_the_matching_child_pair() {
         (Some("selected.mtl"), None)
     );
 }
+
+#[path = "part_look_host_tests.rs"]
+mod host_tests;

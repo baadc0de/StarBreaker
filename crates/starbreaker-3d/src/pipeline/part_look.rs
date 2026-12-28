@@ -1,7 +1,6 @@
 //! The game selects one material and palette pair for an attached vehicle part.
-//! [`ShipLooks`] resolves the default and alternate paint looks of each part.
+//! [`ShipLooks`] resolves default and alternate part looks within controller boundaries.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use starbreaker_datacore::loadout::sub_geometry_tag_key;
@@ -13,7 +12,11 @@ use super::palette::{
     extract_subgeometry_palette, get_value_array, get_value_field, get_value_string,
 };
 use crate::mtl::{MtlFile, TintPalette};
-use crate::types::{EntityPayload, ResolvedNode};
+use crate::types::EntityPayload;
+
+#[path = "part_look_hosts.rs"]
+mod hosts;
+use hosts::PortContainer;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Look {
@@ -35,10 +38,13 @@ enum PartKind {
 }
 
 impl PartKind {
-    fn from_record_flags(root_override: bool, spawn_host: bool, ports: bool, xml: bool) -> Self {
-        if xml {
-            Self::Xml
-        } else if ports && (root_override || spawn_host) {
+    fn from_record_flags(
+        root_override: bool,
+        spawn_host: bool,
+        ports: PortContainer,
+        has_host: bool,
+    ) -> Self {
+        if ports == PortContainer::Item && (root_override || spawn_host) && has_host {
             Self::Follower
         } else {
             Self::Own
@@ -53,8 +59,7 @@ fn select(kind: PartKind, root: &Nodes, part: &Nodes) -> Look {
             .material
             .as_ref()
             .or(part.material.as_ref())
-            .or(root.geometry.as_ref())
-            .or(part.geometry.as_ref()),
+            .or(root.geometry.as_ref()),
         PartKind::Xml => root.material.as_ref().or(root.geometry.as_ref()),
     };
     let mut look = node.cloned().unwrap_or_default();
@@ -62,10 +67,6 @@ fn select(kind: PartKind, root: &Nodes, part: &Nodes) -> Look {
         look.material = None;
     }
     look
-}
-
-fn part_tag(tag: Option<&str>, direct_port: bool) -> Option<&str> {
-    tag.filter(|_| direct_port)
 }
 
 /// A part's explicit paint looks, before comparison with the manifest defaults.
@@ -135,6 +136,15 @@ impl PartLooks {
 pub(crate) struct PartPlan {
     pub(crate) default: Look,
     pub(crate) manifest: PartLooks,
+    pub(super) cache_key: PartLookCacheKey,
+}
+
+/// Scope of a part's default look within one export.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub(super) struct PartLookCacheKey {
+    host: Option<usize>,
+    tag: Option<String>,
+    xml_part: bool,
 }
 
 pub(crate) struct ShipLooks {
@@ -142,6 +152,7 @@ pub(crate) struct ShipLooks {
     default: Nodes,
     paints: Vec<(String, Nodes)>,
     equipped_tag: Option<String>,
+    has_controller: bool,
 }
 
 impl ShipLooks {
@@ -151,16 +162,19 @@ impl ShipLooks {
         equipped_tag: Option<String>,
         paints: &[crate::mtl::PaintVariant],
     ) -> Option<Self> {
-        let vehicle = db
-            .compile_path::<String>(
-                record.struct_id(),
-                "Components[VehicleComponentParams].vehicleDefinition",
-            )
-            .ok()?;
-        db.query_single::<String>(&vehicle, record)
-            .ok()
-            .flatten()
-            .filter(|path| !path.is_empty())?;
+        let has_controller = PortContainer::query(db, record) == PortContainer::Controller;
+        if !has_controller {
+            let vehicle = db
+                .compile_path::<String>(
+                    record.struct_id(),
+                    "Components[VehicleComponentParams].vehicleDefinition",
+                )
+                .ok()?;
+            db.query_single::<String>(&vehicle, record)
+                .ok()
+                .flatten()
+                .filter(|path| !path.is_empty())?;
+        }
         let components = components(db, record);
         Some(Self {
             id: record.id,
@@ -175,12 +189,17 @@ impl ShipLooks {
                 })
                 .collect(),
             equipped_tag,
+            has_controller,
         })
     }
 
     pub(crate) fn xml_plan(&self) -> PartPlan {
         PartPlan {
             default: select(PartKind::Xml, &self.default, &Nodes::default()),
+            cache_key: PartLookCacheKey {
+                xml_part: true,
+                ..Default::default()
+            },
             manifest: PartLooks {
                 follows_root: true,
                 keep_material: true,
@@ -197,89 +216,13 @@ impl ShipLooks {
             },
         }
     }
-
-    pub(crate) fn plan(
-        &self,
-        db: &Database,
-        child: &ResolvedNode,
-        direct_port: bool,
-        warned: &mut HashSet<starbreaker_datacore::types::CigGuid>,
-    ) -> PartPlan {
-        if child.item_port_name.is_none() && child.record.id == self.id {
-            return self.xml_plan();
-        }
-        let components = components(db, &child.record);
-        let flagged = |name| {
-            components.iter().any(|component| {
-                matches!(get_value_field(component, name), Some(Value::Bool(true)))
-            })
-        };
-        let ports = || {
-            db.compile_path::<Value>(
-                child.record.struct_id(),
-                "Components[SItemPortContainerComponentParams]",
-            )
-            .ok()
-            .and_then(|path| db.query_no_references(&path, &child.record).ok())
-            .is_some_and(|values| {
-                values
-                    .iter()
-                    .any(|value| matches!(value, Value::Object { .. }))
-            })
-        };
-        let root_override = flagged("rootOverridePaint");
-        let spawn_host = flagged("inheritMaterialFromSpawnHost");
-        let kind = PartKind::from_record_flags(
-            root_override,
-            spawn_host,
-            (root_override || spawn_host) && ports(),
-            false,
-        );
-        let mut own = |tag| {
-            let selection = selected_nodes(db, &components, part_tag(tag, direct_port));
-            if let Some(geometry) = selection.tagged_geometry
-                && child
-                    .geometry_path
-                    .as_deref()
-                    .is_some_and(|base| !same_path(geometry, base))
-                && warned.insert(child.record.id)
-            {
-                log::warn!(
-                    "{} has a paint that names another geometry ({geometry}); keeping its base mesh",
-                    child.entity_name
-                );
-            }
-            selection
-        };
-        let default = select(
-            kind,
-            &self.default,
-            &own(self.equipped_tag.as_deref()).nodes,
-        );
-        let paints = self
-            .paints
-            .iter()
-            .enumerate()
-            .filter_map(|(tag_index, (tag, root))| {
-                paint_for_part(tag_index, kind, root, own(Some(tag)))
-            })
-            .collect();
-        PartPlan {
-            default,
-            manifest: PartLooks {
-                follows_root: kind == PartKind::Follower,
-                keep_material: false,
-                paints,
-            },
-        }
-    }
 }
 
 fn paint_for_part(
     tag_index: usize,
     kind: PartKind,
     root: &Nodes,
-    part: Selection<'_>,
+    part: &Selection<'_>,
 ) -> Option<PartPaintLook> {
     (kind != PartKind::Own || part.tagged).then(|| PartPaintLook {
         tag_index,

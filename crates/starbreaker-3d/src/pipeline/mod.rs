@@ -1261,7 +1261,8 @@ mod tests {
         );
 
         let mut specs = Vec::new();
-        collect_child_payload_specs(&[proxy, rack], "root_ship", None, &mut specs);
+        let children = [proxy, rack];
+        collect_child_payload_specs(&children, "root_ship", None, &mut specs);
 
         assert_eq!(specs.len(), 4);
         assert_eq!(specs[0].child.entity_name, "proxy");
