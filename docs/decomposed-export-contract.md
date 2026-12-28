@@ -2770,7 +2770,7 @@ Animations are discovered by:
    (`Animations/Animations.img`, `animation/caf_index.rs`). That is how a part's
    event finds a CAF that only the ship's rig file declares the database of. The
    index names one database for a CAF, and the client plays it from that one,
-   whichever rig file declared it (StarCitizen.exe 4.10.201.48085 sub_146a45360,
+   whichever rig file declared it (StarCitizen.exe 4.10.201.48085 sub_146a420b0,
    sub_1469fa090 and sub_1469d7840). Nothing else decides the pairing: not the
    bones a block animates, not the words in a name. An event whose CAF is stored
    in none of these places gets no clip. For the root rig, database entries that
@@ -2834,7 +2834,8 @@ Known gaps of the pairing (flagged, not worked around):
   4.10.2 have such rules for CAFs of another database and no events.
 - The Blender addon ignores `sources`: it times every channel by the clip-level
   `fps` / `frame_count` and anchors it on the clip-level start pose.
-- The Blender addon ignores `receiver_port_paths`, so mounts with the same mesh can animate together.
+- The Blender addon ignores `receiver_entities` and `receiver_port_paths`: a clip can move parts that it is not for,
+  so mounts with the same mesh can animate together.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
@@ -2899,6 +2900,10 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
 - `fps` — playback frame rate (integer, typically 30)
 - `frame_count` — the last keyframe time across all channels, rounded up (not a count of samples)
 - `bones` — map of bone keys to channel objects (see Bone Identification)
+- `owner_entity`, `receiver_entities`, `receiver_port_paths` — optional: what the clip is for (see above).
+  `owner_entity` (a string) is the item whose controller plays it; `receiver_entities` (strings of the same kind)
+  the parts that a clip without an owner is for, when it is not for every part; `receiver_port_paths` (each a
+  `port_path`) the mounts that it is for. The scene's `animations` entry has the same fields.
 - `start_rotation` / `start_position` — optional DBA-metadata clip start pose
   (`[w, x, y, z]` and `[x, y, z]`, in the same Blender convention as the
   samples). The addon uses it as the anchor for
