@@ -830,6 +830,10 @@ fn normalize_package_subdir(subdir: &str) -> Option<String> {
     }
 }
 
+#[path = "decomposed_interior_layout.rs"]
+mod interior_layout;
+use interior_layout::InteriorMeshLayout;
+
 /// Mesh-free projection of [`build_decomposed_material_view`]: just the
 /// `(sidecar_materials, sidecar_original_indices)` pair. Both values are pure
 /// functions of the material list — the full view's mesh work only selects
@@ -1455,7 +1459,7 @@ pub(crate) fn write_decomposed_export(
             write_mesh_asset(
                 &mut files,
                 p4k,
-                &input.entity_name,
+                mesh_asset_relative_path(p4k, &input.geometry_path, &input.entity_name, opts.lod_level, opts.format),
                 &input.geometry_path,
                 glb_mesh_view(
                     opts,
@@ -1683,7 +1687,7 @@ pub(crate) fn write_decomposed_export(
         let mesh_asset = write_mesh_asset(
             &mut files,
             p4k,
-            &child.entity_name,
+            mesh_asset_relative_path(p4k, &child.geometry_path, &child.entity_name, opts.lod_level, opts.format),
             &child.geometry_path,
             glb_mesh_view(
                 opts,
@@ -1978,6 +1982,11 @@ pub(crate) fn write_decomposed_export(
             }
         })
         .collect();
+    let mut geometry_counts = HashMap::new();
+    for entry in &precomputed_cgfs {
+        *geometry_counts.entry(entry.normalized_cgf_path.to_ascii_lowercase()).or_insert(0usize) += 1;
+    }
+    let mut interior_layouts: HashMap<String, Vec<(InteriorMeshLayout, String)>> = HashMap::new();
 
     for (index, container) in input.interiors.containers.iter().enumerate() {
         let palette_id = container
@@ -2029,24 +2038,22 @@ pub(crate) fn write_decomposed_export(
                 if let Some(cached) = interior_asset_cache.get(&cache_key) {
                     cached.clone()
                 } else {
-                let existing_reusable = existing_interior_asset_paths(
-                    existing_interior_assets,
-                    existing_asset_paths,
-                    &cache_key,
-                );
-                let computed_reusable = if existing_reusable.is_none() {
-                    reusable_interior_asset_paths(
+                let geometry_key = precomp.normalized_cgf_path.to_ascii_lowercase();
+                let multiple_entries = geometry_counts[&geometry_key] > 1;
+                // Old manifests and file lists do not establish which layout
+                // an existing mesh was written with for a shared geometry.
+                let reusable = (!multiple_entries).then(|| {
+                    existing_interior_asset_paths(existing_interior_assets, existing_asset_paths, &cache_key)
+                        .or_else(|| reusable_interior_asset_paths(
                         p4k,
                         entry,
                         opts.lod_level,
                         opts.texture_mip,
                         opts.format,
                         existing_asset_paths,
-                    )
-                } else {
-                    None
-                };
-                if let Some(reusable) = existing_reusable.or(computed_reusable) {
+                    ))
+                }).flatten();
+                if let Some(reusable) = reusable {
                     interior_asset_cache.insert(cache_key.clone(), reusable.clone());
                     reusable
                 } else {
@@ -2079,17 +2086,6 @@ pub(crate) fn write_decomposed_export(
                         opts.lod_level,
                         opts.format,
                     );
-                    let requested_material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
-                        projected_material_sidecar_path(
-                            p4k,
-                            materials,
-                            entry.material_path.as_deref().unwrap_or(""),
-                            &entry.cgf_path,
-                            &entry.name,
-                            opts.texture_mip,
-                            &mut mtl_cache,
-                        )
-                    }).map(|path| normalize_material_source_for_manifest(p4k, &path));
                     let material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
                         if opts.ui_only_files {
                             projected_material_sidecar_path(
@@ -2124,39 +2120,37 @@ pub(crate) fn write_decomposed_export(
                             )
                         }
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
-                    let reuse_existing_mesh_asset = (files.contains_key(&requested_mesh_asset)
-                        || existing_asset_paths.is_some_and(|paths| paths.contains(&requested_mesh_asset.to_ascii_lowercase())))
-                        && requested_material_sidecar
-                            .as_ref()
-                            .is_none_or(|requested_path| material_sidecar.as_deref() == Some(requested_path.as_str()));
-                    let mesh_asset = if reuse_existing_mesh_asset {
-                        requested_mesh_asset
+                    let occupied = files.contains_key(&requested_mesh_asset)
+                        || (multiple_entries && existing_asset_set_contains(existing_asset_paths, &requested_mesh_asset));
+                    let needs_layout = multiple_entries || occupied;
+                    // Animated CGAs retain their receiving hierarchy. Static GLBs omit it.
+                    let view = (needs_layout || opts.format == ExportFormat::Glb).then(|| {
+                        let keep_nmc = opts.format == ExportFormat::Blend || entry.cgf_path.to_ascii_lowercase().ends_with(".cga");
+                        build_decomposed_material_view(
+                            &mesh, materials.as_ref(), nmc.as_ref().filter(|_| keep_nmc),
+                            opts.include_nodraw, opts.include_shields, paint_drawn.for_materials(materials.as_ref()),
+                        )
+                    });
+                    let layout = view.as_ref().filter(|_| needs_layout)
+                        .map(|view| InteriorMeshLayout::from_view(view, opts.format));
+                    let shared = layout.as_ref().and_then(|layout| interior_layouts.get(&geometry_key)?.iter()
+                        .find(|(written, _)| written.can_serve(layout, opts.format)));
+                    let mesh_asset = if let Some((_, path)) = shared {
+                        path.clone()
                     } else {
-                        write_mesh_asset(
-                            &mut files,
-                            p4k,
-                            &entry.name,
-                            &entry.cgf_path,
-                            // Animated CGA interiors retain their receiving hierarchy; the loader
-                            // leaves their vertices unbaked. Static CGFs retain the flat path.
-                            glb_mesh_view(
-                                opts,
-                                &mesh,
-                                materials.as_ref(),
-                                if entry.cgf_path.to_ascii_lowercase().ends_with(".cga") {
-                                    nmc.as_ref()
-                                } else {
-                                    None
-                                },
-                                paint_drawn.for_materials(materials.as_ref()),
-                            )
-                            .as_ref(),
-                            &[],
-                            opts.lod_level,
-                            opts.format,
-                            existing_asset_paths,
-                            opts.include_physics,
-                        )?
+                        let requested_path = match &layout {
+                            Some(layout) if occupied => layout.variant_path(&requested_mesh_asset),
+                            _ => requested_mesh_asset,
+                        };
+                        let path = write_mesh_asset(
+                            &mut files, p4k, requested_path, &entry.cgf_path,
+                            view.as_ref().filter(|_| opts.format == ExportFormat::Glb),
+                            &[], opts.lod_level, opts.format, existing_asset_paths, opts.include_physics,
+                        )?;
+                        if let Some(layout) = layout {
+                            interior_layouts.entry(geometry_key).or_default().push((layout, path.clone()));
+                        }
+                        path
                     };
                     interior_asset_cache.insert(cache_key, (mesh_asset.clone(), material_sidecar.clone()));
                     (mesh_asset, material_sidecar)
@@ -3009,7 +3003,7 @@ fn ui_binding_json(binding: &UiBinding) -> serde_json::Value {
 fn write_mesh_asset(
     files: &mut OutputFiles,
     p4k: &MappedP4k,
-    fallback_name: &str,
+    requested_path: String,
     geometry_path: &str,
     glb_view: Option<&DecomposedMaterialView>,
     bones: &[Bone],
@@ -3018,8 +3012,6 @@ fn write_mesh_asset(
     existing_asset_paths: Option<&HashSet<String>>,
     include_physics: bool,
 ) -> Result<String, Error> {
-    let requested_path =
-        mesh_asset_relative_path(p4k, geometry_path, fallback_name, lod_level, format);
     if existing_asset_paths
         .is_some_and(|paths| paths.contains(&requested_path.to_ascii_lowercase()))
     {
@@ -10284,6 +10276,10 @@ mod env_probes;
 #[cfg(test)]
 #[path = "decomposed_texture_tests.rs"]
 mod texture_container_tests;
+
+#[cfg(test)]
+#[path = "decomposed_interior_tests.rs"]
+mod interior_tests;
 
 #[path = "decomposed_ui_renders.rs"]
 mod ui_renders;

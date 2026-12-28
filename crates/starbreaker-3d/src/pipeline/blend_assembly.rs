@@ -615,6 +615,25 @@ fn sidecar_default_palette_id(sidecar: &serde_json::Value) -> Option<String> {
     Some(format!("palette/{source_name}"))
 }
 
+/// Bind loaded interiors to the actual mesh paths named by their placements.
+fn bind_interior_mesh_assets(
+    scene: &serde_json::Value,
+    interiors: &mut HashMap<String, MeshDataEntry>,
+    assets: &mut HashMap<String, MeshDataEntry>,
+) {
+    let placements = scene["interiors"].as_array().into_iter().flatten()
+        .flat_map(|container| container["placements"].as_array().into_iter().flatten());
+    for placement in placements {
+        let (Some(geometry), Some(asset)) = (placement["cgf_path"].as_str(), placement["mesh_asset"].as_str()) else {
+            continue;
+        };
+        let key = crate::decomposed::interior_asset_lookup_key(geometry, placement["material_path"].as_str());
+        if let Some(entry) = interiors.remove(&key) {
+            assets.entry(asset.to_ascii_lowercase()).or_insert(entry);
+        }
+    }
+}
+
 fn scene_manifest_instances(manifest_files: &[ExportedFile]) -> Vec<SceneManifestInstance> {
     let Some(scene_file) = manifest_files.iter().find(|file| file.relative_path.ends_with("scene.json")) else {
         return Vec::new();
@@ -1114,6 +1133,7 @@ pub fn write_decomposed_export_blend(
         prewarmed_roughness_cache.len(),
     );
 
+    let mut interior_mesh_data = HashMap::new();
     let mut interior_mesh_loader = |entry: &crate::pipeline::InteriorCgfEntry|
         -> Option<(Mesh, Option<crate::mtl::MtlFile>, Option<crate::nmc::NodeMeshCombo>)> {
         let lookup_key = crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref());
@@ -1124,13 +1144,9 @@ pub fn write_decomposed_export_blend(
                 let mut interior_png_cache = PngCache::new();
                 load_interior_mesh_asset(p4k, entry, &interior_mesh_opts, &mut interior_png_cache)
             })?;
-        let mesh_asset = crate::decomposed::mesh_asset_relative_path(
-            p4k,
-            &entry.cgf_path,
-            &entry.name,
-            opts.lod_level,
-            opts.format,
-        );
+        if opts.format != crate::ExportFormat::Blend {
+            return Some(loaded);
+        }
         let material_view = crate::decomposed::build_decomposed_material_view(
             &loaded.0,
             loaded.1.as_ref(),
@@ -1149,7 +1165,9 @@ pub fn write_decomposed_export_blend(
                 AssetSpace::InteriorFlat
             },
         );
-        mesh_data_map.insert(mesh_asset.to_ascii_lowercase(), interior_entry);
+        let geometry = crate::decomposed::normalize_source_path(p4k, &entry.cgf_path);
+        let material = entry.material_path.as_deref().map(|path| crate::decomposed::normalize_source_path(p4k, path));
+        interior_mesh_data.insert(crate::decomposed::interior_asset_lookup_key(&geometry, material.as_deref()), interior_entry);
         Some(loaded)
     };
 
@@ -1198,6 +1216,7 @@ pub fn write_decomposed_export_blend(
         .unwrap_or_default();
     if let Some(scene) = &scene_manifest {
         attach_lights_to_helpers(&mut extracted_lights, scene);
+        bind_interior_mesh_assets(scene, &mut interior_mesh_data, &mut mesh_data_map);
     }
     log::info!("[blend-debug] Extracted {} light projector texture paths", light_projector_texture_map.len());
 

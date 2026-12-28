@@ -29,16 +29,16 @@ pub(super) fn synthetic_dds(format: u32, payload: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(payload);
     bytes
 }
-pub(super) struct SyntheticArchive {
+pub(in crate::decomposed) struct SyntheticArchive {
     path: std::path::PathBuf,
-    pub(super) p4k: MappedP4k,
+    pub(in crate::decomposed) p4k: MappedP4k,
 }
 impl Drop for SyntheticArchive {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
     }
 }
-pub(super) fn archive() -> SyntheticArchive {
+pub(in crate::decomposed) fn archive() -> SyntheticArchive {
     archive_with_extra(Vec::new())
 }
 pub(super) fn archive_with_extra(extra: Vec<(&str, Vec<u8>)>) -> SyntheticArchive {

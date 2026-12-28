@@ -405,7 +405,7 @@ pub fn assemble_glb_with_loadout_with_progress(
             .unique_cgfs
             .iter()
             .enumerate()
-            .map(|(index, entry)| (entry.cgf_path.clone(), index))
+            .map(|(index, entry)| (preloaded_interior_mesh_key(entry), index))
             .collect();
 
     // Texture loading callback: root/child entities fall back to the normal JIT
@@ -459,7 +459,7 @@ pub fn assemble_glb_with_loadout_with_progress(
         Option<mtl::MtlFile>,
         Option<crate::nmc::NodeMeshCombo>,
     )> {
-        if let Some(&index) = preloaded_interior_mesh_indices.get(&entry.cgf_path) {
+        if let Some(&index) = preloaded_interior_mesh_indices.get(&preloaded_interior_mesh_key(entry)) {
             if let Some(asset) = preloaded_interior_meshes
                 .get_mut(index)
                 .and_then(Option::take)
@@ -645,6 +645,28 @@ fn select_root_nmc(
         exported_nmc
     } else {
         loadout_nmc
+    }
+}
+
+fn preloaded_interior_mesh_key(entry: &crate::pipeline::InteriorCgfEntry) -> String {
+    crate::decomposed::interior_asset_lookup_key(&entry.cgf_path, entry.material_path.as_deref())
+}
+
+#[test]
+fn interior_bundled_preloads_keep_each_material_in_either_request_order() {
+    let entries = ["first", "second"].map(|name| crate::pipeline::InteriorCgfEntry {
+        animation_controller: None,
+        cgf_path: "shared.cgf".into(),
+        material_path: Some(format!("{name}.mtl")),
+        name: name.into(),
+    });
+    for order in [[0, 1], [1, 0]] {
+        let mut preloaded: std::collections::HashMap<_, _> = entries.iter()
+            .map(|entry| (preloaded_interior_mesh_key(entry), &entry.material_path)).collect();
+        for index in order {
+            let entry = &entries[index];
+            assert_eq!(preloaded.remove(&preloaded_interior_mesh_key(entry)), Some(&entry.material_path));
+        }
     }
 }
 

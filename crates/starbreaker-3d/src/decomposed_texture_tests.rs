@@ -53,7 +53,7 @@ fn dds_paths_cover_generic_normal_and_smoothness() {
 }
 
 #[path = "decomposed_texture_fixture.rs"]
-mod fixture;
+pub(super) mod fixture;
 use fixture::{archive, archive_with_extra, synthetic_dds};
 
 #[test]

@@ -1735,6 +1735,11 @@ Interior entries distinguish placements that share a geometry but use
 different materials. An existing material file named by the placed instance
 takes precedence over the class's material.
 
+Interior placements can share a mesh asset when its triangles and material
+slots match both sidecars. A different layout has its own mesh asset path.
+Blend assets also distinguish layouts that use different slot names, which
+the add-on uses to match a placement's material sidecar.
+
 A sidecar is shared by every mesh of its source `.mtl`. Submesh slots
 follow the engine (`crates/starbreaker-3d/src/material_slots.rs`, CryEngine
 `GetSafeSubMtl`): a `.mtl` without `<SubMaterials>` serves every slot, and a
