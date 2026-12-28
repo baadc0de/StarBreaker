@@ -13,6 +13,7 @@ mod error;
 mod glb;
 mod nmc;
 mod p4k;
+mod planet;
 mod riglogic;
 mod skin;
 mod skybox;
@@ -83,6 +84,11 @@ enum Command {
     Socpak {
         #[command(subcommand)]
         command: socpak::SocpakCommand,
+    },
+    /// Ground layers, plants and rocks of a planet's biomes
+    Planet {
+        #[command(subcommand)]
+        command: planet::PlanetCommand,
     },
     /// System sky operations (bake every star system sky into Data/)
     Skybox {
@@ -182,6 +188,7 @@ fn main() {
         Command::Entity { command } => command.run(),
         Command::Skin { command } => command.run(),
         Command::Socpak { command } => command.run(),
+        Command::Planet { command } => command.run(),
         Command::Skybox { command } => command.run(),
         Command::Cryxml { command } => command.run(),
         Command::Dds { command } => command.run(),

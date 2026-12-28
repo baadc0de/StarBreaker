@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const FRAGMENTS: [&str; 2] = ["select", "deselect"];
 
 /// The tags of the audio scopes that `fragment` plays in, or `None` when it plays in no such scope.
-fn audio_scope_tags(controller: &Node, fragment: &str) -> Option<Vec<String>> {
+pub(super) fn audio_scope_tags(controller: &Node, fragment: &str) -> Option<Vec<String>> {
     let scopes = controller.child("ScopeDefs")?;
     let names = words(controller.child("FragmentDefs")?.child(fragment)?.attr("scopes"));
     let audio: Vec<&Node> = names.iter().filter_map(|n| scopes.child(n)).filter(|s| s.attr("context") == "Audio").collect();

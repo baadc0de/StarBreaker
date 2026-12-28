@@ -92,6 +92,7 @@ fn catalogue_from_sources(
             source.owner_entity.clone(),
             source.skeleton_path.to_ascii_lowercase(),
             source.is_root,
+            source.receiver_port_path.clone(),
         )) {
             continue;
         }
@@ -100,12 +101,12 @@ fn catalogue_from_sources(
             .ok()
             .and_then(|data| crate::skeleton::parse_rig_node_names(&data))
             .unwrap_or_default();
-        let values = read_source_clips(p4k, &source, true);
+        let (values, _) = read_source_clips(p4k, &source, true, controller.as_ref());
         if names.is_empty() && values.is_none() {
             continue;
         }
         let first = values.as_ref().and_then(|v| v.first());
-        catalogue.skeletons.push(SkeletonInfo {
+        let skeleton = SkeletonInfo {
             owner_entity: source.owner_entity.clone(),
             chr_path: source.skeleton_path.clone(),
             chrparams_path: first
@@ -118,7 +119,10 @@ fn catalogue_from_sources(
                 .find_map(|v| v["dba_path"].as_str())
                 .map(str::to_owned),
             bone_count: names.len(),
-        });
+        };
+        if !catalogue.skeletons.contains(&skeleton) {
+            catalogue.skeletons.push(skeleton);
+        }
         for clip in values.into_iter().flatten() {
             collection.append(&source, clip);
         }
@@ -173,6 +177,8 @@ mod tests {
             vec![
                 RigSource {
                     controller: None,
+                    receiver_port_path: None,
+                    shared_state_clips: Default::default(),
                     owner_entity: "broken".into(),
                     skeleton_path: "Objects/synthetic/broken.chr".into(),
                     is_root: true,
@@ -180,6 +186,8 @@ mod tests {
                 },
                 RigSource {
                     controller: None,
+                    receiver_port_path: None,
+                    shared_state_clips: Default::default(),
                     owner_entity: "good".into(),
                     skeleton_path: "Objects/synthetic/good.chr".into(),
                     is_root: true,
@@ -211,6 +219,8 @@ mod tests {
             },
             vec![RigSource {
                 controller: None,
+                receiver_port_path: None,
+                shared_state_clips: Default::default(),
                 owner_entity: "mixed".into(),
                 skeleton_path: "Objects/synthetic/mixed.chr".into(),
                 is_root: true,

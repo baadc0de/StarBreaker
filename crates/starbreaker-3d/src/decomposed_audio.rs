@@ -4,7 +4,7 @@
 //!   over its class's DataCore component (`AudioTriggerSpotParams` / `AudioAreaAmbienceComponentParams`), so every
 //!   parameter a player needs is present.
 //! - [`add_package_audio`]: after the scene and clips are written, collect every trigger the package references —
-//!   spots and areas, clip-source `audio_events`, the sounds of the clips' fragments, the sound effects and hooked item actions of the classes the scene
+//!   spots and areas, clip-source `audio_events`, the sounds of Mannequin fragments, the sound effects and hooked item actions of the classes the scene
 //!   places (interior placements, entities and lifts, the root entity and child items) — and
 //!   the rooms' audio environments, then write `Packages/<name>/audio.json` and the media and impulse responses under
 //!   `Audio/` (shared between packages, like `Data/`). See `docs/decomposed-export-contract.md` §Audio.
@@ -46,16 +46,11 @@ fn weapon_sounds(scene: &Json, record: &str) -> Vec<dce::AudioString> {
         .collect()
 }
 
-/// The triggers that a clip's fragments start themselves (their `Audio` and `PlaySound` procedurals), without the
-/// options that no scope of the controller chooses.
-fn fragment_triggers(clip: &Json) -> impl Iterator<Item = &str> {
-    fn list(value: &Json) -> std::slice::Iter<'_, Json> {
-        value.as_array().map(Vec::as_slice).unwrap_or_default().iter()
-    }
-    list(&clip["fragments"])
+/// The triggers of fragment options that a controller can choose.
+fn fragment_triggers(record: &Json) -> impl Iterator<Item = &str> {
+    record["fragments"].as_array().into_iter().flatten()
         .filter(|f| f["scopes"].as_array().is_none_or(|scopes| !scopes.is_empty()))
-        .flat_map(|f| list(&f["procedurals"]))
-        .filter(|p| matches!(p["type"].as_str(), Some("Audio" | "PlaySound")))
+        .flat_map(crate::animation::mannequin::audio_procedurals)
         .filter_map(|p| p["params"]["StartTrigger"].as_str())
         .filter(|trigger| !trigger.is_empty())
 }
@@ -288,6 +283,7 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
             entry.2 = entry.2.take().or_else(|| volume["room_class"].as_str().map(str::to_owned));
         }
     }
+    triggers.extend(fragment_triggers(&scene["root_entity"]).map(str::to_owned));
     let clip_prefix = format!("Packages/{package_name}/");
     for path in files.keys() {
         if !path.starts_with(&clip_prefix) || !path.contains("/animations/") || !path.ends_with(".json") {
@@ -421,12 +417,42 @@ pub(crate) fn add_package_audio(db: &Database<'_>, p4k: &MappedP4k, files: &mut 
     for t in &triggers {
         builder.trigger(t);
     }
+    let steps: BTreeSet<&str> = crate::character::player::footsteps::triggers(&scene["player"]["footsteps"]).collect();
+    let existing_media: BTreeSet<u32> = if steps.is_empty() {
+        BTreeSet::new()
+    } else {
+        builder.resolver().out.media_homes.keys().copied().collect()
+    };
+    for trigger in &steps {
+        let status = builder.trigger(trigger);
+        if status != "playable" {
+            log::warn!("[audio] {package_name}: footstep trigger {trigger}: {status}");
+        }
+    }
     for (name, record) in &environments {
         if used_envs.contains(name) {
             builder.environment(name, record.clone());
         }
     }
     let (manifest, payloads) = builder.finish();
+    if !steps.is_empty() {
+        let mut bytes = 0;
+        let new_files: BTreeSet<&str> = manifest.media.iter().filter_map(|(id, media)| {
+            if existing_media.contains(&id.parse::<u32>().expect("manifest key is a media id")) {
+                return None;
+            }
+            if let Some(error) = &media.error {
+                log::warn!("[audio] {package_name}: footstep media {id}: {error}");
+            }
+            media.file.as_deref()
+        }).collect();
+        for payload in &payloads {
+            if new_files.contains(payload.path.as_str()) {
+                bytes += payload.bytes.len();
+            }
+        }
+        log::info!("[audio] {package_name}: {} footstep triggers, {} additional Ogg files ({bytes} bytes)", steps.len(), new_files.len());
+    }
     let Ok(mut value) = serde_json::to_value(&manifest) else { return };
     value["entity_classes"] = Json::Object(entity_classes);
     value["root_entity_class"] = json!(root_class);

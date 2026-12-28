@@ -230,11 +230,11 @@ fn triangles_without_a_surface_become_a_no_surface_record() {
         material_ids: ids,
     };
     let entries = vec![
-        PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: quad(vec![0, 255]) },
+        PhysicsEntry { node: Some(0), part: 1, surface: Some(0), geometry: quad(vec![7, 255]) },
         PhysicsEntry { node: Some(1), part: 1, surface: Some(0), geometry: quad(vec![255, 255]) },
     ];
     let out = attach_physics(glb(), &entries, None, Some(&nmc(&["A", "B"]))).unwrap();
-    let (root, _) = split_glb(&out).unwrap();
+    let (root, bin) = split_glb(&out).unwrap();
     let count = |r: &Value| {
         let mesh = &root["meshes"][r["mesh"].as_u64().unwrap() as usize];
         root["accessors"][mesh["primitives"][0]["indices"].as_u64().unwrap() as usize]["count"].as_u64().unwrap()
@@ -245,6 +245,12 @@ fn triangles_without_a_surface_become_a_no_surface_record() {
     assert_eq!((count(&a[0]), a[0]["triangles"].as_u64(), a[0]["part"].as_u64()), (3, Some(1), Some(1)));
     assert_eq!((a[1]["class"].as_str(), count(&a[1]), a[1]["triangles"].as_u64(), a[1]["part"].as_u64()), (Some("no_surface"), 3, Some(1), Some(1)));
     assert_ne!(a[0]["mesh"], a[1]["mesh"]);
+    assert_eq!(a[0]["material_slot"], 0);
+    let mesh = &root["meshes"][a[0]["mesh"].as_u64().unwrap() as usize];
+    let slots = &root["accessors"][mesh["primitives"][0]["extras"]["sc_material_slots"].as_u64().unwrap() as usize];
+    let view = &root["bufferViews"][slots["bufferView"].as_u64().unwrap() as usize];
+    assert_eq!(slots["count"], 1);
+    assert_eq!(bin[view["byteOffset"].as_u64().unwrap() as usize], 7);
     let b = root["nodes"][1]["extras"]["sc_physics"].as_array().unwrap();
     assert_eq!(b.len(), 1, "no surface on any triangle: nothing marks a cap, an ordinary collider");
     assert!(b[0].get("class").is_none());

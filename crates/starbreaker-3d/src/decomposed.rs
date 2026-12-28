@@ -1890,6 +1890,11 @@ pub(crate) fn write_decomposed_export(
     // and each BC6H decode + EXR encode is expensive.
     let mut gobo_export_cache: HashMap<String, Option<String>> = HashMap::new();
     let mut probe_cube_cache = env_probes::CubeCache::new();
+    // Projected decals use shader-declared parameters even in exports without translated graphs.
+    let mut projector_defaults = (!opts.shader_graphs && !opts.ui_only_files
+        && input.interiors.containers.iter().any(|container| !container.projectors.is_empty()))
+        .then(|| crate::shader_graph::ShaderGraphs::for_export(p4k, None, opts.threads))
+        .and_then(|result| result.map_err(|why| log::warn!("projector defaults: not written: {why}")).ok());
     let mut interior_records = Vec::with_capacity(input.interiors.containers.len());
     let mut audio_classes = crate::decomposed_audio::AudioClasses::default();
     let mut interior_placement_elapsed = std::time::Duration::ZERO;
@@ -2332,7 +2337,8 @@ pub(crate) fn write_decomposed_export(
                         &mut files, p4k, &mut png_cache, &mut texture_cache, &mut ddna_status_cache,
                         &mut roughness_cache, &palettes_manifest_path, &fallback_name, &source, &source,
                         &materials, &indices, opts.texture_mip, existing_asset_paths, &mut mtl_cache,
-                        opts.texture_container, shader_graphs.as_mut(), true, opts.reuse_existing_sidecars,
+                        opts.texture_container, shader_graphs.as_mut().or(projector_defaults.as_mut()),
+                        true, opts.shader_graphs, opts.reuse_existing_sidecars,
                     );
                     normalize_material_source_for_manifest(p4k, &path)
                 });
@@ -2397,29 +2403,20 @@ pub(crate) fn write_decomposed_export(
     );
     phase_start = Instant::now();
 
+    let mut sound_only_fragments = Vec::new();
     let root_animations = if opts.include_animations {
         let mut collection = crate::animation::rig_sources::ClipCollection::default();
-        let dashboard_controllers: HashMap<_, _> = child_instances.iter()
-            .filter_map(|instance| {
-                let dashboard = &instance.seat_data.seat.as_ref()?["dashboard"];
-                let port = dashboard["port"].as_str()?;
-                let item = child_instances.iter().find(|child| {
-                    child.port_path.as_ref().is_some_and(|path| path.len() == 1 && path[0].eq_ignore_ascii_case(port))
-                })?;
-                Some((item.entity_name.as_str(), crate::animation::AnimationControllerSource {
-                    animation_database: dashboard["adb"].as_str()?.to_owned(),
-                    animation_controller: dashboard["controller"].as_str()?.to_owned(),
-                    tags: dashboard["tags"].as_array().into_iter().flatten().filter_map(|tag| tag.as_str().map(str::to_owned)).collect(),
-                    ..Default::default()
-                }))
-            }).collect();
-        for original in &input.animation_sources {
-            let mut source = original.clone();
-            if let Some(controller) = dashboard_controllers.get(source.owner_entity.as_str()) {
-                source.controller = Some(controller.clone());
+        for source in &input.animation_sources {
+            let (clips, fragments) = crate::animation::rig_sources::read_source_clips(
+                p4k, source, false, input.root_animation_controller.as_ref(),
+            );
+            for clip in clips.into_iter().flatten() {
+                collection.append(source, clip);
             }
-            for clip in crate::animation::rig_sources::read_source_clips(p4k, &source, false).into_iter().flatten() {
-                collection.append(&source, clip);
+            for fragment in fragments {
+                if !sound_only_fragments.contains(&fragment) {
+                    sound_only_fragments.push(fragment);
+                }
             }
         }
         let mut clips: Vec<serde_json::Value> = collection.clips.into_iter().map(|clip| clip.value).collect();
@@ -2448,16 +2445,15 @@ pub(crate) fn write_decomposed_export(
             );
         }
 
+        if let Some(source) = input.root_animation_controller.as_ref() {
+            match crate::animation::mannequin::annotate_fragments_and_collect_sounds(p4k, &mut clips, source) {
+                Ok(fragments) => sound_only_fragments.extend(fragments),
+                Err(error) => log::warn!("[anim] failed to annotate Mannequin fragments: {error}"),
+            }
+        }
         if clips.is_empty() {
             None
         } else {
-            if let Some(source) = input.root_animation_controller.as_ref() {
-                if let Err(error) =
-                    crate::animation::annotate_animation_fragments_json(p4k, &mut clips, source)
-                {
-                    log::warn!("[anim] failed to annotate Mannequin fragments: {error}");
-                }
-            }
             // Phase 35: split each clip into a lightweight index record
             // (kept inline in `scene.json`) and a heavy sidecar body
             // written to `Packages/<entity>/animations/<clip>.json`.
@@ -2519,6 +2515,9 @@ pub(crate) fn write_decomposed_export(
     );
     if let Some(world) = world {
         scene_manifest["world"] = world;
+    }
+    if !sound_only_fragments.is_empty() {
+        scene_manifest["root_entity"]["fragments"] = serde_json::Value::Array(sound_only_fragments);
     }
     scene_manifest["root_entity"]["lights"] = serde_json::json!(
         entity_light_records.remove(&input.entity_name).unwrap_or_default());
@@ -2597,7 +2596,13 @@ pub(crate) fn write_decomposed_export(
 
     crate::decomposed_audio::add_package_audio(db, p4k, &mut files, &package_name);
 
-    let mut streamed_paths = std::collections::HashSet::new();
+    let (files, streamed_paths) = exported_files(files);
+    Ok(DecomposedExport { files, streamed_paths })
+}
+
+/// The files of a package and the paths of those already on disk.
+fn exported_files(files: OutputFiles) -> (Vec<ExportedFile>, HashSet<String>) {
+    let mut streamed_paths = HashSet::new();
     let files = files.into_files().into_iter().map(|(relative_path, stored)| {
         let bytes = match stored {
             StoredBytes::Mem(bytes) => bytes,
@@ -2613,7 +2618,7 @@ pub(crate) fn write_decomposed_export(
             }
         })
         .collect();
-    Ok(DecomposedExport { files, streamed_paths })
+    (files, streamed_paths)
 }
 
 /// A graph file of `Data/ShaderGraphs/` (not its index).
@@ -2927,6 +2932,8 @@ fn scene_instance_fields_json(instance: &SceneInstanceRecord) -> serde_json::Val
         "interaction_points": instance.seat_data.interaction_points,
         "seat": instance.seat_data.seat,
         "seat_access": instance.seat_data.access,
+        "actor_iks": instance.seat_data.actor_iks,
+        "seat_joint_controls": instance.seat_data.joint_controls,
         "ui_bindings": instance.ui_bindings.iter().map(ui_binding_json).collect::<Vec<_>>(),
     })
 }
@@ -3140,7 +3147,7 @@ fn write_material_sidecar(
         files, p4k, png_cache, texture_cache, ddna_status_cache, roughness_cache,
         palettes_manifest_path, fallback_name, geometry_path, material_path, materials,
         original_indices, texture_mip, existing_asset_paths, mtl_cache, texture_container,
-        shader_graphs, false, reuse_existing,
+        shader_graphs, false, true, reuse_existing,
     )
 }
 
@@ -3195,8 +3202,8 @@ fn write_holo_card_sidecars(
 
 /// [`write_material_sidecar`], and with `declared_defaults` each submaterial also
 /// gets `declared_param_defaults`: the parameter defaults its game shader declares
-/// for its flags (only with shader graphs on, which opens the shader cache). A
-/// projected Decal reads unauthored parameters from these, as the game does.
+/// for its flags. Projectors use a distinct sidecar so a mesh sharing their
+/// source material cannot supply a sidecar without the defaults.
 /// With `reuse_existing` ([`ExportOptions::reuse_existing_sidecars`]) a
 /// sidecar in `existing_asset_paths` is named and not made again.
 #[allow(clippy::too_many_arguments)]
@@ -3219,6 +3226,7 @@ fn write_material_sidecar_with(
     texture_container: TextureContainer,
     shader_graphs: Option<&mut crate::shader_graph::ShaderGraphs>,
     declared_defaults: bool,
+    translate: bool,
     reuse_existing: bool,
 ) -> String {
     let source_material_path = canonical_material_source_path(
@@ -3228,8 +3236,11 @@ fn write_material_sidecar_with(
         geometry_path,
         mtl_cache,
     );
-    let relative_path =
+    let mut relative_path =
         material_sidecar_relative_path(p4k, &source_material_path, fallback_name, texture_mip);
+    if declared_defaults {
+        relative_path = insert_stem_suffix(&relative_path, "_projector");
+    }
     let (sidecar_materials, sidecar_original_indices) = canonical_sidecar_materials_from_source(
         p4k,
         &source_material_path,
@@ -3280,12 +3291,17 @@ fn write_material_sidecar_with(
         &extracted,
         &sidecar_original_indices,
     );
+    if let Some(source) = load_mtl_cached(p4k, mtl_cache, &source_material_path) {
+        value["collision_surfaces"] = collision_surfaces(&source);
+    }
     if let Some(shader_graphs) = shader_graphs {
         if declared_defaults {
             add_declared_param_defaults(&mut value, p4k, shader_graphs, &sidecar_materials);
         }
-        add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
-        shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
+        if translate {
+            add_cull_back(&mut value, p4k, shader_graphs, &sidecar_materials);
+            shader_graphs.annotate_sidecar(files, p4k, &source_material_path, &mut value, &sidecar_materials);
+        }
     }
     insert_json_file(files, relative_path, value)
 }
@@ -3632,6 +3648,15 @@ fn extract_material_entry(
     }
 }
 
+/// Slots as numbered by CryPhysics. Render material filtering can remove collider-only submaterials.
+pub(crate) fn collision_surfaces(source: &MtlFile) -> serde_json::Value {
+    if source.material_set.sub_materials {
+        serde_json::json!(source.materials.iter().map(|m| m.surface_type.as_str()).collect::<Vec<_>>())
+    } else {
+        serde_json::json!(source.materials.first().map(|m| m.surface_type.as_str()))
+    }
+}
+
 fn build_material_sidecar_value(
     materials: &MtlFile,
     source_material_path: &str,
@@ -3783,6 +3808,7 @@ fn build_submaterial_json(
         "blender_material_name": blender_material_name,
         "shader": material.shader,
         "shader_family": material.shader_family_name(),
+        "surface_type": material.surface_type,
         "authored_attributes": authored_attributes_json(&material.authored_attributes),
         "authored_public_params": raw_public_params_json(&material.public_params),
         "authored_child_blocks": authored_blocks_json(&material.authored_child_blocks),
@@ -4929,6 +4955,82 @@ pub(crate) fn texture_png(
         ),
         bytes,
     ))
+}
+
+/// The package file made of the alpha part of a `_ddna` texture, by what it holds (see [`ddna_roughness_texture_ref`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum GlossFile {
+    /// DDS: the game's smoothness, in R.
+    Smoothness(String),
+    /// PNG: √(1 − smoothness), grey.
+    Roughness(String),
+}
+
+/// Textures that no material names (the ground layers of a planet), each as the package file that a material would
+/// get.
+pub(crate) struct LooseTextures<'a> {
+    p4k: &'a MappedP4k,
+    mip: u32,
+    container: TextureContainer,
+    files: OutputFiles,
+    png_cache: PngCache,
+    known: HashMap<(String, TextureFlavor, TextureContainer), String>,
+    gloss: HashMap<String, (Option<TextureExportRef>, TextureDerivationStatus)>,
+}
+
+impl<'a> LooseTextures<'a> {
+    pub(crate) fn new(p4k: &'a MappedP4k, opts: &ExportOptions) -> Self {
+        Self {
+            p4k,
+            mip: opts.texture_mip,
+            container: opts.texture_container,
+            files: OutputFiles::new(),
+            png_cache: PngCache::new(),
+            known: HashMap::new(),
+            gloss: HashMap::new(),
+        }
+    }
+
+    /// The package path of a picture; `None`, here and below, when the archive has none of that kind there.
+    pub(crate) fn picture(&mut self, source: &str) -> Option<String> {
+        self.export(source, TextureFlavor::Generic)
+    }
+
+    pub(crate) fn normal(&mut self, source: &str) -> Option<String> {
+        self.export(source, TextureFlavor::Normal)
+    }
+
+    /// The smoothness or roughness of a `_ddna` texture.
+    pub(crate) fn gloss(&mut self, source: &str) -> Option<GlossFile> {
+        let (reference, _) = export_ddna_roughness_asset_with_status(
+            &mut self.files,
+            self.p4k,
+            &mut self.known,
+            &mut self.gloss,
+            &mut RoughnessCache::new(),
+            source,
+            self.mip,
+            None,
+            self.container,
+        );
+        let reference = reference?;
+        Some(if reference.packed_texture_format.as_deref() == Some("smoothness") {
+            GlossFile::Smoothness(reference.export_path)
+        } else {
+            GlossFile::Roughness(reference.export_path)
+        })
+    }
+
+    fn export(&mut self, source: &str, flavor: TextureFlavor) -> Option<String> {
+        export_texture_asset(
+            &mut self.files, self.p4k, &mut self.png_cache, &mut self.known, source, flavor, self.mip, None, self.container,
+        )
+    }
+
+    pub(crate) fn into_files(self) -> Vec<ExportedFile> {
+        exported_files(self.files).0
+    }
 }
 
 fn register_palette(
@@ -6957,6 +7059,23 @@ fn hash_finish_entry(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn collision_surfaces_keep_hidden_slots_and_do_not_take_layer_surfaces() {
+        let material = crate::mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material><SubMaterials>
+              <Material Name="collision" Shader="NoDraw" SurfaceType="synthetic_tin"/>
+              <Material Name="untyped" Shader="LayerBlend_V2"><MaterialLayers>
+                <Layer Name="first" Material="synthetic_layer.mtl"/>
+              </MaterialLayers></Material>
+            </SubMaterials></Material>"#,
+        )).unwrap();
+        assert_eq!(super::collision_surfaces(&material), serde_json::json!(["synthetic_tin", ""]));
+        let single = crate::mtl::parse_mtl(&crate::test_xml::encode(
+            r#"<Material Name="single" Shader="Illum" SurfaceType="synthetic_felt"/>"#,
+        )).unwrap();
+        assert_eq!(super::collision_surfaces(&single), serde_json::json!("synthetic_felt"));
+    }
+
     use super::*;
     use crate::mtl;
 

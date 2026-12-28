@@ -51,6 +51,24 @@ For the LIVE 4.10.2 Gladius fixture at LOD 1 / mip 2, the root has 274 nodes,
 referenced slot is 26. The package has 45 non-empty mesh GLBs, 23 material
 sidecars, 366 PNGs and 63 animation sidecars.
 
+### Biome of a planet
+
+`planet export <socpak> <biome> <output> --kind decomposed` writes a package
+of the usual form for one biome of a planet or moon: the biome's plants and
+rocks as the placements of one interior, side by side (their positions mean
+nothing), and the textures of its ground layers under `Data/`. No other export
+writes them.
+
+`biome.json` stands beside `scene.json`:
+
+| Key | Value |
+| --- | --- |
+| `biome` | The biome as the planet's `.ale` and the object presets (`.opr`) describe it: its cells in the climate tables, colours, `layers` with their archive textures, and `presets` with groups, limits and placement rules. |
+| `layer_files` | For each of `biome.layers`, in their order: the package paths of `diffuse`, `normal`, `height` and `medium_normal`; `null` where the archive has no such texture. The alpha part of the normal map is the same file that a material's sidecar gets, under the name of what it holds: `smoothness` (a DDS, the game's value in R) or `roughness` (a grey PNG, √(1 − smoothness): without `--dds`, or where the texture cannot be written as DDS). A layer has one of the two keys, or neither where the texture has no such part. |
+| `meshes` | Each mesh with each of its materials: `mesh`, `material` (`null`: the mesh's own), whether it is placed as `object` or `cover`, and `facts` (`own_material`, triangles of every level of detail, vertices, bounds); `facts` is `null` for a mesh that the archive lacks, and the scene leaves it out. |
+
+The format is a prototype and has no version; nothing imports it yet.
+
 ### Skybox world
 
 Packages can carry a `world` object in `scene.json`. A decomposed
@@ -173,6 +191,11 @@ assets (`decomposed_physics.rs`):
   `radius`), `cylinder` / `capsule` (`center`, `axis`, `radius`, `half_height`), `trimesh` (`mesh` = index of an
   unreferenced one-primitive glTF mesh, `vertices`, `triangles` counts), or `damage_mesh` / `sdf` (`bytes` only:
   Star Engine damage physics, not collision).
+- `material_slot` is the collider's authored submaterial index when present. A trimesh primitive's optional
+  `extras.sc_material_slots` points to an unsigned-byte scalar accessor, in triangle order. Index 255 takes the
+  collider's own slot. A material sidecar's `collision_surfaces` is the original submaterial array, including
+  hidden slots, or a string for a single material used by every index. An attachment's own table can appear as
+  `attachment_surfaces` on its record. Render slots carry `surface_type` from the submaterial.
 - `class` is present when the node name gives one (`physics_class.rs`, the engine's naming convention; the chunk
   itself carries no filter): `interaction` (`$IP_*` interaction volumes), `tires_only`
   (`TIRES_ONLY_COLLISION(S)`), `player_only` (`PLAYER_ONLY_COLLISIONS`), `no_terrain` (`IGNORE_TERRAIN_COLLIDE` /
@@ -1888,8 +1911,8 @@ Each `*.materials.json` sidecar preserves:
   `{ "<ParamName>": [lane, ...] }` (one to four floats) holding the defaults
   that the game shader declares for this submaterial's shader family and
   `StringGenMask` flags. The game uses these for a parameter the `.mtl` leaves
-  out. It is written only with shader graphs on (it needs the shader cache; every CLI and app export since WOR-2508),
-  only on the material sidecars of authored projectors
+  out. The exporter reads it from the shader cache even when graph translation is disabled.
+  It is written only on the dedicated material sidecars of authored projectors
   (`interiors[].projectors[].material_sidecar`, see
   [Projector composition fields](#projector-composition-fields-wor-1065)), and
   only when the family source decodes and declares at least one default.
@@ -2729,7 +2752,8 @@ viewer exports default to bind pose with sidecars rather than a baked pose.
 
 Only the root entity carries animations: `root_entity.animations` is an
 optional array holding every discoverable clip for the root skeleton and the
-attached children's skeletons and controller-bearing interior rigs (`decomposed.rs`). Root/shared clips are merged by clip name; child controllers retain their own namespace.
+attached children's skeletons and controller-bearing interior rigs (`decomposed.rs`). Shared rigs merge by clip name.
+Child controllers and independent vehicle loadout rigs use their own clip IDs.
 Animations are discovered by:
 
 1. Locating the skeleton's `.chrparams` CryXmlB file (derived by swapping extension from `.chr`)
@@ -2772,8 +2796,8 @@ that name, so the clip keeps every contributing animation apart
   animation's `fps`, within `0..=frame_count` of that record.
 - A bone's entry is one channel or a flat array of variants. A contributor that
   brings an array joins it variant by variant; an array never holds an array.
-- The clip-level `fps` / `start_rotation` / `start_position` / `fragments` stay
-  the first contributor's. The clip-level `frame_count` is the longest
+- The clip-level `fps` / `start_rotation` / `start_position` stay the first
+  contributor's. `fragments` retains every distinct authored option. The clip-level `frame_count` is the longest
   contributor's duration in frames at the clip-level `fps` (rounded up). A
   contributor whose rate cannot be related to the clip's (one of the two is
   missing) is logged and does not extend the clip.
@@ -2786,6 +2810,11 @@ values. Clips that were not built by this merge (the player's) have no
 `sources`; their clip-level values apply to every
 channel.
 
+In an export with a Mannequin controller, a DBA-backed wildcard rule can
+supply an animation the ADB requests by filename stem. The rig's rule must
+cover that CAF path, and the name must identify a single CAF. Explicit event
+names keep their declared paths, including explicit aliases of the same CAF.
+
 Known gaps of the pairing (flagged, not worked around):
 
 - The engine's global CAF index (`Animations/Animations.img`) is not parsed, so
@@ -2793,14 +2822,9 @@ Known gaps of the pairing (flagged, not worked around):
   declare gets no clip.
 - Only the last `$TracksDatabase` of a chrparams is read; a file declaring
   several loses the events stored in the others.
-- Wildcard animation rules (`name="*"`) are not expanded into events.
-- A merged clip has one set of fragment references (the first contributor's);
-  the other contributors' own fragments are dropped.
-- Clips are merged by name alone, so unrelated items whose animations share a
-  name (the `open` / `close` of a power plant, a jump module and a fuel port)
-  land in one clip and play together.
 - The Blender addon ignores `sources`: it times every channel by the clip-level
   `fps` / `frame_count` and anchors it on the clip-level start pose.
+- The Blender addon ignores `receiver_port_paths`, so mounts with the same mesh can animate together.
 - A loose CAF holding several key blocks yields one clip per block, all under
   the event's name, so they merge into one clip. Which block the engine plays
   is not known.
@@ -2826,8 +2850,27 @@ inline geometry; the first class-spawned placement of a geometry supplies it
 when the geometry also appears as raw `IncludedObjects`), otherwise an exact
 DataCore geometry-path relationship; conflicting controller definitions are
 left unresolved. Interior clips are keyed per geometry, so every placement of
-that geometry (each a rig of its own) shares them. Both catalogue and export use this
-discovery and naming rule. Decomposed GLB interiors preserve the NMC hierarchy
+that geometry (each a rig of its own) shares them.
+
+A controller-less vehicle loadout rig's independent clips use its full
+`children[].port_path` in the namespace hash, so two mounts of the same item
+receive distinct clips. The optional `receiver_port_paths` in the index and
+sidecar lists the receiving instances. For items attached directly to the
+vehicle, states driven by a Parent modifier or a Sibling modifier by item type
+keep the shared ID for the clips their entry actions play. These are the clips
+named by a sequencer skeleton task or by an animation joint control whose
+variable the state sets. The item's other clips keep their port namespace.
+Rigs registered in an `ItemPort` scope share clip names within their attach host.
+Two hosts on different ports use distinct namespaces, even when they share a class.
+The label identifies the rig, action and port. Hull geometry, the gear in the
+vehicle's `landingSystem` and dashboards assigned a controller scope by their seat
+retain shared clip IDs. The client
+installs gear scopes on the vehicle controller and listens for item-port scope changes
+(StarCitizen.exe 4.10.201.48085 sub_145603fd0 and sub_142945aa0). A dashboard's seat
+supplies its ADB and scope, and the vehicle's item-port controls identify the dashboard it drives.
+Both catalogue and export use the same discovery and naming rule.
+
+Decomposed GLB interiors preserve the NMC hierarchy
 for the animated CGA category, leaving those vertices unbaked so transforms
 apply once; static CGF interiors retain the flat-mesh path.
 
@@ -2849,6 +2892,12 @@ Each animation clip object (`animation/serialise.rs`, `clip_to_json`) contains:
   - `when_tags` — present on an option for a state of the running game (a weapon's fire mode, a damaged part): the tags it wants that neither its scopes nor the entity have. By default its `scopes` choose another option; once the game sets all of these tags they choose this one instead.
   - `contexts` — the characters those scopes animate, present when the entity has children that its controller animates as characters of their own (landing gear legs, `children[].scope_context`): their contexts, and `Self` for the entity itself and every other child. The option's clips move only those: a hull and a leg may each have another clip under one name, or play the same one in opposite directions. Absent: every rig that binds the clip.
   - `procedurals[]` — `type`, `time` (seconds from the start of the fragment: the sum of the `ExitTime`s before it in its layer), `end` (when the next one of its layer starts, which ends it, a sound too; an entry without a `type` does nothing else; absent for the last of a layer) and `params` (the authored strings). The `StartTrigger`s of the types `Audio` and `PlaySound` are sounds the fragment plays at that time at the joint `AttachmentJoint` (the entity itself when that is empty); they are listed in `audio.json` like any other trigger of the package, except those of an option with an empty `scopes`.
+
+The optional `root_entity.fragments` array holds options with an `Audio` or `PlaySound` procedural and an explicitly
+empty `animations` array. Empty animation names are omitted from this array. Entries use the same fragment fields. An item controller's option also has
+`owner_entity`, with the same identity as the item's scene instance. An option with a named animation stays tied to
+that animation even when its clip is unavailable. The audio pass reads triggers from these options and from the clip
+sidecars.
 
 **Bone Channel Structure:**
 
@@ -3155,9 +3204,8 @@ The catalogue's clip `id` joins `root_entity.animations[].name`. Named clips
 shared by several rigs retain the first owner in export order; merged channel
 counts and endpoint boomerang flags cover all contributing rigs. Optional
 Mannequin fragment annotations use the same DataCore controller source. The
-catalogue does not change the animation sidecar or scene index format. As above,
-per-entity interior namespaces apply to rootless socpak packages, not ship
-packages with a root rig (including Cutlass).
+catalogue exposes scoped IDs and labels as it does shared clips. The scene index
+and sidecar provide the receiver path for importers.
 
 Catalogue review follow-up: the exporter and catalogue now consume the same
 ordered rig-source list (including DataCore geometry fallback and exact gear
@@ -3869,6 +3917,7 @@ The additive top-level `player` object is:
     overlays: [{fragment, scope, first_layer, guid, source, tags, frag_tags, layers, procedurals}],
     rig: {aim_poses: {direction_joint, head_joints, layer,
                       joints: [{joint, rotation, position, primary, skip_in_look}]},
+          limbs: [{handle, solver, root, end_effector}],
           ik_targets: [{handle, solver, root, end_effector, target, weight}],
           grips: [{weapon_joint, helpers: [string], targets: [string]}], weapon_motion_joint},
     breathing: {style: AudioBreathStyle, shoulder_joint,
@@ -3948,6 +3997,7 @@ to its middle one, on top of the pose below), `override` or `excluded`; `skip_in
 joints are left alone by a look pose. `direction_joint` is the joint whose forward axis is
 the direction a pose of the clip stands for; the last `head_joints` joints up to it share what is still
 missing to the wanted direction. `aim_poses.layer` is the component's `aimIKLayer`.
+`limbs` is the body's `LimbIK_Definition` from its skeleton parameters.
 `ik_targets` are the animation-driven limb solutions in their order of evaluation: the
 limb from `root` to `end_effector` goes to the joint `target` by the weight that the joint
 `weight` carries (its position's native X). `grips` name the targets that a held weapon
@@ -4053,6 +4103,14 @@ The verifier requires every armed standing state to have looping movement querie
 with the same base as its idle and validates all clip/blend-space references.
 
 ## Audio (WP-A1)
+
+`player.footsteps` in a player-kit scene carries its equipped `FoleyFootstepDefinition` with the source
+field names, `definition` (record name), `item` (entity or null), resolved `footBones` names and
+`default_surface`: the client's foley fallback (`metal_dense`), a row of the definition's own surface map, for an
+untyped hit or a type without a row. Its `jump_landings` rows carry the default jump's
+`min_speed` in metres per second and the primary `{trigger,bone}` of each view's landing fragment;
+`jump_takeoff` (or null) has the same `first_person` and `third_person` entries for the takeoff.
+The trigger dictionary and Ogg payloads include the footwear, surface, takeoff and landing triggers.
 
 A decomposed package carries the game's audio for what it contains: `Packages/<package name>/audio.json` and the
 media it references under the shared `Audio/` root (`Audio/<media id>.ogg`, `Audio/ir/<media id>.f32`), reused
@@ -4223,16 +4281,38 @@ interaction's display name when the point authors a nonempty localization key.
 `seat` describes an `SCItemSeatParams` child. It includes its class,
 transition, and control templates, attachment, look limits, dashboard controller,
 camera, usable exit-validation rule, IK targets and ordered player fragments.
-`can_drive` is read from the vehicle XML's user FlightController priority
-routing. A missing routing definition leaves it null. The dashboard's port is
-resolved through the seat controller's usable group tags and used to annotate
-that dashboard's animation clips from its authored ADB.
+`seat.actor_iks` and the non-seat child's `actor_iks` carry the animation controller's
+`{limb, bone, blend_time, align_end_effector, is_foot}` entries. The bone belongs to the
+child that declares the binding. The limb handle resolves against `player.motion.rig.limbs`.
+`is_foot` identifies the paired ankle and heel IK chains in the player skeletons and their
+`.chrparams`. An older seat entry carries the limb and bone alone.
+
+`seat_joint_controls` carries linear player-input curves on a child with actor
+IK targets. Each curve names its joint, variable and native axis (0 to 2 for X to Z),
+plus whether it drives rotation or translation. It carries the input endpoints
+(`from_start`, `from_end`), output endpoints (`to_start`, `to_end`, in degrees
+or metres), input bounds (`minimum`, `maximum`), `default`, and the authored
+`interpolation` type and `time` in seconds.
+
+`attachment.type` selects the named helper on the seat item (`Seat`) or its
+host (`Host`). The immediate port owner supplies `can_drive` through the
+user FlightController priority group, including on an attached vehicle.
+The exporter uses the owner's vehicle XML or, for a port without an XML
+role, its DataCore item-port controls. Observe-only is a crew role. A usable
+controller without a user definition supplies no flight grant. A seat port
+without either definition leaves `can_drive` null. The dashboard's port is
+resolved through the same owner's usable group tags and used to annotate that
+dashboard's animation clips from its authored ADB.
 
 `seat_access.entrances` carries authored conditions, linked gateways, enter and
 exit transitions, and the resolved `seat_port_path` under the same loadout
 owner. A missing target remains null. `seat.user_fragments` identifies the
 resolved player ADB fragment and requested tags for each state and look layer.
 SubADB tags constrain resolution and are retained on their fragments.
+An animation-driven seat without templates uses its own class-tagged options
+from the player ADB. A body transition must match its state tag along with any
+entrance tags it requires. An untagged body Idle can hold the occupied pose
+while the seat rig runs Deploy and Retract.
 `layers[].animation` names a logical player clip, and `procedurals` retains the
 authored type, blend and parameter tree.
 
@@ -4244,11 +4324,16 @@ dependencies. Clip names are requested as a deduplicated, case-insensitive set.
 ### Interior ladder placements
 
 An interior placement whose entity class has `LadderComponentParams` can carry a `ladder` object.
-`definition` holds the class component with scalar overrides from that .soc placement applied.
-`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed walk
-mount, manually sampled climb and supported dismount fragments selected from the player's third-person
-Mannequin database. Action layers use the same animation, timing and procedural metadata as the seat
-records. Clients can request the referenced body clips using the separate player-clip archive.
+`definition` holds the class component with scalar settings, mount radii and middle access points overridden by the .soc placement.
+`motion.config` holds the player actor's LadderConfig V2. `motion.actions` holds the unarmed end and
+middle mounts, climb, look, slide and dismount fragments selected from the player's third-person
+Mannequin database. The `slide_enter_left` and `slide_enter_right` rows retain the authored entry,
+loop and `SlideEnterFinished` event. The separate `slide_loop` row references the subsequent cyclic
+clip so clients can request it through the same clip list as the other actions. The look rows are
+manually sampled, like the climb loop. `jump_launch` selects the back-hop sample of the unarmed
+`MotionJumpV2` blend space. `jump_fall` carries the cyclic `MotionFallV2` post-jump pose.
+Action layers use the same animation, timing and procedural
+metadata as the seat records. Clients request the body clips using the separate player-clip archive.
 
 ### Preserved authored projectors (WOR-1064)
 

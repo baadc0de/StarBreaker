@@ -1531,8 +1531,10 @@ pub struct ParentAttachment {
 /// value applies.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EntityOverrides {
-    /// Scalar `LadderComponentParams` instance values, merged into the class component by field type.
+    /// Scalar `LadderComponentParams` and nested mount-radius instance values, keyed by field path.
     pub ladder_fields: std::collections::BTreeMap<String, String>,
+    /// An authored replacement for the class's middle access points, including an empty array.
+    pub ladder_mid_points: Option<Vec<serde_json::Value>>,
     /// `SCItemDoorParams@DoorAnimationSpeed`.
     pub door_animation_speed: Option<f32>,
     /// `SCItemDoorParams@UseAutoCloseDelay`.

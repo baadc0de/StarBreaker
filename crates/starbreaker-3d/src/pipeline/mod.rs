@@ -46,7 +46,7 @@ mod loadout;
 mod loadout_attachments;
 pub(crate) mod inventory_containers;
 pub(crate) mod item_occupancy;
-mod item_surface;
+pub(crate) mod item_surface;
 mod entrances;
 pub use self::loadout::resolve_loadout_meshes;
 pub(crate) use self::loadout::*;
@@ -91,8 +91,11 @@ mod light_catalogue;
 pub use light_catalogue::{EntityLight, LightCatalogue, entity_light_catalogue};
 pub(crate) use light_catalogue::collect_entity_lights;
 pub(crate) mod animation_sources;
+mod attachable_animation;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
+mod placed_meshes;
+pub(crate) use placed_meshes::{PlacedMesh, placed_meshes_to_decomposed};
 mod glb_assembly;
 pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};
@@ -624,7 +627,6 @@ pub fn socpaks_to_decomposed_blend_with_progress<F>(
 where
     F: FnMut(SocpakExportProgress),
 {
-    use crate::decomposed::DecomposedInput;
     use crate::socpak;
 
     check_socpak_decomposed_options(opts)?;
@@ -728,7 +730,19 @@ where
             }
         };
     }
-    let input = DecomposedInput {
+    let input = scene_input(export_name, interiors, children, animation_sources);
+
+    write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+}
+
+/// The input of a package without a root entity: an empty generated root, the content in `interiors`.
+fn scene_input(
+    export_name: &str,
+    interiors: LoadedInteriors,
+    children: Vec<crate::types::EntityPayload>,
+    animation_sources: Vec<crate::animation::rig_sources::RigSource>,
+) -> crate::decomposed::DecomposedInput {
+    crate::decomposed::DecomposedInput {
         entity_name: export_name.to_string(),
         geometry_path: String::new(),
         material_path: String::new(),
@@ -752,9 +766,7 @@ where
         inventory_containers: Vec::new(),
         root_item: serde_json::Map::new(),
         landing: None,
-    };
-
-    write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+    }
 }
 
 /// Socpak packages are decomposed exports; the mesh format is the caller's (`Blend` native assets, or `Glb` mesh

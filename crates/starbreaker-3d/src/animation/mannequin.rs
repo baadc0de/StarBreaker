@@ -3,7 +3,7 @@
 //! Each fragment carries its ControllerDef `scopes` and their `ScopeDefs`
 //! (`scope_defs`: context, layer, tags), read by `read_controller_scopes`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::matching::{clip_name_lookup_keys, parse_f32_attr, split_tag_list};
 use super::scopes::{ControllerScopes, assign_option_scopes};
@@ -15,7 +15,27 @@ pub fn annotate_animation_fragments_json(
     clips: &mut [serde_json::Value],
     source: &AnimationControllerSource,
 ) -> Result<(), Error> {
-    let fragments_by_clip = read_mannequin_fragments_by_clip(p4k, source)?;
+    annotate_fragments_and_collect_sounds(p4k, clips, source).map(|_| ())
+}
+
+/// Attach animated options to clips, and return audio options with no authored animation.
+pub(crate) fn annotate_fragments_and_collect_sounds(
+    p4k: &starbreaker_p4k::MappedP4k,
+    clips: &mut [serde_json::Value],
+    source: &AnimationControllerSource,
+) -> Result<Vec<serde_json::Value>, Error> {
+    let mut fragments_by_clip: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    let mut sound_only = Vec::new();
+    for fragment in read_mannequin_fragments(p4k, source)? {
+        let animations = fragment["animations"].as_array().expect("fragment parser writes animations");
+        if animations.is_empty() && audio_procedurals(&fragment).next().is_some() {
+            sound_only.push(fragment);
+            continue;
+        }
+        for key in animations.iter().filter_map(|animation| animation["name"].as_str()).flat_map(clip_name_lookup_keys) {
+            fragments_by_clip.entry(key).or_default().push(fragment.clone());
+        }
+    }
 
     for clip in clips.iter_mut() {
         if clip.get("owner_entity").is_some() { continue; } // already annotated in the child controller namespace
@@ -33,38 +53,40 @@ pub fn annotate_animation_fragments_json(
                 }
             }
         }
-        if !fragments.is_empty() {
-            clip["fragments"] = serde_json::Value::Array(fragments);
-        }
+        merge_fragments(clip, fragments);
     }
 
-    Ok(())
+    Ok(sound_only)
 }
 
-fn read_mannequin_fragments_by_clip(
+pub(crate) fn audio_procedurals(fragment: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+    fragment["procedurals"].as_array().into_iter().flatten()
+        .filter(|p| matches!(p["type"].as_str(), Some("Audio" | "PlaySound")))
+}
+
+/// Keep all authored options, once each, when several sources contribute to a clip.
+pub(super) fn merge_fragments(clip: &mut serde_json::Value, fragments: Vec<serde_json::Value>) {
+    if fragments.is_empty() { return; }
+    if let Some(existing) = clip["fragments"].as_array_mut() {
+        for fragment in fragments {
+            if !existing.contains(&fragment) { existing.push(fragment); }
+        }
+    } else {
+        clip["fragments"] = serde_json::Value::Array(fragments);
+    }
+}
+
+pub(super) fn requested_animation_names(
     p4k: &starbreaker_p4k::MappedP4k,
     source: &AnimationControllerSource,
-) -> Result<HashMap<String, Vec<serde_json::Value>>, Error> {
+) -> Result<BTreeSet<String>, Error> {
     let fragments = read_mannequin_fragments(p4k, source)?;
-    let mut by_clip: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
-    for fragment in fragments {
-        let animation_names = fragment
-            .get("animations")
-            .and_then(|value| value.as_array())
-            .into_iter()
-            .flatten()
-            .filter_map(|animation| animation.get("name").and_then(|value| value.as_str()))
-            .flat_map(clip_name_lookup_keys)
-            .collect::<Vec<_>>();
-        for key in animation_names {
-            by_clip.entry(key).or_default().push(fragment.clone());
-        }
-    }
-
-    Ok(by_clip)
+    Ok(fragments.iter().filter_map(|fragment| fragment["animations"].as_array()).flatten()
+        .filter_map(|animation| animation["name"].as_str().map(str::to_owned))
+        .collect())
 }
 
-/// Every fragment option of the source's database that plays an animation, with the scopes that choose it.
+/// Every authored option, with the controller scopes that choose it.
 fn read_mannequin_fragments(
     p4k: &starbreaker_p4k::MappedP4k,
     source: &AnimationControllerSource,
@@ -79,8 +101,6 @@ fn read_mannequin_fragments(
     let mut fragments = Vec::new();
     collect_mannequin_fragments(&xml, xml.root(), None, false, &mut fragments);
     assign_option_scopes(&mut fragments, &read_controller_scopes(p4k, &source.animation_controller), source);
-    // Without an animation there is no clip to list it under; it took part in the choice all the same.
-    fragments.retain(|fragment| fragment["animations"].as_array().is_some_and(|animations| !animations.is_empty()));
     Ok(fragments)
 }
 
@@ -160,8 +180,9 @@ fn collect_fragment_animations(
                         "duration": parse_f32_attr(attrs.get("Duration").copied()),
                     });
                 } else if child_tag == "Animation" {
+                    let Some(name) = attrs.get("name").filter(|name| !name.trim().is_empty()) else { continue };
                     let mut animation = serde_json::json!({
-                        "name": attrs.get("name").copied().unwrap_or_default(),
+                        "name": name,
                         "blend": blend,
                     });
                     if let Some(flags) = attrs.get("flags") {
@@ -235,7 +256,7 @@ fn mannequin_adb_p4k_path(path: &str) -> String {
 
 /// Structured dump of a Mannequin ADB plus its companion ControllerDef
 /// XML for diagnostic / debug tooling. Returns a JSON value with one
-/// entry per Mannequin Fragment containing `fragment` (group name),
+/// entry per Mannequin option with animation or sound, containing `fragment` (group name),
 /// `guid`, `tags`, `frag_tags`, `blend_out_duration`, `option_weight`,
 /// `animations`, `scopes` (those of the ControllerDef that choose this
 /// option), and any `procedurals`. Used by the StarBreaker MCP `mannequin_dump` tool.
@@ -259,6 +280,7 @@ pub fn dump_mannequin_adb_to_json(
     let filter_lc = filter.map(|f| f.to_ascii_lowercase());
     let filtered: Vec<serde_json::Value> = fragments
         .into_iter()
+        .filter(|f| f["animations"].as_array().is_some_and(|animations| !animations.is_empty()) || audio_procedurals(f).next().is_some())
         .filter(|f| {
             let Some(needle) = filter_lc.as_ref() else {
                 return true;
