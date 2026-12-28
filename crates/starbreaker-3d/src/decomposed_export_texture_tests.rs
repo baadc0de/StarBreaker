@@ -228,6 +228,7 @@ fn a_promoted_interior_child_is_loaded_without_its_textures() {
                 inventory_containers: Vec::new(),
                 entities: Vec::new(),
                 lifts: Vec::new(),
+                loading_platforms: Vec::new(),
             });
             let opts = ExportOptions {
                 kind: crate::ExportKind::Decomposed,

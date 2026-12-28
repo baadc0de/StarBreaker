@@ -94,6 +94,7 @@ fn interior_export(
                 inventory_containers: vec![],
                 entities: vec![],
                 lifts: vec![],
+                loading_platforms: vec![],
             }],
         },
     };

@@ -27,6 +27,8 @@ pub(crate) struct ChildSocpakRef {
     pub socpak_path: String,
     pub entity_name: String,
     pub class_name: String,
+    /// The placed container's own id, which references into it name; empty when not authored.
+    pub guid: String,
     pub local_transform: [[f32; 4]; 4],
     /// The children the parent manifest lists inline under this `<Child>`,
     /// placed relative to this child.
@@ -182,6 +184,7 @@ fn child_ref(element: &BytesStart<'_>) -> Option<ChildSocpakRef> {
         socpak_path,
         entity_name: text("entityName", ""),
         class_name: text("class", ""),
+        guid: text("guid", ""),
         local_transform: pos_rot_scale_to_4x4(&pos, &rot, &[1.0, 1.0, 1.0]),
         inline_children: Vec::new(),
     })
