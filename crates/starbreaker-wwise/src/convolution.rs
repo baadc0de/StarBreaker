@@ -2,16 +2,16 @@
 //!
 //! The impulse response is a media file (a bank DIDX entry, `RIFF`-like chunks `PLUG` → `hash`, `junk`, `data`) holding
 //! the IR already partitioned for uniformly-partitioned FFT convolution. Layout of the `data` payload, as read from the
-//! game's `AUXB_VERB_SYS_INT_*` banks (LIVE 4.10.2; every payload of the four banks ends exactly where this layout
-//! says):
+//! game's reverb banks (`AUXB_*`, `VERB_*`; every one of the 97 payloads of the 5.0.205 client ends exactly where this
+//! layout says):
 //!
 //! | offset | type | field |
 //! |---|---|---|
 //! | 0 | `u16` | partition length in samples (1024) |
-//! | 2 | `u16` | channels (2) |
+//! | 2 | `u16` | unknown (2 in every bank, whatever the channel count) |
 //! | 4 | `u32` | FFT length (2048 = 2 × partition) |
 //! | 8 | `u32` | sample rate (48000) |
-//! | 12 | `u32` | unknown (12546 in every bank) |
+//! | 12 | `u32` | `AkChannelConfig` of the IR: channel count (bits 0-7), config type (8-11), channel mask (12-31) |
 //! | 16 | `u32` | partitions of the IR (including trailing silent ones that are not stored) |
 //! | 20 | `f32` | unknown, grows with the room (0.386 … 4.81) |
 //! | 24 | `f32` | peak level in dBFS of the time-domain IR (matches the decoded peak within 0.6 dB) |
@@ -30,6 +30,10 @@
 //! the first half and silence in the second (true to 1e-6 on the game's data with bfloat16 values; read as IEEE half
 //! floats instead, the second half holds 15 % of the energy). Bins past the stored ones are zero, and bin 0 is DC with a
 //! zero imaginary part. [`decode_impulse_response`] rebuilds the time-domain IR.
+//!
+//! The channel configs in use are stereo (`0x3102`), mono (`0x4101`) and, since 5.0 in the banks of the ship and hangar
+//! rooms, first-order ambisonic (`0x0204`, four channels). An ambisonic IR's channels are sound-field components, not
+//! speakers ([`ChannelLayout`]): a player has to decode them.
 
 use serde::Serialize;
 
@@ -74,10 +78,21 @@ impl ConvolutionParams {
     }
 }
 
+/// What the channels of an impulse response are (`AkChannelConfig`'s config type).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChannelLayout {
+    /// One channel per speaker, in the order of the channel mask.
+    Speakers,
+    /// Sound-field components: the omnidirectional one first, `(order + 1)²` of them.
+    Ambisonic,
+}
+
 /// A decoded impulse response: interleaved `f32` samples.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImpulseResponse {
     pub channels: u16,
+    pub layout: ChannelLayout,
     pub sample_rate: u32,
     /// Interleaved samples, `frames × channels`.
     pub samples: Vec<f32>,
@@ -169,14 +184,20 @@ pub fn decode_impulse_response(media: &[u8]) -> Result<ImpulseResponse, IrError>
     let u32_at = |o: usize| p.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     let f32_at = |o: usize| u32_at(o).map(f32::from_bits);
     let partition = usize::from(u16_at(0).ok_or_else(|| err("short header"))?);
-    let channels = u16_at(2).ok_or_else(|| err("short header"))?;
     let fft = u32_at(4).ok_or_else(|| err("short header"))? as usize;
     let sample_rate = u32_at(8).ok_or_else(|| err("short header"))?;
+    let channel_config = u32_at(12).ok_or_else(|| err("short header"))?;
     let partitions = u32_at(16).ok_or_else(|| err("short header"))? as usize;
     let header_unknown_f32 = f32_at(20).ok_or_else(|| err("short header"))?;
     let header_peak_db = f32_at(24).ok_or_else(|| err("short header"))?;
     let stored = u32_at(28).ok_or_else(|| err("short header"))? as usize;
     let total_bins = u32_at(32).ok_or_else(|| err("short header"))? as usize;
+    let channels = (channel_config & 0xFF) as u16;
+    let layout = match (channel_config >> 8) & 0xF {
+        1 => ChannelLayout::Speakers,
+        2 => ChannelLayout::Ambisonic,
+        _ => return Err(err(&format!("unsupported channel config {channel_config:#06x}"))),
+    };
     if channels == 0 || partition == 0 || fft != partition * 2 || !fft.is_power_of_two() {
         return Err(err("unsupported partition / FFT size"));
     }
@@ -227,7 +248,7 @@ pub fn decode_impulse_response(media: &[u8]) -> Result<ImpulseResponse, IrError>
             }
         }
     }
-    Ok(ImpulseResponse { channels, sample_rate, samples, header_peak_db, header_unknown_f32 })
+    Ok(ImpulseResponse { channels, layout, sample_rate, samples, header_peak_db, header_unknown_f32 })
 }
 
 /// In-place inverse DFT (radix-2, scaled by 1/n) of `(re, im)` pairs; `data.len()` must be a power of two.

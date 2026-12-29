@@ -4278,8 +4278,8 @@ Recognised by DataCore component type (`AudioTriggerSpotParams`, `AudioAreaAmbie
   "media": { "<id>": { "file": "Audio/<id>.ogg", "codec", "channels", "rate", "seconds", "source", "error" } },
   "rtpcs": { "<ATL RTPC, or the id in hex>": { "wwise_name", "min", "max", "default", "wwise_default" } },   // ATL / Init.bnk STMG defaults
   "environments": { "<ATL environment>": { "aux_bus", "record", "size": [min, max], "interiority": [min, max],
-      "impulse_response": { "media", "file": "Audio/ir/<id>.f32", "channels", "rate", "frames", "peak_db",
-                            "header_peak_db", "t20_s", "t30_s", "onset_s" } } },
+      "impulse_response": { "media", "file": "Audio/ir/<id>.f32", "channels", "layout": "speakers | ambisonic",
+                            "rate", "frames", "peak_db", "header_peak_db", "t20_s", "t30_s", "onset_s" } } },
   "environment_records": [ { "environment", "record", "size", "interiority" } ],
   "rooms": { "<room GUID>": { "name", "class", "volume_m3", "size_m", "interiority", "environment",
       "selection": "explicit | inferred_in_range | inferred_nearest_range | none", "candidates": [<environment>], "rule" } },
@@ -4319,7 +4319,9 @@ Rules a player follows (all values are the game's; nothing is chosen per asset):
   → `environments[].aux_bus`), at its summed `game_aux_send_db` plus the attenuation's `volume_aux_game` curve. An
   environment's aux bus runs a Wwise Convolution Reverb (`buses[].effects[].convolution`: wet, dry, pre-delay) over
   `impulse_response` (interleaved little-endian `f32`, time domain, rebuilt from the plugin's partitioned bfloat16
-  spectra; `starbreaker_wwise::convolution` documents the layout).
+  spectra; `starbreaker_wwise::convolution` documents the layout). With `layout` `ambisonic` the channels are sound-field
+  components (the omnidirectional one first), which a player decodes to its speakers; a package without the field has
+  speaker channels.
 - **Limiter.** A bus's Wwise Peak Limiter (`buses[].effects[].limiter`: `threshold_db`, `ratio`, `look_ahead_s`,
   `release_s`, `output_level_db`, `process_lfe`, `channel_link`; the master bus carries one) limits that bus's mix.
   Its parameter block has no attack: the look-ahead is the time it has to reach a peak's gain, so its output stays

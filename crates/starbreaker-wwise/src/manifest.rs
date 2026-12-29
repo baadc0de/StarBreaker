@@ -76,6 +76,7 @@ pub struct ImpulseResponseOut {
     /// Package-relative path: interleaved little-endian `f32`, `frames × channels`.
     pub file: String,
     pub channels: u16,
+    pub layout: crate::convolution::ChannelLayout,
     pub rate: u32,
     pub frames: usize,
     /// Measured on the decoded IR: peak (dBFS), Schroeder T20 and T30 extrapolated to 60 dB (s), onset (s).
@@ -234,6 +235,7 @@ impl<'l, 'p> ManifestBuilder<'l, 'p> {
                         media: ir,
                         file: file.clone(),
                         channels: decoded.channels,
+                        layout: decoded.layout,
                         rate: decoded.sample_rate,
                         frames: decoded.frames(),
                         peak_db: decoded.peak_db(),

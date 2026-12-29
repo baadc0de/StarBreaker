@@ -11,13 +11,15 @@ fn to_bf16(v: f32) -> u16 {
     ((bits + 0x7FFF + ((bits >> 16) & 1)) >> 16) as u16
 }
 
-/// A two-channel IR: silence for two partitions, then a decaying, deterministic pseudo-noise tail.
-fn synthetic_ir(partitions: usize) -> Vec<[f32; 2]> {
+const STEREO: u32 = 0x3102;
+
+/// An IR of `N` channels: silence for two partitions, then a decaying, deterministic pseudo-noise tail.
+fn synthetic_ir<const N: usize>(partitions: usize) -> Vec<[f32; N]> {
     let mut seed = 0x1234_5678u32;
     (0..partitions * PART)
         .map(|i| {
             if i < 2 * PART {
-                return [0.0, 0.0];
+                return [0.0; N];
             }
             let mut next = || {
                 seed ^= seed << 13;
@@ -26,22 +28,22 @@ fn synthetic_ir(partitions: usize) -> Vec<[f32; 2]> {
                 (seed as f32 / u32::MAX as f32) * 2.0 - 1.0
             };
             let decay = (-((i - 2 * PART) as f32) / 4000.0).exp() * 0.25;
-            [next() * decay, next() * decay]
+            std::array::from_fn(|_| next() * decay)
         })
         .collect()
 }
 
-/// Encode `ir` as a PLUG media blob, keeping `keep(p)` bins of partition `p`.
-fn encode(ir: &[[f32; 2]], keep: impl Fn(usize) -> usize) -> Vec<u8> {
+/// Encode `ir` as a PLUG media blob of the given `AkChannelConfig`, keeping `keep(p)` bins of partition `p`.
+fn encode<const N: usize>(ir: &[[f32; N]], channel_config: u32, keep: impl Fn(usize) -> usize) -> Vec<u8> {
     let partitions = ir.len() / PART;
-    let bins: Vec<usize> = (0..partitions).map(|p| if ir[p * PART..(p + 1) * PART].iter().all(|s| s == &[0.0, 0.0]) { 0 } else { keep(p) }).collect();
+    let bins: Vec<usize> = (0..partitions).map(|p| if ir[p * PART..(p + 1) * PART].iter().all(|s| s == &[0.0; N]) { 0 } else { keep(p) }).collect();
     let total: usize = bins.iter().sum();
     let mut data = Vec::new();
     data.extend_from_slice(&(PART as u16).to_le_bytes());
     data.extend_from_slice(&2u16.to_le_bytes());
     data.extend_from_slice(&(2 * PART as u32).to_le_bytes());
     data.extend_from_slice(&48_000u32.to_le_bytes());
-    data.extend_from_slice(&7u32.to_le_bytes());
+    data.extend_from_slice(&channel_config.to_le_bytes());
     data.extend_from_slice(&(partitions as u32 + 3).to_le_bytes()); // trailing silent partitions are not stored
     data.extend_from_slice(&1.5f32.to_le_bytes());
     data.extend_from_slice(&(-20.0f32).to_le_bytes());
@@ -56,7 +58,7 @@ fn encode(ir: &[[f32; 2]], keep: impl Fn(usize) -> usize) -> Vec<u8> {
         data.push(0);
     }
     for (p, &nb) in bins.iter().enumerate() {
-        for c in 0..2 {
+        for c in 0..N {
             let mut spec: Vec<(f32, f32)> = (0..2 * PART)
                 .map(|i| (if i < PART { ir[p * PART + i][c] } else { 0.0 }, 0.0))
                 .collect();
@@ -81,9 +83,9 @@ fn encode(ir: &[[f32; 2]], keep: impl Fn(usize) -> usize) -> Vec<u8> {
 
 #[test]
 fn full_partitions_round_trip_to_the_time_domain_ir() {
-    let ir = synthetic_ir(40);
-    let decoded = decode_impulse_response(&encode(&ir, |_| PART)).expect("decodes");
-    assert_eq!((decoded.channels, decoded.sample_rate), (2, 48_000));
+    let ir = synthetic_ir::<2>(40);
+    let decoded = decode_impulse_response(&encode(&ir, STEREO, |_| PART)).expect("decodes");
+    assert_eq!((decoded.channels, decoded.layout, decoded.sample_rate), (2, ChannelLayout::Speakers, 48_000));
     assert_eq!(decoded.frames(), (40 + 3) * PART, "trailing silent partitions are kept as silence");
     // Amplitude decays with tau = 4000 samples: energy falls 60 dB in 6.91 tau = 0.576 s.
     let t20 = decoded.reverb_time(20.0).expect("decays 25 dB");
@@ -105,8 +107,8 @@ fn full_partitions_round_trip_to_the_time_domain_ir() {
 
 #[test]
 fn truncated_partitions_keep_their_low_bins_and_the_layout_is_checked() {
-    let ir = synthetic_ir(5);
-    let blob = encode(&ir, |p| PART >> (p.saturating_sub(2)));
+    let ir = synthetic_ir::<2>(5);
+    let blob = encode(&ir, STEREO, |p| PART >> (p.saturating_sub(2)));
     let decoded = decode_impulse_response(&blob).expect("decodes");
     assert_eq!(decoded.frames(), 8 * PART);
     // Partition 4 keeps a quarter of its bins: its tail is low-passed, not lost.
@@ -115,6 +117,26 @@ fn truncated_partitions_keep_their_low_bins_and_the_layout_is_checked() {
     let mut short = blob.clone();
     short.truncate(blob.len() - 4);
     assert!(decode_impulse_response(&short).is_err(), "a truncated payload is rejected");
+}
+
+/// The channel count is the channel config's, not the constant 2 before it: 5.0's room IRs have four ambisonic channels,
+/// a few device IRs one.
+#[test]
+fn the_channel_config_gives_the_channels_and_their_layout() {
+    fn check<const N: usize>(config: u32, layout: ChannelLayout) {
+        let ir = synthetic_ir::<N>(6);
+        let decoded = decode_impulse_response(&encode(&ir, config, |_| PART)).expect("decodes");
+        assert_eq!((usize::from(decoded.channels), decoded.layout, decoded.frames()), (N, layout, 9 * PART));
+        for (i, frame) in ir.iter().enumerate() {
+            for c in 0..N {
+                assert!((decoded.samples[i * N + c] - frame[c]).abs() < 0.01, "sample {i} of channel {c}");
+            }
+        }
+    }
+    check::<4>(0x0204, ChannelLayout::Ambisonic);
+    check::<1>(0x4101, ChannelLayout::Speakers);
+    let unknown = encode(&synthetic_ir::<2>(3), 0x0502, |_| PART);
+    assert_eq!(decode_impulse_response(&unknown), Err(IrError::Format("unsupported channel config 0x0502".into())));
 }
 
 #[test]
