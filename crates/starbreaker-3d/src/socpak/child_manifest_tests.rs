@@ -13,10 +13,10 @@ use starbreaker_p4k::MappedP4k;
 /// (`station`). `skybox` is a later sibling after the nested block.
 const SYS_XML: &str = r#"<ObjectContainer name="sys">
   <ChildObjectContainers>
-    <Child external="1" name="Data/Sys/planet.socpak" entityName="planet" class="OrbitingObjectContainer" pos="100,0,0" rot="0.70710678,0,0,0.70710678">
+    <Child external="1" name="Data/Sys/planet.socpak" entityName="planet" guid="p" class="OrbitingObjectContainer" pos="100,0,0" rot="0.70710678,0,0,0.70710678">
       <InstanceMetadata />
       <ChildObjectContainers>
-        <Child external="1" name="Data/Sys/moon.socpak" entityName="moon" class="OrbitingObjectContainer" pos="10,0,0" rot="1,0,0,0">
+        <Child external="1" name="Data/Sys/moon.socpak" entityName="moon" guid="m" class="OrbitingObjectContainer" pos="10,0,0" rot="1,0,0,0">
           <ChildObjectContainers>
             <Child external="1" name="Data/Sys/station.socpak" entityName="station" class="ObjectContainer" pos="1,0,0" rot="1,0,0,0" />
           </ChildObjectContainers>
@@ -94,6 +94,10 @@ fn system_tree_loads_inline_grandchildren_with_the_parent_transform_composed() {
     // Inline children first (the parent's list), then the child's own list
     // without the moon it repeats; `skybox` survives the nested block.
     assert_eq!(names, ["sys", "planet", "moon", "station", "surface", "skybox"]);
+
+    // The placed containers' own ids, from the root down (`surface` has none).
+    let paths: Vec<String> = payloads.iter().map(|payload| payload.instance_path.join("/")).collect();
+    assert_eq!(paths, ["", "p", "p/m", "p/m/", "p/", ""]);
 
     // World = parent ∘ local: the planet turns +X into +Y.
     let expected = [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [100.0, 10.0, 0.0], [100.0, 11.0, 0.0], [95.0, 0.0, 0.0], [0.0, 0.0, 0.0]];

@@ -108,6 +108,8 @@ pub(crate) struct InteriorContainerData {
     pub entities: Vec<super::lifts::InteriorEntity>,
     /// Lift carriages with their stops and riders (WP-P5).
     pub lifts: Vec<super::lifts::Lift>,
+    /// Loading platforms with their gates and light group, by their managers in this container.
+    pub loading_platforms: Vec<super::loading_platforms::LoadingPlatform>,
 }
 
 /// Discovery pass: parse socpaks to find unique CGF paths and placements.
@@ -673,7 +675,9 @@ pub(crate) fn merge_interiors(target: &mut LoadedInteriors, source: LoadedInteri
         })
         .collect();
 
+    let base = target.containers.len();
     for mut container in source.containers {
+        container.loading_platforms.iter_mut().for_each(|platform| platform.shift(base));
         for placement in &mut container.placements {
             let entry = &source.unique_cgfs[placement.mesh_index];
             let key = interior_entry_key(&entry.cgf_path, entry.material_path.as_deref());
@@ -780,6 +784,8 @@ pub(crate) fn build_interiors_from_payloads_checked(
     let mut ladder_motion = None;
     let mut fog_defaults = crate::socpak::fog_volume::ClassDefaults::default();
 
+    let mut managers = Vec::new();
+
     for (index, payload) in payloads.iter().enumerate() {
         let fraction = index as f32 / payloads.len() as f32;
         report_checked(progress, fraction, "Building interiors")?;
@@ -814,10 +820,7 @@ pub(crate) fn build_interiors_from_payloads_checked(
             // So is an inventory container (a cargo grid): by its class's
             // inventory-container component, with or without geometry.
             // TODO(WP-K1): containers attached through an interior entity's
-            // loadout (`expand_loadout_into_placements`) are not listed, nor
-            // the `SCLoadingPlatformManagerParams.loadingPlatformEntityReferences`
-            // that link a freight-elevator manager (authored in its `.soc`
-            // `PropertiesDataCore`, in a parent object container) to its grid.
+            // loadout (`expand_loadout_into_placements`) are not listed.
             if let Some(container) = container_resolver.interior(im) {
                 inventory_containers.push(container);
             }
@@ -1001,6 +1004,20 @@ pub(crate) fn build_interiors_from_payloads_checked(
             vehicle,
         );
 
+        for im in &payload.meshes {
+            let Some(facts) = interaction_resolver.class(im.entity_class_guid.as_deref()) else { continue };
+            if let (Some(params), Some(id)) = (&facts.loading_platform, &im.entity.entity_id) {
+                managers.push(super::loading_platforms::Manager {
+                    interior: container_data.len(),
+                    entity_id: id.clone(),
+                    entity_name: im.entity.entity_name.clone(),
+                    entity_class_guid: im.entity_class_guid.clone(),
+                    entity_class: facts.record_name.clone(),
+                    params: params.clone().with_overrides(&im.entity.overrides.loading_platform_fields),
+                });
+            }
+        }
+
         container_data.push(InteriorContainerData {
             name: payload.name.clone(),
             parent_entity_name: payload.parent_entity_name.clone(),
@@ -1046,7 +1063,16 @@ pub(crate) fn build_interiors_from_payloads_checked(
             inventory_containers,
             entities,
             lifts,
+            loading_platforms: Vec::new(),
         });
+    }
+    // A manager's references go into other containers: resolved once all of them are known.
+    if !managers.is_empty() {
+        use super::loading_platforms::{Container, resolve};
+        let known: Vec<_> = payloads.iter().zip(&container_data).map(|(p, data)| Container::of(&p.instance_path, data)).collect();
+        for manager in managers {
+            container_data[manager.interior].loading_platforms.push(resolve(manager, &known));
+        }
     }
 
     log::info!(
@@ -2393,6 +2419,7 @@ mod tests {
                     proximity_sensors: Vec::new(),
                     entities: Vec::new(),
                     lifts: Vec::new(),
+                    loading_platforms: Vec::new(),
                     inventory_containers: Vec::new(),
                 },
                 // The root entity's own interior attached at a hull helper bone
@@ -2415,6 +2442,7 @@ mod tests {
                     proximity_sensors: Vec::new(),
                     entities: Vec::new(),
                     lifts: Vec::new(),
+                    loading_platforms: Vec::new(),
                     inventory_containers: Vec::new(),
                 },
                 // A genuine child-entity container: its placements are in the
@@ -2436,6 +2464,7 @@ mod tests {
                     proximity_sensors: Vec::new(),
                     entities: Vec::new(),
                     lifts: Vec::new(),
+                    loading_platforms: Vec::new(),
                     inventory_containers: Vec::new(),
                 },
             ],
@@ -2553,6 +2582,7 @@ mod tests {
     fn helper_parented_light_only_root_container_zeros_local_transform() {
         let payload = crate::types::InteriorPayload {
             name: "ext_lights_rear".to_string(),
+            instance_path: Vec::new(),
             parent_entity_name: None,
             parent_node_name: None,
             meshes: Vec::new(),
@@ -2640,6 +2670,7 @@ mod tests {
     fn light_only_payload(name: &str, pos: [f32; 3]) -> crate::types::InteriorPayload {
         crate::types::InteriorPayload {
             name: name.to_string(),
+            instance_path: Vec::new(),
             parent_entity_name: None,
             parent_node_name: None,
             meshes: Vec::new(),

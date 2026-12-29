@@ -1535,6 +1535,8 @@ pub struct EntityOverrides {
     pub ladder_fields: std::collections::BTreeMap<String, String>,
     /// An authored replacement for the class's middle access points, including an empty array.
     pub ladder_mid_points: Option<Vec<serde_json::Value>>,
+    /// `SCLoadingPlatformManagerParams` instance values, keyed by field path (`loadingPlatformEntityReferences.frontGate`).
+    pub loading_platform_fields: std::collections::BTreeMap<String, String>,
     /// `SCItemDoorParams@DoorAnimationSpeed`.
     pub door_animation_speed: Option<f32>,
     /// `SCItemDoorParams@UseAutoCloseDelay`.
@@ -1834,6 +1836,9 @@ pub struct PointInteraction {
 #[derive(Debug)]
 pub struct InteriorPayload {
     pub name: String,
+    /// The `guid`s of the `<Child>` entries from the root of its container tree down to this container, by which entities
+    /// refer to one of another container; empty for a root. An entry without a `guid` is an empty string.
+    pub instance_path: Vec<String>,
     /// Optional scene instance that owns this container when it comes from a
     /// child entity rather than the root export record.
     pub parent_entity_name: Option<String>,

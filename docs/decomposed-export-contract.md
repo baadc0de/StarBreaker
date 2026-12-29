@@ -942,6 +942,25 @@ lift carriage):
     centred with a quarter-em margin. A name the font has no glyph for gets no
     entry (logged); empty without a label style or the shared font library.
 
+`loading_platforms[]` (cache format 75) lists one entry per entity whose class
+has `SCLoadingPlatformManagerParams` (the manager of a hangar's ship elevator or
+freight pad), in the container the manager stands in, the instance's values over
+the class's:
+
+- `entity_id`, `entity_name`, `entity_class_guid`, `entity_class`: the manager's;
+- `platform`, `loading_gate` (closes the shaft above the lowered platform),
+  `front_gate` (closes the way onto it): `{interior, entity_id}` or `null`.
+  `interior` is the index in `interiors[]` of the container that has the door:
+  a reference goes down through placed child containers, and a container may be
+  placed more than once. A gate the manager does not have (`hasLoadingGate`,
+  `hasFrontGate`) is `null`;
+- `light_group`: the same, a `light_group` entity; `null` when none is authored;
+- `light_states`: `{idle_closed, in_transit, idle_open, obstructed}`, the light
+  state (`light_group.interactions[].light_state`) the group gets while the
+  platform is lowered, moving, raised or blocked;
+- `unresolved[]`: `{reference, value, reason}`: references that name no exported
+  entity of the kind they need. They are logged and `null` above, never guessed.
+
 A root container `ItemPort` that a `.soc` entity names in its
 `TileAttachmentParams@ItemPortName` is that entity: once the entity is
 placed, the port is not placed a second time (cache format 31; earlier

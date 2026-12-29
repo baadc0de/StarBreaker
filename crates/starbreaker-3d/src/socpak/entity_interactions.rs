@@ -10,7 +10,8 @@
 //!   container item port the entity occupies.
 //! - [`overrides`]: `PropertiesDataCore` values by component `__type`
 //!   (`SCItemDoorParams`, `SCItemElevatorPathNodeParams`,
-//!   `SInteractionLinkParams`, `SEntityTraversingTreeParams`).
+//!   `SInteractionLinkParams`, `SEntityTraversingTreeParams`,
+//!   `SCLoadingPlatformManagerParams`).
 //!
 //! Nothing here consults an entity class or name: the components are known by
 //! their authored `__type`.
@@ -144,6 +145,18 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
                 .map(|(key, value)| (format!("{group}.{key}"), value.to_owned())));
         }
         out.ladder_mid_points = ladder_mid_points(xml, ladder);
+    }
+    if let Some(manager) = component(xml, entity, "SCLoadingPlatformManagerParams") {
+        let values = |node: &CryXmlNode, group: &str| -> Vec<(String, String)> {
+            xml.node_attributes(node)
+                .filter(|(key, _)| !key.starts_with("__"))
+                .map(|(key, value)| (format!("{group}{key}"), value.to_owned()))
+                .collect()
+        };
+        out.loading_platform_fields.extend(values(manager, ""));
+        for group in xml.node_children(manager) {
+            out.loading_platform_fields.extend(values(group, &format!("{}.", xml.node_tag(group))));
+        }
     }
     if let Some(door) = component(xml, entity, "SCItemDoorParams") {
         out.door_animation_speed = attr(xml, door, "DoorAnimationSpeed").and_then(|v| v.parse().ok());

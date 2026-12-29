@@ -9,7 +9,8 @@
 //!   `usables`) with the player's fragments, whether it has a state machine, the elevator carriage
 //!   (`SCItemElevatorParams`, its physics grid) and path-node
 //!   (`SCItemElevatorPathNodeParams`) components, the transit gateway / limbo
-//!   node roles, and the class geometry.
+//!   node roles, a loading platform's manager (`SCLoadingPlatformManagerParams`,
+//!   see `loading_platforms`), and the class geometry.
 //! - [`InteractionResolver`]: the cache; resolves `DisplayName` keys through
 //!   `global.ini` (loaded on first use) and an entity's instance overrides
 //!   ([`InteractionResolver::door`], [`InteractionResolver::traversal_names`]).
@@ -93,6 +94,8 @@ pub(crate) struct ClassFacts {
     pub state_machine: bool,
     /// The class is a walk-up trigger (`SCItemProximitySensorParams`; exported as a proximity sensor).
     pub proximity_sensor: bool,
+    /// `SCLoadingPlatformManagerParams`: the class operates a loading platform.
+    pub loading_platform: Option<super::loading_platforms::ManagerParams>,
 }
 
 pub(super) fn text<'v, 'a>(value: &'v Value<'a>) -> Option<&'a str> {
@@ -389,6 +392,8 @@ fn class_facts(db: &Database, record: &Record) -> ClassFacts {
         facts.light_group = Some(LightGroupFacts { interactions: Vec::new() });
     }
     facts.elevator = query(db, record, "Components[SCItemElevatorParams]").map(|c| elevator_params(&c));
+    facts.loading_platform = query(db, record, "Components[SCLoadingPlatformManagerParams]")
+        .map(|c| super::loading_platforms::ManagerParams::of_class(&c));
     facts.path_node = query(db, record, "Components[SCItemElevatorPathNodeParams]").map(|c| path_node_class(&c));
     // PhysType is polymorphic (rigid, …): its `grid` is read from the materialised value.
     facts.grid_geometry = query(db, record, "Components[SEntityPhysicsControllerParams].PhysType")

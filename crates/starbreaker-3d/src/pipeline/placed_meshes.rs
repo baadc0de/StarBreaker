@@ -30,6 +30,7 @@ pub(crate) fn placed_meshes_to_decomposed(
     ensure_supported_export_options(opts)?;
     let container = InteriorPayload {
         name: export_name.to_owned(),
+        instance_path: Vec::new(),
         parent_entity_name: None,
         parent_node_name: None,
         meshes: meshes.iter().map(brush).collect(),

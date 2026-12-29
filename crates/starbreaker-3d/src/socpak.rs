@@ -384,6 +384,7 @@ fn load_interior_from_socpak_checked(
 
     Ok(InteriorPayload {
         name,
+        instance_path: Vec::new(),
         parent_entity_name: None,
         parent_node_name: None,
         meshes,
@@ -429,7 +430,7 @@ where
         non_item_port_transform_delta,
         root_item_port_reference_candidates,
         Vec::new(),
-        0,
+        &[],
         &mut ancestors,
         &mut payloads,
         &mut containers_loaded,
@@ -535,7 +536,7 @@ fn collect_interior_tree_from_socpak<F>(
     non_item_port_transform_delta: [[f32; 4]; 4],
     root_item_port_reference_candidates: &[[[f32; 4]; 4]],
     inline_children: Vec<ChildSocpakRef>,
-    depth: usize,
+    instance_path: &[String],
     ancestors: &mut HashSet<String>,
     payloads: &mut Vec<InteriorPayload>,
     containers_loaded: &mut usize,
@@ -551,6 +552,7 @@ where
         log::warn!("skipping cyclic socpak child reference: {socpak_path}");
         return Ok(());
     }
+    let depth = instance_path.len();
 
     progress(SocpakTreeProgress {
         socpak_path: socpak_path.to_string(),
@@ -562,7 +564,7 @@ where
         stage: "Opening socpak archive".to_string(),
     });
 
-    let payload = load_interior_from_socpak_checked(
+    let mut payload = load_interior_from_socpak_checked(
         p4k,
         socpak_path,
         container_transform,
@@ -570,6 +572,7 @@ where
         root_item_port_reference_candidates,
         checked,
     )?;
+    payload.instance_path = instance_path.to_vec();
     *containers_loaded += 1;
     let mesh_count = payload.meshes.len();
     let light_count = payload.lights.len();
@@ -606,6 +609,7 @@ where
         let parent = glam::Mat4::from_cols_array_2d(&container_transform);
         let local = glam::Mat4::from_cols_array_2d(&child.local_transform);
         let child_transform = (parent * local).to_cols_array_2d();
+        let child_path = [instance_path, std::slice::from_ref(&child.guid)].concat();
         collect_interior_tree_from_socpak(
             p4k,
             &child.socpak_path,
@@ -613,7 +617,7 @@ where
             non_item_port_transform_delta,
             std::slice::from_ref(&child_transform),
             child.inline_children,
-            depth + 1,
+            &child_path,
             ancestors,
             payloads,
             containers_loaded,
@@ -912,6 +916,7 @@ fn parse_soc(
 
     Ok((InteriorPayload {
         name: name.to_string(),
+        instance_path: Vec::new(),
         parent_entity_name: None,
         parent_node_name: None,
         meshes,
@@ -1799,7 +1804,7 @@ fn find_canvas_attribute(xml: &CryXml, node: &starbreaker_cryxml::CryXmlNode) ->
 }
 
 /// `true` when `value` looks like a non-empty, non-null, non-zero GUID.
-fn is_nonzero_guid(value: &str) -> bool {
+pub(crate) fn is_nonzero_guid(value: &str) -> bool {
     !value.is_empty()
         && !value.eq_ignore_ascii_case("null")
         && value != "00000000-0000-0000-0000-000000000000"

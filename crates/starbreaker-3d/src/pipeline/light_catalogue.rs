@@ -239,6 +239,7 @@ mod tests {
             proximity_sensors: Vec::new(),
             entities: Vec::new(),
             lifts: Vec::new(),
+            loading_platforms: Vec::new(),
             inventory_containers: Vec::new(),
         });
         let rigs = HashMap::from([("owner".into(), &rig)]);
@@ -308,6 +309,7 @@ mod tests {
             proximity_sensors: Vec::new(),
             entities: Vec::new(),
             lifts: Vec::new(),
+            loading_platforms: Vec::new(),
             inventory_containers: Vec::new(),
         });
         let rigs = HashMap::from([("owner".into(), &rig)]);

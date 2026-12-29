@@ -648,6 +648,8 @@ struct InteriorContainerRecord {
     entities: Vec<serde_json::Value>,
     /// Lift carriages (WP-P5).
     lifts: Vec<serde_json::Value>,
+    /// Loading platforms with their gates and light group (WP-P5).
+    loading_platforms: Vec<serde_json::Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -2353,6 +2355,7 @@ pub(crate) fn write_decomposed_export(
             proximity_sensors: container.proximity_sensors.iter().map(|sensor| sensor.to_json()).collect(),
             inventory_containers: container.inventory_containers.iter().map(|c| c.to_json()).collect(),
             entities: container.entities.iter().map(|e| e.to_json()).collect(),
+            loading_platforms: container.loading_platforms.iter().map(|p| p.to_json()).collect(),
             lifts: container
                 .lifts
                 .iter()
@@ -2986,6 +2989,7 @@ fn interior_container_json(container: &InteriorContainerRecord) -> serde_json::V
         "inventory_containers": container.inventory_containers,
         "entities": container.entities,
         "lifts": container.lifts,
+        "loading_platforms": container.loading_platforms,
     })
 }
 
@@ -9485,6 +9489,7 @@ mod tests {
             inventory_containers: vec![serde_json::json!({ "entity_id": "grid-id" })],
             entities: Vec::new(),
             lifts: Vec::new(),
+            loading_platforms: Vec::new(),
         };
 
         let value = build_scene_manifest_value(

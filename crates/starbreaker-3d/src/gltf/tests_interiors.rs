@@ -50,6 +50,7 @@ fn container(parent_node_name: Option<&str>) -> LoadedInteriors {
             proximity_sensors: Vec::new(),
             entities: Vec::new(),
             lifts: Vec::new(),
+            loading_platforms: Vec::new(),
             inventory_containers: Vec::new(),
         }],
         promoted: Vec::new(),

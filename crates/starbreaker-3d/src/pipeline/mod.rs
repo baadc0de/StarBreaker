@@ -77,6 +77,7 @@ mod vehicle_port_traversals;
 mod usables;
 pub(crate) mod xml_loadouts;
 pub(crate) mod lifts;
+pub(crate) mod loading_platforms;
 pub(crate) use self::interior_animation::*;
 pub(crate) mod engine_glow;
 mod vehicle_xml;

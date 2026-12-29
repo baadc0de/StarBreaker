@@ -51,6 +51,7 @@ fn extract(lights: Vec<crate::types::LightInfo>) -> Vec<ExtractedLight> {
             inventory_containers: Vec::new(),
             entities: Vec::new(),
             lifts: Vec::new(),
+            loading_platforms: Vec::new(),
         }],
     };
     extract_lights_from_interiors(&interiors).unwrap()
