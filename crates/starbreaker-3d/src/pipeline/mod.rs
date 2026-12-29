@@ -97,7 +97,7 @@ mod attachable_animation;
 mod clip_catalogue;
 pub use clip_catalogue::entity_clip_catalogue;
 mod placed_meshes;
-pub(crate) use placed_meshes::{PlacedMesh, placed_meshes_to_decomposed};
+pub use placed_meshes::{PlacedMesh, placed_meshes_to_decomposed};
 mod glb_assembly;
 pub(crate) use self::glb_assembly::path_is_shield_related;
 pub use self::glb_assembly::{assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress};

@@ -31,6 +31,7 @@ fn light(extra: serde_json::Value) -> crate::types::LightInfo {
 
 fn extract(lights: Vec<crate::types::LightInfo>) -> Vec<ExtractedLight> {
     let interiors = LoadedInteriors {
+        used_materials_only: false,
         unique_cgfs: Vec::new(),
         promoted: Vec::new(),
         containers: vec![super::super::interiors::InteriorContainerData {

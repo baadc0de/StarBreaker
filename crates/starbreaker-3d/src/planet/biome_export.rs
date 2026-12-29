@@ -68,7 +68,7 @@ pub fn export_biome(
             position,
         })
         .collect();
-    let mut export = placed_meshes_to_decomposed(db, p4k, &placed, package, opts)?;
+    let mut export = placed_meshes_to_decomposed(db, p4k, &placed, package, opts, false)?;
 
     let mut textures = LooseTextures::new(p4k, opts);
     let layer_files = biome.layers.iter().map(|layer| layer_files(layer, &mut textures)).collect();

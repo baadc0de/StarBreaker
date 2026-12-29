@@ -32,6 +32,7 @@ fn builder_with_helper() -> (GlbBuilder, u32) {
 
 fn container(parent_node_name: Option<&str>) -> LoadedInteriors {
     LoadedInteriors {
+        used_materials_only: false,
         unique_cgfs: Vec::new(),
         containers: vec![InteriorContainerData {
             name: "synthetic_container".into(),

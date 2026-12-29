@@ -26,6 +26,7 @@ use crate::types::{InteriorPlacement, MaterialTextures, UiBinding};
 use super::*;
 
 pub(crate) struct LoadedInteriors {
+    pub used_materials_only: bool,
     /// Unique CGF entries (deduplicated by path).
     pub unique_cgfs: Vec<InteriorCgfEntry>,
     /// Per-container data (one per container in the loaded socpak tree; a
@@ -56,6 +57,7 @@ pub(crate) struct PromotedPlacement {
 impl Default for LoadedInteriors {
     fn default() -> Self {
         Self {
+            used_materials_only: false,
             unique_cgfs: Vec::new(),
             containers: Vec::new(),
             promoted: Vec::new(),
@@ -1082,6 +1084,7 @@ pub(crate) fn build_interiors_from_payloads_checked(
     );
 
     Ok(LoadedInteriors {
+        used_materials_only: false,
         unique_cgfs,
         containers: container_data,
         promoted: Vec::new(),
@@ -2386,6 +2389,7 @@ mod tests {
             identity: Default::default(),
         };
         let mut interiors = LoadedInteriors {
+            used_materials_only: false,
             unique_cgfs: vec![
                 InteriorCgfEntry {
                     animation_controller: None,

@@ -1163,6 +1163,23 @@ pub(crate) fn build_decomposed_material_view(
     }
 }
 
+/// Keep the source slot numbers for collision and compact the render sidecar.
+fn keep_used_sidecar_materials(view: &mut DecomposedMaterialView) {
+    let Some(sidecar) = &mut view.sidecar_materials else { return };
+    let used: BTreeSet<_> = view.mesh.submeshes.iter()
+        .filter(|s| s.num_indices != 0)
+        .map(|s| s.source_material_id.unwrap_or(s.material_id))
+        .collect();
+    let mut slots = std::mem::take(&mut view.sidecar_original_indices).into_iter();
+    sidecar.materials.retain(|_| {
+        let slot = slots.next().expect("sidecar slot count");
+        if !used.contains(&slot) { return false; }
+        view.sidecar_original_indices.push(slot);
+        true
+    });
+    view.mesh.submeshes.retain(|s| s.num_indices != 0);
+}
+
 fn filter_mesh_geometry(
     mesh: &Mesh,
     materials: Option<&MtlFile>,
@@ -1334,6 +1351,7 @@ pub(crate) fn write_decomposed_export(
     } else {
         opts.stream_output_root.clone()
     });
+    files.used_materials_only = input.interiors.used_materials_only;
     report_progress(progress, 0.0, "Preparing package metadata")?;
     let world = opts.world_socpak.as_deref()
         .map(|path| crate::skybox::export_world(p4k, path, &mut files))
@@ -2106,12 +2124,6 @@ pub(crate) fn write_decomposed_export(
                         }
                         continue;
                     };
-                    let (interior_sidecar_materials, interior_sidecar_original_indices) =
-                        sidecar_material_view(
-                            materials.as_ref(),
-                            opts.include_nodraw,
-                            paint_drawn.for_materials(materials.as_ref()),
-                        );
                     let requested_mesh_asset = mesh_asset_relative_path(
                         p4k,
                         &entry.cgf_path,
@@ -2119,6 +2131,29 @@ pub(crate) fn write_decomposed_export(
                         opts.lod_level,
                         opts.format,
                     );
+                    let occupied = files.contains_key(&requested_mesh_asset)
+                        || (multiple_entries && existing_asset_set_contains(existing_asset_paths, &requested_mesh_asset));
+                    let needs_layout = multiple_entries || occupied;
+                    // Animated CGAs retain their receiving hierarchy. Static GLBs omit it.
+                    let mut view = (needs_layout || opts.format == ExportFormat::Glb).then(|| {
+                        let keep_nmc = opts.format == ExportFormat::Blend || entry.cgf_path.to_ascii_lowercase().ends_with(".cga");
+                        build_decomposed_material_view(
+                            &mesh, materials.as_ref(), nmc.as_ref().filter(|_| keep_nmc),
+                            opts.include_nodraw, opts.include_shields, paint_drawn.for_materials(materials.as_ref()),
+                        )
+                    });
+                    let (interior_sidecar_materials, interior_sidecar_original_indices) =
+                        if files.used_materials_only {
+                            let kit_view = view.as_mut().expect("used-material export writes GLB");
+                            keep_used_sidecar_materials(kit_view);
+                            (kit_view.sidecar_materials.clone(), kit_view.sidecar_original_indices.clone())
+                        } else {
+                            sidecar_material_view(
+                                materials.as_ref(),
+                                opts.include_nodraw,
+                                paint_drawn.for_materials(materials.as_ref()),
+                            )
+                        };
                     let material_sidecar = interior_sidecar_materials.as_ref().map(|materials| {
                         if opts.ui_only_files {
                             projected_material_sidecar_path(
@@ -2153,17 +2188,6 @@ pub(crate) fn write_decomposed_export(
                             )
                         }
                     }).map(|path| normalize_material_source_for_manifest(p4k, &path));
-                    let occupied = files.contains_key(&requested_mesh_asset)
-                        || (multiple_entries && existing_asset_set_contains(existing_asset_paths, &requested_mesh_asset));
-                    let needs_layout = multiple_entries || occupied;
-                    // Animated CGAs retain their receiving hierarchy. Static GLBs omit it.
-                    let view = (needs_layout || opts.format == ExportFormat::Glb).then(|| {
-                        let keep_nmc = opts.format == ExportFormat::Blend || entry.cgf_path.to_ascii_lowercase().ends_with(".cga");
-                        build_decomposed_material_view(
-                            &mesh, materials.as_ref(), nmc.as_ref().filter(|_| keep_nmc),
-                            opts.include_nodraw, opts.include_shields, paint_drawn.for_materials(materials.as_ref()),
-                        )
-                    });
                     let layout = view.as_ref().filter(|_| needs_layout)
                         .map(|view| InteriorMeshLayout::from_view(view, opts.format));
                     let shared = layout.as_ref().and_then(|layout| interior_layouts.get(&geometry_key)?.iter()
@@ -3257,13 +3281,15 @@ fn write_material_sidecar_with(
     if declared_defaults {
         relative_path = insert_stem_suffix(&relative_path, "_projector");
     }
-    let (sidecar_materials, sidecar_original_indices) = canonical_sidecar_materials_from_source(
-        p4k,
-        &source_material_path,
-        materials,
-        original_indices,
-        mtl_cache,
-    );
+    let (sidecar_materials, sidecar_original_indices) = if files.used_materials_only {
+        // The same material source can have a different used slot set for each mesh.
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        original_indices.hash(&mut hash);
+        relative_path = insert_stem_suffix(&relative_path, &format!("_slots_{:016x}", hash.finish()));
+        (materials.clone(), original_indices.to_vec())
+    } else {
+        canonical_sidecar_materials_from_source(p4k, &source_material_path, materials, original_indices, mtl_cache)
+    };
     crate::pipeline::material_palette::collect_default_palette_paths(&sidecar_materials, &mut files.material_palette_defaults);
     // Every mesh of a source .mtl shares its sidecar, unless the mesh has
     // slots past it (engine default material): that content differs, and
@@ -3456,7 +3482,18 @@ fn extract_material_entry(
     }
     let ddna_smoothness_sources = exported_ddna_smoothness_sources(&ddna_derivations);
 
-    let semantic_slots = material.semantic_texture_slots();
+    let mut semantic_slots = material.semantic_texture_slots();
+    if files.used_materials_only {
+        use crate::mtl::TextureSemanticRole::*;
+        for binding in &mut semantic_slots {
+            binding.role = match (material.shader.as_str(), binding.slot.as_str()) {
+                ("Organic", "TexSlot10") => AccumulationMask,
+                ("Organic", "TexSlot11") => ColorOverlay,
+                ("Vegetation", "TexSlot10") => Iridescence,
+                _ => binding.role,
+            };
+        }
+    }
     let slot_exports = semantic_slots
         .iter()
         .map(|binding| {
@@ -4937,7 +4974,7 @@ pub(crate) fn texture_png(
 /// The package file made of the alpha part of a `_ddna` texture, by what it holds (see [`ddna_roughness_texture_ref`]).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum GlossFile {
+pub enum GlossFile {
     /// DDS: the game's smoothness, in R.
     Smoothness(String),
     /// PNG: √(1 − smoothness), grey.
@@ -4946,7 +4983,7 @@ pub(crate) enum GlossFile {
 
 /// Textures that no material names (the ground layers of a planet), each as the package file that a material would
 /// get.
-pub(crate) struct LooseTextures<'a> {
+pub struct LooseTextures<'a> {
     p4k: &'a MappedP4k,
     mip: u32,
     container: TextureContainer,
@@ -4957,7 +4994,7 @@ pub(crate) struct LooseTextures<'a> {
 }
 
 impl<'a> LooseTextures<'a> {
-    pub(crate) fn new(p4k: &'a MappedP4k, opts: &ExportOptions) -> Self {
+    pub fn new(p4k: &'a MappedP4k, opts: &ExportOptions) -> Self {
         Self {
             p4k,
             mip: opts.texture_mip,
@@ -4970,16 +5007,16 @@ impl<'a> LooseTextures<'a> {
     }
 
     /// The package path of a picture; `None`, here and below, when the archive has none of that kind there.
-    pub(crate) fn picture(&mut self, source: &str) -> Option<String> {
+    pub fn picture(&mut self, source: &str) -> Option<String> {
         self.export(source, TextureFlavor::Generic)
     }
 
-    pub(crate) fn normal(&mut self, source: &str) -> Option<String> {
+    pub fn normal(&mut self, source: &str) -> Option<String> {
         self.export(source, TextureFlavor::Normal)
     }
 
     /// The smoothness or roughness of a `_ddna` texture.
-    pub(crate) fn gloss(&mut self, source: &str) -> Option<GlossFile> {
+    pub fn gloss(&mut self, source: &str) -> Option<GlossFile> {
         let (reference, _) = export_ddna_roughness_asset_with_status(
             &mut self.files,
             self.p4k,
@@ -5005,7 +5042,7 @@ impl<'a> LooseTextures<'a> {
         )
     }
 
-    pub(crate) fn into_files(self) -> Vec<ExportedFile> {
+    pub fn into_files(self) -> Vec<ExportedFile> {
         exported_files(self.files).0
     }
 }
@@ -5599,6 +5636,7 @@ pub(crate) struct OutputFiles {
     files: BTreeMap<String, StoredBytes>,
     case_index: HashMap<String, String>,
     material_palette_defaults: BTreeSet<String>,
+    used_materials_only: bool,
     /// When set, binary payloads inserted via [`Self::insert_canonical_streamed`]
     /// are written straight to `<stream_root>/<canonical path>` and dropped from
     /// memory. This is what keeps a capital-ship export from holding its whole
@@ -5615,6 +5653,7 @@ impl OutputFiles {
             files: BTreeMap::new(),
             case_index: HashMap::new(),
             material_palette_defaults: BTreeSet::new(),
+            used_materials_only: false,
             stream_root,
         };
         // The bindings name their renders by this path before they are stored, and a reader finds a file by its exact

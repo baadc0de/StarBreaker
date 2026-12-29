@@ -74,6 +74,7 @@ fn interior_export(
         root_item: Default::default(),
         landing: None,
         interiors: LoadedInteriors {
+            used_materials_only: false,
             unique_cgfs: Vec::from(entries),
             promoted: vec![],
             containers: vec![InteriorContainerData {

@@ -335,6 +335,8 @@ pub enum TextureSemanticRole {
     /// Large-scale ambient occlusion.
     MacroOcclusion,
     Iridescence,
+    AccumulationMask,
+    ColorOverlay,
     BlendMask,
     /// Where wear and dirt (on glass also cracks) begin.
     WearMask,
@@ -384,6 +386,8 @@ impl TextureSemanticRole {
             TextureSemanticRole::SecondaryHeight => "secondary_height",
             TextureSemanticRole::MacroOcclusion => "macro_occlusion",
             TextureSemanticRole::Iridescence => "iridescence",
+            TextureSemanticRole::AccumulationMask => "accumulation_mask",
+            TextureSemanticRole::ColorOverlay => "color_overlay",
             TextureSemanticRole::BlendMask => "blend_mask",
             TextureSemanticRole::WearMask => "wear_mask",
             TextureSemanticRole::HalControl => "hal_control",

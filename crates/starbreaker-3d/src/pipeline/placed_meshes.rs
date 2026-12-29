@@ -12,22 +12,27 @@ use crate::socpak::light_component::LightResolver;
 use crate::types::{InteriorMesh, InteriorPayload, SocEntityRef};
 
 /// A mesh file at a position (metres, Z up).
-pub(crate) struct PlacedMesh {
+pub struct PlacedMesh {
     pub mesh: String,
     /// `None`: the mesh's own.
     pub material: Option<String>,
     pub position: [f32; 3],
 }
 
-pub(crate) fn placed_meshes_to_decomposed(
+/// Write a package of loose meshes. The level-zero GLB material mode keeps only slots used by each mesh.
+pub fn placed_meshes_to_decomposed(
     db: &Database,
     p4k: &MappedP4k,
     meshes: &[PlacedMesh],
     export_name: &str,
     opts: &ExportOptions,
+    used_materials_only: bool,
 ) -> Result<DecomposedExport, Error> {
     check_socpak_decomposed_options(opts)?;
     ensure_supported_export_options(opts)?;
+    if used_materials_only && (opts.format != super::ExportFormat::Glb || opts.lod_level != 0) {
+        return Err(Error::Other("used-material export requires GLB at LOD 0".into()));
+    }
     let container = InteriorPayload {
         name: export_name.to_owned(),
         instance_path: Vec::new(),
@@ -44,7 +49,7 @@ pub(crate) fn placed_meshes_to_decomposed(
         container_transform: glam::Mat4::IDENTITY.to_cols_array_2d(),
         tint_palette_names: Vec::new(),
     };
-    let interiors = build_interiors_from_payloads(
+    let mut interiors = build_interiors_from_payloads(
         db,
         p4k,
         &[container],
@@ -53,6 +58,7 @@ pub(crate) fn placed_meshes_to_decomposed(
         &mut LightResolver::new(db),
         None,
     );
+    interiors.used_materials_only = used_materials_only;
     let input = scene_input(export_name, interiors, Vec::new(), Vec::new());
     write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
 }

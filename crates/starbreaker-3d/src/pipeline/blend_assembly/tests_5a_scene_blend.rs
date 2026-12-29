@@ -2367,6 +2367,7 @@ fn create_test_input(entity_name: &str, num_children: usize) -> DecomposedInput 
         root_animation_controller: None,
         children,
         interiors: LoadedInteriors {
+            used_materials_only: false,
             unique_cgfs: vec![],
             containers: vec![],
             promoted: Vec::new(),

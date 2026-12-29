@@ -46,11 +46,13 @@ pub(crate) mod test_p4k;
 #[cfg(test)]
 pub(crate) mod test_xml;
 
+pub use decomposed::{GlossFile, LooseTextures};
 pub use error::Error;
 pub use included_objects::{IncludedObject, IncludedObjects};
 pub use included_projector::{IncludedProjector, ProjectorRefusal, SceneProjector, SceneProjectorRefusal};
 pub use included_projector_box::{ProjectorBox, ProjectorBoxEvidence, prove_boxes};
 pub use pipeline::{
+    PlacedMesh, placed_meshes_to_decomposed,
     DecomposedExport, ExportFormat, ExportKind, ExportOptions, TextureContainer, ExportResult, ExportedFile,
     ExportedFileKind, MaterialMode,
     assemble_glb_with_loadout, assemble_glb_with_loadout_with_progress,
