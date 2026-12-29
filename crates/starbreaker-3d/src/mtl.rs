@@ -984,8 +984,10 @@ fn parse_sub_material(
     let mut name = String::new();
     let mut shader = String::new();
     let mut diffuse = [1.0f32; 3];
-    let mut specular = [0.04f32; 3];
-    let mut shininess = 128.0f32;
+    // The game's material starts both at 0, and its writer leaves them out when
+    // they are 0 (`StarCitizen.exe 4.10.201.48085 sub_1405f8d60`, `sub_146e535c0`).
+    let mut specular = [0.0f32; 3];
+    let mut shininess = 0.0f32;
     let mut surface_type = String::new();
     // The engine's opacity starts at 0 (CryEngine `CInputLightMaterial::
     // m_Opacity`) and the material editor leaves `Opacity` out when it is 0
@@ -1011,7 +1013,7 @@ fn parse_sub_material(
             }
             "Diffuse" => diffuse = parse_rgb(val),
             "Specular" => specular = parse_rgb(val),
-            "Shininess" => shininess = val.parse().unwrap_or(128.0),
+            "Shininess" => shininess = val.parse().unwrap_or(0.0),
             "Emissive" => emissive = parse_rgb(val),
             "Glow" | "GlowAmount" => glow = val.parse().unwrap_or(0.0),
             "SurfaceType" => surface_type = val.to_string(),

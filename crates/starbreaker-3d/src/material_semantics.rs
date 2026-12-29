@@ -2,6 +2,7 @@
 //! Slot references join the submaterial's texture_slots array; no texture-name heuristics.
 //! `alpha_config` carries the authored coverage flags; [`cull_back`] decides from the
 //! effect's techniques whether the engine culls back faces (`alpha_config.cull_back`).
+//! [`specular_gloss`] says where a material's specular colour and gloss come from.
 use crate::mtl::{ShaderFamily, SubMaterial, TextureSemanticRole};
 use serde_json::{Value, json};
 
@@ -34,6 +35,35 @@ pub(crate) fn emissive(material: &SubMaterial) -> Value {
         "uses_base_texture": !material.has_emittance_map(),
         "emittance_texture": emittance.map(|s| &s.slot),
         "alpha_glow_cutoff": cutoff, "glow": material.glow})
+}
+
+/// The specular colour and the shininess (0 to 255) that the game lights a
+/// material with, and where each comes from.
+///
+/// The game's material starts both at 0 and takes over what the file names
+/// (`StarCitizen.exe 4.10.201.48085 sub_1405f8d60`, `sub_146e53400`). Its writer
+/// leaves an attribute out when it has that start value (`sub_146e535c0`). So an
+/// absent attribute is 0 (`"absent"`). The game has no placeholder value: it
+/// multiplies the specular map with the colour, and no map counts as white. A
+/// white colour over a map leaves the map as it is (`"map"`); without a map it
+/// is a white reflectance (`"authored"`).
+pub(crate) fn specular_gloss(material: &SubMaterial) -> Value {
+    let authored = |name: &str| material.authored_attributes.iter().any(|a| a.name == name);
+    let has_map = || material.semantic_texture_slots().iter()
+        .any(|slot| slot.role == TextureSemanticRole::SpecularSupport && !slot.path.is_empty());
+    let specular_source = if !authored("Specular") {
+        "absent"
+    } else if material.specular == [1.0; 3] && has_map() {
+        "map"
+    } else {
+        "authored"
+    };
+    json!({
+        "specular": material.specular,
+        "specular_source": specular_source,
+        "shininess": material.shininess,
+        "shininess_source": if authored("Shininess") { "authored" } else { "absent" },
+    })
 }
 
 /// Raw coverage controls from the authored MtlFlags and alpha attributes.
@@ -235,6 +265,25 @@ mod tests {
             let config = alpha_config(&material(&format!(r#"<Material Shader="{shader}" MtlFlags="0"/>"#)));
             assert_eq!((&config["opacity"], &config["pass_opacity"]), (&json!(0.0), &json!(pass)), "{shader}");
         }
+    }
+    #[test]
+    fn specular_and_gloss_say_where_they_come_from() {
+        let facts = |attributes: &str, map: &str| {
+            let v = specular_gloss(&material(&format!(
+                r#"<Material Shader="Illum" StringGenMask="%SPECULAR_MAP" {attributes}><Textures>{map}</Textures></Material>"#
+            )));
+            (v["specular"][0].as_f64().unwrap(), v["specular_source"].as_str().unwrap().to_owned(),
+             v["shininess"].as_f64().unwrap(), v["shininess_source"].as_str().unwrap().to_owned())
+        };
+        let map = r#"<Texture Map="TexSlot4" File="textures/a_spec.tif"/>"#;
+        let expect = |s: f64, from: &str, g: f64, gloss_from: &str| (s, from.to_owned(), g, gloss_from.to_owned());
+        // The game's material starts at 0 and the file leaves that value out.
+        assert_eq!(facts("", ""), expect(0.0, "absent", 0.0, "absent"));
+        assert_eq!(facts("", map), expect(0.0, "absent", 0.0, "absent"));
+        // White over a map is the map's neutral factor; without a map it is a white reflectance.
+        assert_eq!(facts(r#"Specular="1,1,1" Shininess="255""#, map), expect(1.0, "map", 255.0, "authored"));
+        assert_eq!(facts(r#"Specular="1,1,1" Shininess="0""#, ""), expect(1.0, "authored", 0.0, "authored"));
+        assert_eq!(facts(r#"Specular="0.5,1,1""#, map), expect(0.5, "authored", 0.0, "absent"));
     }
     #[test]
     fn signed_material_flags_preserve_the_authored_bits() {

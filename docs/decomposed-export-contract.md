@@ -8,7 +8,7 @@ package at a caller-selected export directory. The writer is
 Within that export root:
 
 - `Packages/<package name>/scene.json` describes the root entity, child attachments, interior placements, light definitions, and shared asset references. The package name is the cleaned entity label plus `_LOD<n>_TEX<m>` (e.g. `RSI Aurora Mk2_LOD0_TEX0`).
-- `Packages/<package name>/palettes.json` contains shared palette identities that scene instances reference by `palette_id`. It also includes the `DefaultPalette` records named by material sidecars (role `material_default`) and the game's no-palette record `palette/default` (role `no_palette_default`). The material default uses the record id without a trailing `.xml`.
+- `Packages/<package name>/palettes.json` contains shared palette identities that scene instances reference by `palette_id`. It also includes every palette that a material sidecar names in a `DefaultPalette` (role `material_default`) and the game's no-palette record `palette/default` (role `no_palette_default`). A name that has no DataCore record is in the file too, with the contents of the game's no-palette record and its role, which is what the game draws for it. The id is the record name without a trailing `.xml`, with a child or swizzle suffix as in the source name. The sidecar's `default_palette_id` holds it ready.
 - `Packages/<package name>/liveries.json` groups scene and material usage by shared palette identity.
 - `Packages/<package name>/paints.json` (only when the entity has paint variants) lists each variant's `subgeometry_tag`, `palette_id`, `palette_source`, `display_name`, and `exterior_material_sidecar`. The addon treats it as optional. Each paint keeps its own non-empty `palette_id`. The record under that id contains the paint node's palette (`paint`), its material's default (`material_default`), or the game's no-palette record (`no_palette_default`), in that order. Paint tags come from `SubGeometry` and `Material.materialVariants`. A hull with a paint port lists the tags selected by items that fit the port, including its equipped paint. See [Attached part looks](#attached-part-looks) for how a paint affects the children in `scene.json`.
 - `Packages/<package name>/animations/<clip>.json` holds per-clip animation bodies (see [Animation Records](#animation-records)).
@@ -1809,7 +1809,12 @@ Other parts and parts without a controller ancestor use their own selected
 Material node if it names a material or palette. Otherwise they use their
 own selected Geometry or SubGeometry node. Material and palette come from
 a single node. If it has no material, the part draws the material named in its
-mesh. If it has no palette, the drawn material supplies its `DefaultPalette`.
+mesh. If it has no palette, the drawn material supplies its `DefaultPalette`
+(`default_palette_id` of the sidecar). If that names none either, the part has
+the game's palette `default`: the entity it is attached to does not lend its own
+(`StarCitizen.exe 4.10.201.48085 sub_146874a30`, `sub_146e6ffc0`). Only the
+material set's attribute counts, or that of a file that is a single material.
+A `DefaultPalette` on a submaterial of a set does not.
 Parts defined in vehicle XML use the root's palette and keep their own material
 for the default look. On paint selection they follow the general rule below,
 with no `paint_looks` entries.
@@ -2018,6 +2023,22 @@ Every submaterial also carries `alpha_config`:
   `opacity` where the pass blends by it, else 1: a `DisplayScreen`,
   `HardSurface` or `MeshDecal` with no `Opacity` draws in the G-buffer and is
   1, an `Illum` with none draws in its transparent pass and is 0 (hidden).
+
+Every submaterial carries `specular_gloss`, the specular colour and the gloss
+that the game lights it with:
+
+- `specular` (linear RGB) and `shininess` (0 to 255; smoothness is a 255th).
+- `specular_source`: `authored` (the file's value, also when it is white),
+  `map` (white over a `specular_support` map: the map holds the reflectance) or
+  `absent` (the file has no `Specular`: 0).
+- `shininess_source`: `authored` or `absent` (no `Shininess`: 0).
+
+The game's material starts both at 0 and its writer leaves them out at 0
+(`StarCitizen.exe 4.10.201.48085 sub_1405f8d60`, `sub_146e535c0`). It has no
+placeholder: the shaders multiply the maps with these values, and a slot without
+a map counts as white. So an absent `Shininess` is smoothness 0 whatever the
+map holds, and a white `Specular` without a map is a white reflectance. The
+`layer_snapshot` values and the shader graph binding tables follow the same rule.
 
 Forward emissive cards need soft coverage: reconstruct them as additive or
 translucent unlit surfaces, without imposing a host's default mask threshold.

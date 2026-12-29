@@ -2566,7 +2566,7 @@ pub(crate) fn write_decomposed_export(
     crate::light_style_table::insert(&mut scene_manifest, p4k)?;
     insert_json_file(&mut files, scene_manifest_path, scene_manifest);
     if !opts.ui_only_files {
-        register_material_default_palettes(&mut palette_records, &files.material_palette_defaults, |path| {
+        register_material_default_palettes(&mut palette_records, &files.material_palette_defaults, no_palette.as_ref(), |path| {
             crate::pipeline::material_palette::resolve_default(db, path)
         });
         register_no_palette_default(&mut palette_records, no_palette.as_ref());
@@ -3694,6 +3694,7 @@ fn build_material_sidecar_value(
             "shared_manifest": palettes_manifest_path,
             "scene_instance_field": "palette_id",
         },
+        "default_palette_id": crate::pipeline::material_palette::default_palette_id(materials),
     });
     // Pre-built `Value`s are moved in rather than routed through the `json!`
     // leaf (`to_value(&expr)` — a deep rebuild). Map keys are content-sorted,
@@ -3962,6 +3963,7 @@ fn build_submaterial_json(
     );
     value["emissive"] = crate::material_semantics::emissive(material);
     value["alpha_config"] = crate::material_semantics::alpha_config(material);
+    value["specular_gloss"] = crate::material_semantics::specular_gloss(material);
     value["decal"] = crate::material_semantics::decal(material).unwrap_or(serde_json::Value::Null);
     value
 }
@@ -5045,19 +5047,28 @@ fn register_paint_variant_palette<'a>(
     Some((id, source))
 }
 
+/// Register every palette that a written material names. Some names have no
+/// DataCore record: the game then draws its no-palette record
+/// (`StarCitizen.exe 4.10.201.48085 sub_146e6ffc0`), so that name gets its contents.
 fn register_material_default_palettes(
     records: &mut BTreeMap<String, PaletteRecord>,
     paths: &BTreeSet<String>,
+    no_palette: Option<&TintPalette>,
     resolve: impl Fn(&str) -> Option<TintPalette>,
 ) {
+    use crate::pipeline::material_palette::{MATERIAL_DEFAULT_ROLE, NO_PALETTE_ROLE, palette_path_id};
     for path in paths {
-        if let Some(palette) = resolve(path) {
-            let id = register_palette(records, &palette);
-            records.get_mut(&id).expect("registered palette").role =
-                Some(crate::pipeline::material_palette::MATERIAL_DEFAULT_ROLE);
+        let (id, role) = if let Some(palette) = resolve(path) {
+            (register_palette(records, &palette), MATERIAL_DEFAULT_ROLE)
+        } else if let (Some(id), Some(palette)) = (palette_path_id(path), no_palette) {
+            log::info!("material default palette {path:?} has no record: the game's default stands for it");
+            register_palette_with_id(records, id.clone(), palette);
+            (id, NO_PALETTE_ROLE)
         } else {
             log::warn!("material default palette {path:?} did not resolve");
-        }
+            continue;
+        };
+        records.get_mut(&id).expect("registered palette").role = Some(role);
     }
 }
 
@@ -8666,6 +8677,40 @@ mod tests {
             .as_f64()
             .expect("primary finish glossiness should be numeric");
         assert!((glossiness - 0.42).abs() < 1e-6);
+    }
+
+    #[test]
+    fn every_palette_that_a_materials_file_names_is_in_the_manifest() {
+        let xml = crate::test_xml::encode(r#"<Material DefaultPalette="Palettes/Lost_Set"><SubMaterials>
+            <Material Name="a" DefaultPalette="Palettes/Known<213>"/><Material Name="b" DefaultPalette="Palettes/Lost.xml"/>
+        </SubMaterials></Material>"#);
+        let mtl = crate::mtl::parse_mtl(&xml).unwrap();
+        let fallback = TintPalette { source_name: Some("default".into()), primary: [0.25; 3], ..Default::default() };
+        let mut paths = BTreeSet::new();
+        crate::pipeline::material_palette::collect_default_palette_paths(&mtl, &mut paths);
+        let mut records = BTreeMap::new();
+        register_material_default_palettes(&mut records, &paths, Some(&fallback), |path| {
+            (path == "palettes/known<213>").then(|| TintPalette {
+                source_name: Some("known<213>".into()),
+                primary: [0.5; 3],
+                ..Default::default()
+            })
+        });
+        let manifest = build_palette_manifest_value(&records);
+        let found = manifest["palettes"].as_array().unwrap().iter()
+            .map(|p| (p["id"].as_str().unwrap(), p["primary"][0].as_f64().unwrap(), p["role"].as_str().unwrap()))
+            .collect::<Vec<_>>();
+        assert_eq!(found, [
+            ("palette/known_213_", 0.5, "material_default"),
+            ("palette/lost", 0.25, "no_palette_default"),
+            ("palette/lost_set", 0.25, "no_palette_default"),
+        ]);
+        let extracted = [0, 1].map(|_| ExtractedMaterialEntry {
+            slot_exports: Vec::new(), direct_texture_exports: Vec::new(), layer_exports: Vec::new(),
+            derived_texture_exports: Vec::new(), ddna_derivations: Vec::new(),
+        });
+        let sidecar = build_material_sidecar_value(&mtl, "a.mtl", "a.materials.json", "palettes.json", &extracted, &[0, 1]);
+        assert_eq!(sidecar["default_palette_id"], "palette/lost_set");
     }
 
     #[test]
