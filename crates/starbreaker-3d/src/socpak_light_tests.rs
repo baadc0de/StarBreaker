@@ -276,6 +276,30 @@ fn default_state_wins_even_when_off() {
 }
 
 #[test]
+fn fog_multiplier_preserves_authored_values_and_omission() {
+    let class = fixture_base(&serde_json::json!({"miscParams": {"fogMultiplier": 2.5}}));
+    let no_class = light_component::LightComponent::default();
+    for (base, misc, expected) in [
+        (&class, r#"<miscParams fogMultiplier="0"/>"#, Some(0.0)),
+        (&class, r#"<miscParams glowMultiplier="3"/>"#, Some(2.5)),
+        (&no_class, "", None),
+    ] {
+        let bytes = crate::test_xml::encode(&format!(
+            "<EntityComponentLight>{misc}<defaultState intensity=\"1\"/></EntityComponentLight>"
+        ));
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let source = light_component::LightComponent::from_xml(&xml, xml.root()).inherit(base);
+        let light =
+            build_light_info_from_fields(&source, "synthetic", &[0.0; 3], &[1.0, 0.0, 0.0, 0.0]);
+        let json = serde_json::to_value(light).unwrap();
+        assert_eq!(
+            json.get("fog_multiplier"),
+            expected.map(serde_json::Value::from).as_ref(),
+        );
+    }
+}
+
+#[test]
 fn surface_and_fog_flags_are_exported() {
     // WOR-1327: affectsObjects="0" lights do not light surfaces in the engine;
     // consumers need the flag to leave them out of surface lighting.

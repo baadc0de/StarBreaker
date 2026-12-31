@@ -1276,6 +1276,10 @@ pub struct LightInfo {
     /// Raw `affectsFog`: whether the light lights volumetric fog.
     #[serde(default)]
     pub affects_fog: Option<bool>,
+    /// Resolved `miscParams.fogMultiplier` scales the light's contribution to volumetric fog.
+    /// The DataCore `Light` record defaults to 1.0. Omitted if the component and class both lack it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_multiplier: Option<f32>,
     #[serde(default)]
     pub affect_gi: Option<bool>,
     /// Original boolean/enum spelling; affect_gi resolves InheritAffectsObjects.

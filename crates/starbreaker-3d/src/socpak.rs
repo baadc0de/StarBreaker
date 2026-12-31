@@ -2223,7 +2223,7 @@ mod entity_palette_regressions {
 ///   <defaultState intensity="..." temperature="..."><color r="..." g="..." b="..."/></defaultState>
 ///   <shadowParams shadowCasting="..." maxShadowCastDist="..."/>
 ///   <fadeParams minDistance="..." minFade="..." maxDistance="..." maxFade="..."/>
-///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..." specularMultiplier="..."/>
+///   <miscParams glowMultiplier="..." attenuationTweak="..." planeSoftness="..." specularMultiplier="..." fogMultiplier="..."/>
 /// </EntityComponentLight>
 /// ```
 fn build_light_info_from_component(
@@ -2346,6 +2346,7 @@ fn build_light_info_from_fields(
         affects_this_area_only: source.boolean("affectsThisAreaOnly"),
         affects_objects: source.boolean("affectsObjects"),
         affects_fog: source.boolean("affectsFog"),
+        fog_multiplier: source.float("miscParams.fogMultiplier"),
         affect_gi: light_fields::affect_gi(
             source.attr("affectGI"),
             source.boolean("affectsObjects"),

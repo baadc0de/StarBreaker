@@ -1455,6 +1455,9 @@ Each light record (built in `decomposed.rs` from the `LightInfo` parsed in
   with `affects_objects = false` lights no surface in the game (it is seen in
   fog only, or is the source of a glow or a lens flare); `null` when neither the
   entity nor its class says
+- `fog_multiplier` scales the light's contribution to volumetric fog. The
+  DataCore `Light` record defaults to 1.0. The export omits the field if both
+  the component and its class lack the property.
 - `intensity_raw` (the authored CryEngine intensity of the active state),
   `intensity_unit` (`"cryengine_authored_intensity"`), and
   `intensity_candela_proxy` (the exporter's candela-style scaled value);
@@ -1523,6 +1526,7 @@ attribute.
 | `max_shadow_cast_distance_m` | `shadowParams.maxShadowCastDist` | null |
 | `affects_this_area_only`, `affect_gi` | component `affectsThisAreaOnly`, resolved `affectGI` | null |
 | `affects_objects`, `affects_fog` | component `affectsObjects`, `affectsFog` | null |
+| `fog_multiplier` | `miscParams.fogMultiplier` | omitted |
 | `attenuation_tweak` | `miscParams.attenuationTweak` | 1.0 |
 | `specular_multiplier` | `miscParams.specularMultiplier` (scales the light's specular; 0 = diffuse only) | 1.0 |
 | `plane_softness` | `miscParams.planeSoftness` | null |
