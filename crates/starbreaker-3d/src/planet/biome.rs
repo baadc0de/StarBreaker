@@ -211,14 +211,23 @@ fn span(values: impl Iterator<Item = usize>) -> Option<[usize; 2]> {
 /// The textures of a ground layer. The planet names the diffuse one, as the archive's `.dds` or as its `.tif` source;
 /// the others stand beside it.
 pub fn layer_textures(diffuse: &str, medium_normal: Option<&str>) -> Result<LayerTextures, Error> {
+    layer_textures_in(GROUND_FOLDER, diffuse, medium_normal)
+}
+
+/// Projection layer maps are stored below the bedrock folder in the archive.
+pub fn projection_layer_textures(diffuse: &str) -> Result<LayerTextures, Error> {
+    layer_textures_in("textures/planets/surface/bedrock/", diffuse, None)
+}
+
+fn layer_textures_in(folder: &str, diffuse: &str, medium_normal: Option<&str>) -> Result<LayerTextures, Error> {
     let stem = diffuse
         .strip_suffix("_diff.dds")
         .or_else(|| diffuse.strip_suffix("_diff.tif"))
         .ok_or_else(|| Error::Other(format!("a ground layer names a _diff texture, not {diffuse}")))?;
     Ok(LayerTextures {
-        diffuse: format!("{GROUND_FOLDER}{stem}_diff.dds"),
-        normal: format!("{GROUND_FOLDER}{stem}_ddna.dds"),
-        height: format!("{GROUND_FOLDER}{stem}_displ.dds"),
+        diffuse: format!("{folder}{stem}_diff.dds"),
+        normal: format!("{folder}{stem}_ddna.dds"),
+        height: format!("{folder}{stem}_displ.dds"),
         medium_normal: medium_normal.filter(|name| !name.is_empty()).map(medium_normal_path),
     })
 }
