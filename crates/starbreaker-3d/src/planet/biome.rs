@@ -219,8 +219,13 @@ pub fn layer_textures(diffuse: &str, medium_normal: Option<&str>) -> Result<Laye
         diffuse: format!("{GROUND_FOLDER}{stem}_diff.dds"),
         normal: format!("{GROUND_FOLDER}{stem}_ddna.dds"),
         height: format!("{GROUND_FOLDER}{stem}_displ.dds"),
-        medium_normal: medium_normal.filter(|name| !name.is_empty()).map(|name| format!("{MEDIUM_FOLDER}{name}")),
+        medium_normal: medium_normal.filter(|name| !name.is_empty()).map(medium_normal_path),
     })
+}
+
+/// A body's medium-scale normal source, relative to the archive's Data directory.
+pub fn medium_normal_path(name: &str) -> String {
+    format!("{MEDIUM_FOLDER}{name}")
 }
 
 /// A path of a preset as the archive has it: some presets write two separators for one.

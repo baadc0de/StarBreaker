@@ -1,11 +1,13 @@
 //! A decomposed package of meshes that no socpak or entity places (the plants and rocks of a biome): they go through
 //! the interior export as the brushes of one container.
+use starbreaker_common::Progress;
 use starbreaker_datacore::database::Database;
 use starbreaker_p4k::MappedP4k;
 
 use super::{
-    DecomposedExport, ExportOptions, build_interiors_from_payloads, check_socpak_decomposed_options,
-    ensure_supported_export_options, scene_input, write_decomposed_export_blend,
+    DecomposedExport, ExportOptions, build_interiors_from_payloads_checked,
+    check_socpak_decomposed_options, ensure_supported_export_options, scene_input,
+    write_decomposed_export_blend,
 };
 use crate::Error;
 use crate::socpak::light_component::LightResolver;
@@ -28,10 +30,33 @@ pub fn placed_meshes_to_decomposed(
     opts: &ExportOptions,
     used_materials_only: bool,
 ) -> Result<DecomposedExport, Error> {
+    placed_meshes_to_decomposed_with_progress(
+        db,
+        p4k,
+        meshes,
+        export_name,
+        opts,
+        used_materials_only,
+        None,
+    )
+}
+
+/// Write a loose-mesh package with cooperative cancellation during assembly and export.
+pub fn placed_meshes_to_decomposed_with_progress(
+    db: &Database,
+    p4k: &MappedP4k,
+    meshes: &[PlacedMesh],
+    export_name: &str,
+    opts: &ExportOptions,
+    used_materials_only: bool,
+    progress: Option<&Progress>,
+) -> Result<DecomposedExport, Error> {
     check_socpak_decomposed_options(opts)?;
     ensure_supported_export_options(opts)?;
     if used_materials_only && (opts.format != super::ExportFormat::Glb || opts.lod_level != 0) {
-        return Err(Error::Other("used-material export requires GLB at LOD 0".into()));
+        return Err(Error::Other(
+            "used-material export requires GLB at LOD 0".into(),
+        ));
     }
     let container = InteriorPayload {
         name: export_name.to_owned(),
@@ -49,7 +74,8 @@ pub fn placed_meshes_to_decomposed(
         container_transform: glam::Mat4::IDENTITY.to_cols_array_2d(),
         tint_palette_names: Vec::new(),
     };
-    let mut interiors = build_interiors_from_payloads(
+    let assembly = progress.map(|p| p.sub(0.0, 0.3));
+    let mut interiors = build_interiors_from_payloads_checked(
         db,
         p4k,
         &[container],
@@ -57,10 +83,12 @@ pub fn placed_meshes_to_decomposed(
         opts.lod_level,
         &mut LightResolver::new(db),
         None,
-    );
+        assembly.as_ref(),
+    )?;
     interiors.used_materials_only = used_materials_only;
     let input = scene_input(export_name, interiors, Vec::new(), Vec::new());
-    write_decomposed_export_blend(db, p4k, input, opts, None, None, None, None)
+    let export = progress.map(|p| p.sub(0.3, 1.0));
+    write_decomposed_export_blend(db, p4k, input, opts, export.as_ref(), None, None, None)
 }
 
 fn brush(placed: &PlacedMesh) -> InteriorMesh {
