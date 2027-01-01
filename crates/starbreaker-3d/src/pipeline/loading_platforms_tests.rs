@@ -79,6 +79,28 @@ fn references_stay_in_the_placed_copy_of_the_module() {
 }
 
 #[test]
+fn references_stay_in_the_managers_subtree_without_a_parent_guid() {
+    let make = |role| [(GATE, role)];
+    let containers = [
+        container(&[], &[]),
+        container(&[""], &make(Role::Other)),
+        container(&["", PAD_ROOM], &[(PAD, Role::Other)]),
+        container(&[""], &make(Role::Door)),
+        container(&["", PAD_ROOM], &[(PAD, Role::Door)]),
+    ];
+    let params = ManagerParams {
+        platform: format!("{PAD_ROOM},{PAD}"),
+        has_front_gate: true,
+        front_gate: GATE.into(),
+        ..Default::default()
+    };
+    let found = resolve(manager(3, params), &containers);
+    assert_eq!(found.front_gate, at(3, GATE));
+    assert_eq!(found.platform, at(4, PAD));
+    assert!(found.unresolved.is_empty());
+}
+
+#[test]
 fn what_names_nothing_is_reported() {
     let params = ManagerParams {
         has_loading_gate: true,

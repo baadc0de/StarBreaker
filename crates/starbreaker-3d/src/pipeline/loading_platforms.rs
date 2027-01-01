@@ -170,26 +170,24 @@ impl Container {
     }
 }
 
-/// The entity `reference` names, seen from container `from`. An empty path starts a tree: the containers of another tree are
-/// never searched.
+/// Resolve an entity within the manager's container or its descendants, stored in depth-first order.
 fn target(containers: &[Container], from: usize, reference: &str, role: Role) -> Result<Target, &'static str> {
     let mut down: Vec<&str> = reference.split(',').map(str::trim).collect();
     let entity = down.pop().filter(|id| crate::socpak::is_nonzero_guid(id)).ok_or("not authored")?;
-    let root = (0..=from).rev().find(|&i| containers[i].path.is_empty()).ok_or("the container has no root")?;
     let same = |a: &str, b: &str| !a.is_empty() && a.eq_ignore_ascii_case(b);
-    let own = &containers[from].path;
-    let mut tree = containers[root..].iter().enumerate().take_while(|(i, c)| *i == 0 || !c.path.is_empty());
-    let (offset, container) = tree
+    let depth = containers[from].path.len();
+    let (interior, container) = containers.iter().enumerate().skip(from)
+        .take_while(|(i, c)| *i == from || c.path.len() > depth)
         .find(|(_, c)| {
-            c.path.len() == own.len() + down.len()
-                && c.path.iter().map(String::as_str).zip(own.iter().map(String::as_str).chain(down.iter().copied())).all(|(a, b)| same(a, b))
+            c.path.len() == depth + down.len()
+                && c.path[depth..].iter().zip(&down).all(|(a, b)| same(a, b))
         })
         .ok_or("no such container")?;
     let (id, found) = container.entities.iter().find(|(id, _)| same(id, entity)).ok_or("no such exported entity")?;
     if *found != role {
         return Err("an entity of another kind");
     }
-    Ok(Target { interior: root + offset, entity_id: id.clone() })
+    Ok(Target { interior, entity_id: id.clone() })
 }
 
 /// The manager's loading platform with its references resolved.
