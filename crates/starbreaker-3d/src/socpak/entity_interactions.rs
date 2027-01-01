@@ -282,8 +282,12 @@ fn traversal_ports(
 fn traverse(xml: &CryXml, node: &CryXmlNode, via: &mut Vec<String>, port: Option<String>, out: &mut Vec<TraversalLink>) {
     let kind = child(xml, node, "entityTraversingType");
     let kind_name = kind.and_then(|k| attr(xml, k, "__type")).unwrap_or_default();
+    let local_port = kind.and_then(|k| attr(xml, k, "itemPortName"));
+    if kind_name == "SEntityTraversingNodeTypeItemPort" && local_port == Some("") {
+        return;
+    }
     via.push(kind_name.strip_prefix("SEntityTraversingNodeType").unwrap_or(kind_name).to_string());
-    let port = kind.and_then(|k| attr(xml, k, "itemPortName")).filter(|s| !s.is_empty()).map(str::to_string).or(port);
+    let port = local_port.filter(|s| !s.is_empty()).map(str::to_string).or(port);
     if let Some(execute) = child(xml, node, "executeNodes") {
         for exec in children(xml, execute) {
             if attr(xml, exec, "__type") != Some("SInteractionLinkExecuteCreateInteractionLinkNode") {
@@ -309,6 +313,23 @@ fn traverse(xml: &CryXml, node: &CryXmlNode, via: &mut Vec<String>, port: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleared_port_in_a_complete_override_routes_nothing() {
+        let bytes = crate::test_xml::encode(r#"<Entity><PropertiesDataCore>
+          <Tree __type="SEntityTraversingTreeParams"><TraversingNodes __fullyInstanced="1">
+            <Root><entityTraversingType __type="SEntityTraversingNodeTypeZoneHostVehicle"/>
+              <nextNodes><Port><entityTraversingType __type="SEntityTraversingNodeTypeItemPort" itemPortName=""/>
+                <executeNodes><Forward __type="SInteractionLinkExecuteCreateInteractionLinkNode" linkedInteractionName="Open"/></executeNodes>
+              </Port></nextNodes>
+            </Root>
+          </TraversingNodes></Tree>
+        </PropertiesDataCore></Entity>"#);
+        let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+        let instance = overrides(&xml, xml.root());
+        assert!(instance.replaces_traversal_tree);
+        assert!(instance.traversal_links.is_empty());
+    }
 
     #[test]
     fn ladder_mid_access_overrides() {

@@ -73,8 +73,7 @@ fn unknown_gi_and_unresolved_sparse_values_remain_unknown() {
     assert!(inherited["affect_gi"].is_null());
 }
 
-#[test]
-fn enum_diagnostics_warn_once_per_export_and_reset_on_next_export() {
+pub(crate) fn capture_warnings(run: impl FnOnce()) -> Vec<String> {
     struct Capture;
     thread_local! {
         static WARNINGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -91,43 +90,51 @@ fn enum_diagnostics_warn_once_per_export_and_reset_on_next_export() {
         fn flush(&self) {}
     }
     static LOGGER: Capture = Capture;
-    log::set_logger(&LOGGER).unwrap();
-    log::set_max_level(log::LevelFilter::Warn);
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        log::set_logger(&LOGGER).unwrap();
+        log::set_max_level(log::LevelFilter::Warn);
+    });
+    WARNINGS.with(|messages| messages.borrow_mut().clear());
+    run();
+    WARNINGS.with(|messages| std::mem::take(&mut *messages.borrow_mut()))
+}
+
+#[test]
+fn enum_diagnostics_warn_once_per_export_and_reset_on_next_export() {
     // Synthetic empty v8 database: no LightComponentParams struct or enum metadata.
     let mut bytes = [0_u8; 120];
     bytes[4..8].copy_from_slice(&8_u32.to_le_bytes());
     let db = Database::from_bytes(&bytes).unwrap();
     for _ in 0..2 {
-        WARNINGS.with(|messages| messages.borrow_mut().clear());
-        let mut resolver = light_component::LightResolver::new(&db);
-        for mode in ["FutureMode", "AnotherFutureMode", "FutureMode"] {
-            let light: LightInfo = serde_json::from_value(parse(&format!(
-                r#"<EntityComponentLight affectGI="{mode}" importance="FuturePriority"/>"#
-            )))
-            .unwrap();
-            let resolved = resolver.resolve(light);
-            assert_eq!(resolved.affect_gi, None);
-            assert_eq!(resolved.affect_gi_mode.as_deref(), Some(mode));
-            assert_eq!(resolved.importance, None);
-            assert_eq!(resolved.importance_name.as_deref(), Some("FuturePriority"));
-        }
-        WARNINGS.with(|messages| {
-            let messages = messages.borrow();
-            assert_eq!(
-                messages.iter().filter(|s| s.contains("affectGI")).count(),
-                1,
-                "{messages:?}"
-            );
-            assert_eq!(
-                messages
-                    .iter()
-                    .filter(|s| s.contains("importance enum"))
-                    .count(),
-                1,
-                "{messages:?}"
-            );
-            assert_eq!(messages.len(), 2, "{messages:?}");
+        let messages = capture_warnings(|| {
+            let mut resolver = light_component::LightResolver::new(&db);
+            for mode in ["FutureMode", "AnotherFutureMode", "FutureMode"] {
+                let light: LightInfo = serde_json::from_value(parse(&format!(
+                    r#"<EntityComponentLight affectGI="{mode}" importance="FuturePriority"/>"#
+                )))
+                .unwrap();
+                let resolved = resolver.resolve(light);
+                assert_eq!(resolved.affect_gi, None);
+                assert_eq!(resolved.affect_gi_mode.as_deref(), Some(mode));
+                assert_eq!(resolved.importance, None);
+                assert_eq!(resolved.importance_name.as_deref(), Some("FuturePriority"));
+            }
         });
+        assert_eq!(
+            messages.iter().filter(|s| s.contains("affectGI")).count(),
+            1,
+            "{messages:?}"
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|s| s.contains("importance enum"))
+                .count(),
+            1,
+            "{messages:?}"
+        );
+        assert_eq!(messages.len(), 2, "{messages:?}");
     }
 }
 

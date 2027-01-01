@@ -30,7 +30,7 @@ use crate::types::{InteriorMesh, InteriorPayload, LightInfo, LightStateInfo};
 
 #[cfg(test)]
 #[path = "socpak_light_tests.rs"]
-mod light_field_tests;
+pub(crate) mod light_field_tests;
 #[cfg(test)]
 mod child_manifest_tests;
 mod child_manifest;

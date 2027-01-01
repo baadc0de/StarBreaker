@@ -64,19 +64,22 @@ fn sparse_traversal_port_override_uses_the_node_index_path() {
         ])],
         ..Default::default()
     };
-    for (port, expected) in [
-        ("RIGHT", vec![link("parent/RIGHT")]),
-        ("", vec![]),
-        ("absent", vec![]),
+    for (port, expected, warning_count) in [
+        ("RIGHT", vec![link("parent/RIGHT")], 0),
+        ("", vec![], 0),
+        ("absent", vec![], 1),
     ] {
         let overrides = EntityOverrides {
             traversal_ports: vec![(vec![0, 5], "unrelated".into()), (vec![0, 3, 5], port.into())],
             ..Default::default()
         };
-        assert_eq!(
-            placed_port_links(&mut resolver, Some(&vehicle), &facts, &overrides, &[], "switch"),
-            expected,
-        );
+        let warnings = crate::socpak::light_field_tests::capture_warnings(|| {
+            assert_eq!(
+                placed_port_links(&mut resolver, Some(&vehicle), &facts, &overrides, &[], "switch"),
+                expected,
+            );
+        });
+        assert_eq!(warnings.len(), warning_count, "{port:?}: {warnings:?}");
     }
     let ambiguous = [node("parent", vec![node("left", vec![]), node("LEFT", vec![])])];
     assert!(placed_port_links(

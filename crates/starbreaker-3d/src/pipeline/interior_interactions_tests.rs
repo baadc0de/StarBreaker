@@ -159,6 +159,21 @@ fn item_port_links_resolve_in_authored_order() {
     let triples: Vec<(&str, &str, &str)> =
         links.iter().map(|l| (l.source_slot.as_str(), l.target_port.as_str(), l.target_slot.as_str())).collect();
     assert_eq!(triples, [("Go", "port_b", "In"), ("Go", "port_a", "In")]);
+
+    let dcb = starbreaker_datacore::dcb_builder::DcbBuilder::new().build();
+    let db = Database::from_bytes(&dcb).unwrap();
+    let facts = ClassFacts { item_port_entries: item_port_entries(&component), ..Default::default() };
+    let overrides = EntityOverrides {
+        item_port_overrides: (0..3).map(|i| (i, String::new())).collect(),
+        ..Default::default()
+    };
+    let warnings = crate::socpak::light_field_tests::capture_warnings(|| {
+        let links = super::super::vehicle_port_traversals::placed_port_links(
+            &mut InteractionResolver::new(&db, None), Some(&[]), &facts, &overrides, &[], "switch",
+        );
+        assert!(links.is_empty());
+    });
+    assert!(warnings.is_empty(), "{warnings:?}");
 }
 
 /// A traversal tree's link is an item-port link when the tree goes from the vehicle to the port, and only then.

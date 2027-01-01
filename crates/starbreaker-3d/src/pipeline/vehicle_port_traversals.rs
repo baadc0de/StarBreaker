@@ -157,17 +157,15 @@ fn class_traversals<'a>(facts: &'a ClassFacts, overrides: &EntityOverrides) -> &
     }
 }
 
-fn effective_port_path(ports: &[(Vec<usize>, String)], overrides: &[(Vec<usize>, String)]) -> String {
-    ports
+fn effective_port_path(ports: &[(Vec<usize>, String)], overrides: &[(Vec<usize>, String)]) -> Option<String> {
+    let segments: Option<Vec<_>> = ports
         .iter()
-        .map(|(index, port)| {
-            overrides
-                .iter()
-                .find(|(i, _)| i == index)
-                .map_or(port.as_str(), |(_, p)| p.as_str())
+        .map(|(index, port)| match overrides.iter().find(|(i, _)| i == index) {
+            Some((_, replacement)) => (!replacement.is_empty()).then_some(replacement.as_str()),
+            None => Some(port.as_str()),
         })
-        .collect::<Vec<_>>()
-        .join("/")
+        .collect();
+    Some(segments?.join("/"))
 }
 
 fn tagged_links(
@@ -212,9 +210,11 @@ pub(super) fn placed_port_links(
     };
     let mut links = Vec::new();
     for (index, entry) in facts.item_port_entries.iter().enumerate() {
-        let port = overrides.item_port_overrides.iter()
-            .find(|(i, _)| *i == index)
-            .map_or(entry.target_port.as_str(), |(_, port)| port.as_str());
+        let port = match overrides.item_port_overrides.iter().find(|(i, _)| *i == index) {
+            Some((_, port)) if port.is_empty() => continue,
+            Some((_, port)) => port,
+            None => &entry.target_port,
+        };
         let Some(link) = entry.with_port(port) else {
             log::warn!(
                 "[interior] {label} ({}): unresolved item-port link at index {index} to port {port:?}",
@@ -246,7 +246,7 @@ pub(super) fn placed_port_links(
     };
 
     for traversal in class_traversals(facts, overrides) {
-        let effective = effective_port_path(&traversal.ports, &overrides.traversal_ports);
+        let Some(effective) = effective_port_path(&traversal.ports, &overrides.traversal_ports) else { continue };
         let target = occupant(vehicle, &effective);
 
         match &traversal.operation {
