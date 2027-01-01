@@ -346,7 +346,7 @@ fn lift(
             position: translation(&node.transform),
             landing_door_ids,
             teleport_time_scale: class.teleport_time_scale,
-            gateway_timing_in_transit: class.gateway_timing_in_transit,
+            gateway_timing_in_transit: node.entity.overrides.gateway_timing_in_transit.or(class.gateway_timing_in_transit),
             gateway_interaction: node.entity.overrides.gateway_interaction.clone().or(class.gateway_interaction.clone()),
             accessibility: node.entity.overrides.accessibility.clone(),
         });

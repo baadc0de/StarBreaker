@@ -175,10 +175,10 @@ pub(crate) fn overrides(xml: &CryXml, entity: &CryXmlNode) -> EntityOverrides {
         });
     }
     if let Some(node) = component(xml, entity, "SCItemElevatorPathNodeParams") {
-        out.gateway_interaction = child(xml, node, "gatewayParams")
-            .and_then(|g| attr(xml, g, "interaction"))
-            .filter(|s| !s.is_empty())
-            .map(str::to_string);
+        if let Some(gateway) = child(xml, node, "gatewayParams") {
+            out.gateway_interaction = attr(xml, gateway, "interaction").filter(|s| !s.is_empty()).map(str::to_string);
+            out.gateway_timing_in_transit = attr(xml, gateway, "timingInTransit").and_then(|v| v.parse().ok());
+        }
         out.accessibility = child(xml, node, "accessibilityParams").and_then(|a| {
             let kind = attr(xml, a, "__type").filter(|t| !t.is_empty() && *t != "<NullPtr>")?;
             Some(Accessibility {

@@ -1556,6 +1556,8 @@ pub struct EntityOverrides {
     pub door_animation: Option<DoorAnimationOverride>,
     /// `SCItemElevatorPathNodeParams/gatewayParams@interaction` (non-empty).
     pub gateway_interaction: Option<String>,
+    /// `SCItemElevatorPathNodeParams/gatewayParams@timingInTransit`.
+    pub gateway_timing_in_transit: Option<f32>,
     /// `SCItemElevatorPathNodeParams/accessibilityParams` (`__type`,
     /// `accessibleTimingInTransit`).
     pub accessibility: Option<Accessibility>,

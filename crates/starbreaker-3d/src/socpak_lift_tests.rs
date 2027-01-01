@@ -256,6 +256,18 @@ fn path_node_overrides_and_traversal_links_are_read() {
 }
 
 #[test]
+fn sparse_path_node_gateway_timing_is_read() {
+    let bytes = crate::test_xml::encode(r#"<Entity><PropertiesDataCore>
+        <PathNode __type="SCItemElevatorPathNodeParams"><gatewayParams timingInTransit="0.25" /></PathNode>
+        </PropertiesDataCore></Entity>"#);
+    let xml = starbreaker_cryxml::from_bytes(&bytes).unwrap();
+    let overrides = crate::socpak::entity_interactions::overrides(&xml, xml.root());
+    assert_eq!(overrides.gateway_timing_in_transit, Some(0.25));
+    assert_eq!(overrides.gateway_interaction, None);
+    assert_eq!(overrides.accessibility, None);
+}
+
+#[test]
 fn instance_interaction_point_overrides_are_read_by_index() {
     // The belly hatch clears its class point 0 (an empty `Interactions` array); nothing else overrides points.
     let meshes = meshes();
